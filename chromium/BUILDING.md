@@ -6,8 +6,7 @@ the download commands themselves were not run. The build took 3 hours and 34 min
 to 32 jobs. The browser started, showed pages over HTTPS and closed normally.
 
 That was with the first 335 patches. The ones added since then were built and tested in our
-working copy of the source. The last change of `third_party-skia/0002` passed Skia's tests, but
-has not been in a browser yet.
+working copy of the source.
 
 ## 1. What you need
 
@@ -60,7 +59,7 @@ Limits: data, stack and file size large or unlimited, and 65536 open files.
 
     python3 /path/to/this/repository/chromium/tools/apply-patches.py chromium-146.0.7680.177 chromium_be
 
-This follows `ORDER.txt`: 423 patches, 70 of them from chromium_be. It says that two files of
+This follows `ORDER.txt`: 426 patches, 70 of them from chromium_be. It says that two files of
 one chromium_be patch are not in the "lite" source; that is expected.
 
 ## 4. Build
@@ -101,15 +100,15 @@ the other setting.
 As an ordinary user without rights, on an X server:
 
     ulimit -d 8388608
-    export FONTCONFIG_FILE=/path/to/this/repository/chromium/fonts.conf
     XPG_SUS_ENV=ON out/chrome/chrome --no-sandbox --no-zygote --disable-gpu \
       --ozone-platform=x11 --user-data-dir=/path/to/profile --password-store=basic
 
-The fontconfig of the AIX Toolbox doesn't look into `/opt/freeware/share/fonts`, where the
-Toolbox puts its fonts. Without [fonts.conf](fonts.conf) the browser finds only old fonts of
-X11 and ends at the start with `DCHECK failed: average_width_pixels_ != 0`. The DejaVu fonts
-have no Japanese, Chinese or Korean characters; put more fonts, such as
-[Noto Sans CJK](https://github.com/notofonts/noto-cjk), into `~/.fonts`.
+The browser needs TrueType or OpenType fonts; the old fonts of X11 are not enough. If
+fontconfig finds none, the browser uses those in `/opt/freeware/share/fonts`, where the AIX
+Toolbox puts its fonts. If there are none either, it ends with a message that says so. For
+other folders, write a `fonts.conf` and name it in `FONTCONFIG_FILE`. The DejaVu fonts have no
+Japanese, Chinese or Korean characters. [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
+has them.
 
 `ulimit -d` limits the data of each process, here to 8 GB. AIX hands out more memory than
 it has, and when paging space runs out it ends processes, other programs' included.

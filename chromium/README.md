@@ -45,11 +45,10 @@ tool, except for the parts named under Credits. okajimamas directed the work.
 | Path | Contents |
 |---|---|
 | [BUILDING.md](BUILDING.md) | how the browser was built |
-| `patches/` | 353 patches, one folder for each folder of the source; `/` is written as `-` |
+| `patches/` | 356 patches, one folder for each folder of the source; `/` is written as `-` |
 | [ORDER.txt](ORDER.txt) | the order of the patches, together with those of chromium_be |
 | `tools/apply-patches.py` | applies all of them |
 | `args-chrome.gn` | the build settings |
-| `fonts.conf` | tells the browser where the fonts of the AIX Toolbox are |
 | `aix/` | build targets for the tests |
 | `gn/` | a patch for GN, the tool that prepares the build |
 | `licences/` | the licences of the parts that the patches change, unchanged |
@@ -63,7 +62,7 @@ On AIX 7300-04-02 on POWER11, displayed through VNC, these work: tabs, bookmarks
 and settings, downloads, a file dialog of our own, the PDF viewer, saving as PDF, HTTPS
 with warnings for wrong certificates, JavaScript with all compilers of V8, WebAssembly, and
 video in VP8, VP9 and AV1, and AVIF images. Octane 2.0 runs to the end. Of the WebGL
-conformance tests, 961 of 966 pages passed for WebGL 1 and 2,051 of 2,066 for WebGL 2.
+conformance tests, 961 of 966 pages passed for WebGL 1 and 2,052 of 2,066 for WebGL 2.
 
 ## What doesn't work
 

@@ -133,6 +133,7 @@ content	ours	content/0017-Announce-AVIF-only-when-it-is-built.patch	-
 content	ours	content/0018-AIX-little-endian-buffers-and-16-threads-for-Mesa-in.patch	-
 content	ours	content/0019-Ask-for-the-visual-state-after-the-input-on-AIX.patch	-
 content	ours	content/0020-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+content	ours	content/0021-AIX-set-up-fontconfig-in-the-renderer-as-in-the-brow.patch	-
 device	ours	device/0001-AIX-packed-bit-fields-in-the-CBOR-reader.patch	-
 device	ours	device/0002-gamepad-pack-the-DualShock-4-touch-data.patch	-
 device	ours	device/0003-Enable-the-FIDO-features-used-on-Linux-on-AIX.patch	-
@@ -251,6 +252,7 @@ third_party/blink	ours	third_party-blink/0016-Read-values-of-OpenType-tables-in-
 third_party/blink	ours	third_party-blink/0017-AIX-refuse-array-buffers-of-2-GiB-and-more.patch	-
 third_party/blink	ours	third_party-blink/0018-WebGL-convert-pixels-between-the-host-s-and-the-page.patch	-
 third_party/blink	ours	third_party-blink/0019-AIX-name-the-real-system-to-web-pages.patch	-
+third_party/blink	ours	third_party-blink/0020-WebGL-convert-only-the-part-of-a-typed-array-that-is.patch	-
 third_party/boringssl	ours	third_party-boringssl/0001-AIX-let-the-code-compile.patch	-
 third_party/boringssl	ours	third_party-boringssl/0002-AIX-random-numbers-from-dev-urandom-and-fork-detecti.patch	-
 third_party/boringssl	ours	third_party-boringssl/0003-Convert-byte-order-in-the-load-and-store-helpers.patch	-
@@ -399,6 +401,7 @@ ui	ours	ui/0027-Send-window-titles-in-a-form-that-the-Motif-window-m.patch	-
 ui	ours	ui/0028-Keep-dialogs-above-the-window-they-belong-to-on-AIX.patch	-
 ui	ours	ui/0029-Use-the-input-method-of-the-Linux-desktop-on-AIX.patch	-
 ui	ours	ui/0030-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+ui	ours	ui/0031-AIX-find-the-fonts-of-the-Toolbox-and-name-a-missing.patch	-
 url	chromium_be	chromium.patch#8	url::Canonicalize: Remove unportable reinterpret_cast
 v8	ours	v8/0001-AIX-build-with-clang-22.patch	-
 v8	ours	v8/0002-Use-pack-push-4-for-V8-object-layouts.patch	-

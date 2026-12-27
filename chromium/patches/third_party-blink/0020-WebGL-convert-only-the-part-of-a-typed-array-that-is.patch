@@ -1,0 +1,951 @@
+From 21c3a3079defd8526fbf730f983b36b5efbef918 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 04:52:21 -0600
+Subject: [PATCH] WebGL: convert only the part of a typed array that is used
+
+Programs in WebAssembly pass their whole memory with an offset and a length. On big endian all of it was converted to the byte order of the machine, which was slow and ended the process with memories of 2 GB or more.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/bindings/core/v8/pass_as_span.h      | 104 +++++++++++++++---
+ .../webgl/webgl2_rendering_context_base.cc    |  78 +++++++------
+ .../webgl/webgl2_rendering_context_base.h     |  48 ++++----
+ renderer/modules/webgl/webgl_multi_draw.cc    |  65 ++++++-----
+ renderer/modules/webgl/webgl_multi_draw.h     |  21 ++--
+ ...raw_instanced_base_vertex_base_instance.cc |  39 ++++---
+ ...draw_instanced_base_vertex_base_instance.h |  19 ++--
+ .../webgl/webgl_rendering_context_base.h      |  40 +++++++
+ 8 files changed, 278 insertions(+), 136 deletions(-)
+
+diff --git a/renderer/bindings/core/v8/pass_as_span.h b/renderer/bindings/core/v8/pass_as_span.h
+index 808d6294..3f07f115 100644
+--- a/renderer/bindings/core/v8/pass_as_span.h
++++ b/renderer/bindings/core/v8/pass_as_span.h
+@@ -9,10 +9,15 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/memory/stack_allocated.h"
+-#include "base/numerics/safe_conversions.h"
++#include "third_party/blink/renderer/bindings/core/v8/idl_types.h"
+ #include "third_party/blink/renderer/core/core_export.h"
+ #include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
++#include "v8/include/v8-array-buffer.h"
++#include "v8/include/v8-local-handle.h"
++#include "v8/include/v8-memory-span.h"
++#include "v8/include/v8-typed-array.h"
++#include "v8/include/v8-value.h"
+ 
+ namespace blink {
+ 
+@@ -81,6 +86,18 @@ v8::MemorySpan<const uint8_t> GetArrayData(v8::Local<T> array) {
+       static_cast<const uint8_t*>(array->Data()), array->ByteLength());
+ }
+ 
++// Returns nothing if there are too many elements for a Vector.
++template <typename T>
++Vector<T> ConvertTypedArrayElements(base::span<const T> elements) {
++  constexpr size_t kMaxBytes = 0x7f000000;
++  Vector<T> converted;
++  if (elements.size() <= kMaxBytes / sizeof(T)) {
++    converted.resize(static_cast<wtf_size_t>(elements.size()));
++    CopyFromTypedArray(converted.data(), elements.data(), elements.size());
++  }
++  return converted;
++}
++
+ template <typename T, bool kPerformDetachCheck>
+ class SpanWithInlineStorage {
+   STACK_ALLOCATED();
+@@ -92,32 +109,36 @@ class SpanWithInlineStorage {
+   operator base::span<const T>() const& { return as_span(); }
+   operator base::span<const T>() const&& = delete;
+   const base::span<const T> as_span() const {
++    if (!is_reversed()) {
++      return unconverted_span();
++    }
++    if (converted_.empty()) {
++      converted_ = ConvertTypedArrayElements(unconverted_span());
++    }
++    return converted_;
++  }
++  // The elements as they are in memory. If is_reversed(), they aren't in the
++  // byte order of the machine.
++  base::span<const T> unconverted_span() const {
+     const base::span<const uint8_t> bytes = bytes_.as_span();
+     // SAFETY: `bytes.size() / sizeof(T)` * sizeof(T) is less than or equal to
+     // `bytes.data()` size, so it's safe.
+     return UNSAFE_BUFFERS(base::span(reinterpret_cast<const T*>(bytes.data()),
+                                      bytes.size() / sizeof(T)));
+   }
++  bool is_reversed() const {
++    return kReverseTypedArrayElements && sizeof(T) > 1 && is_typed_array_;
++  }
+ 
+   void MaybeSetArrayBuffer(v8::Local<v8::ArrayBuffer> array_buffer) {
+     bytes_.MaybeSetArrayBuffer(array_buffer);
+   }
+   void Assign(base::span<const uint8_t> span) { bytes_.Assign(span); }
+-  // Assigns the contents of a typed array.
++  // Assigns the contents of a typed array. They are converted when they are
++  // used, since often it is only a small part of a large array.
+   void AssignTypedArray(base::span<const uint8_t> contents) {
+-    if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
+-      converted_.resize(
+-          base::checked_cast<wtf_size_t>(contents.size() / sizeof(T)));
+-      // SAFETY: These are the bytes of `converted_`.
+-      auto bytes = UNSAFE_BUFFERS(
+-          base::span(reinterpret_cast<uint8_t*>(converted_.data()),
+-                     converted_.size() * sizeof(T)));
+-      bytes.copy_from(contents.first(bytes.size()));
+-      ReverseTypedArrayElements(bytes, sizeof(T));
+-      bytes_.Assign(base::span<const uint8_t>(bytes));
+-    } else {
+-      bytes_.Assign(contents);
+-    }
++    bytes_.Assign(contents);
++    is_typed_array_ = true;
+   }
+   v8::MemorySpan<uint8_t> GetInlineStorage() {
+     return bytes_.GetInlineStorage();
+@@ -125,8 +146,9 @@ class SpanWithInlineStorage {
+ 
+  private:
+   ByteSpanWithInlineStorage<kPerformDetachCheck> bytes_;
++  bool is_typed_array_ = false;
+   // Used if the array isn't in the byte order of the machine.
+-  Vector<T> converted_;
++  mutable Vector<T> converted_;
+ };
+ 
+ template <typename T, bool kPerformDetachCheck>
+@@ -140,6 +162,10 @@ class SpanOrVector {
+   operator base::span<const T>() const& { return as_span(); }
+   operator base::span<const T>() const&& = delete;
+   const base::span<const T> as_span() const { return span_.as_span(); }
++  base::span<const T> unconverted_span() const {
++    return span_.unconverted_span();
++  }
++  bool is_reversed() const { return span_.is_reversed(); }
+ 
+   void MaybeSetArrayBuffer(v8::Local<v8::ArrayBuffer> array_buffer) {
+     span_.MaybeSetArrayBuffer(array_buffer);
+@@ -215,6 +241,52 @@ struct TypedArrayElementTraits<uint16_t> {
+ 
+ }  // namespace bindings::internal
+ 
++// The type of an argument that comes with an offset and a length. Programs in
++// WebAssembly pass their whole memory this way, so only the part that is used
++// is converted to the byte order of the machine.
++template <typename T>
++class TypedArrayArgument {
++  STACK_ALLOCATED();
++
++ public:
++  // NOLINTNEXTLINE(google-explicit-constructor)
++  TypedArrayArgument(base::span<const T> span) : span_(span) {}
++  template <bool kPerformDetachCheck>
++  // NOLINTNEXTLINE(google-explicit-constructor)
++  TypedArrayArgument(
++      const bindings::internal::SpanWithInlineStorage<T, kPerformDetachCheck>&
++          argument)
++      : span_(argument.unconverted_span()),
++        is_reversed_(argument.is_reversed()) {}
++  template <bool kPerformDetachCheck>
++  // NOLINTNEXTLINE(google-explicit-constructor)
++  TypedArrayArgument(
++      const bindings::internal::SpanOrVector<T, kPerformDetachCheck>& argument)
++      : span_(argument.unconverted_span()),
++        is_reversed_(argument.is_reversed()) {}
++  TypedArrayArgument(const TypedArrayArgument&) = delete;
++  TypedArrayArgument& operator=(const TypedArrayArgument&) = delete;
++
++  size_t size() const { return span_.size(); }
++  // For checks of the size and the address only.
++  base::span<const T> unconverted_span() const { return span_; }
++
++  // The result is valid until the next call.
++  base::span<const T> subspan(size_t offset, size_t count) const {
++    const base::span<const T> part = span_.subspan(offset, count);
++    if (!is_reversed_) {
++      return part;
++    }
++    converted_ = bindings::internal::ConvertTypedArrayElements(part);
++    return converted_;
++  }
++
++ private:
++  const base::span<const T> span_;
++  const bool is_reversed_ = false;
++  mutable Vector<T> converted_;
++};
++
+ // This is a marker class for differentiating [PassAsSpan] argument conversions.
+ // The actual type returned is `SpanWithInlineStorage`, however, unlike the
+ // returned type, the marker carries additional information for conversion
+diff --git a/renderer/modules/webgl/webgl2_rendering_context_base.cc b/renderer/modules/webgl/webgl2_rendering_context_base.cc
+index 132e1b37..283bee05 100644
+--- a/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -2775,7 +2775,7 @@ void WebGL2RenderingContextBase::uniform4ui(
+ 
+ void WebGL2RenderingContextBase::uniform1fv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -2790,7 +2790,7 @@ void WebGL2RenderingContextBase::uniform1fv(
+ 
+ void WebGL2RenderingContextBase::uniform2fv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -2805,7 +2805,7 @@ void WebGL2RenderingContextBase::uniform2fv(
+ 
+ void WebGL2RenderingContextBase::uniform3fv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -2820,7 +2820,7 @@ void WebGL2RenderingContextBase::uniform3fv(
+ 
+ void WebGL2RenderingContextBase::uniform4fv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -2835,7 +2835,7 @@ void WebGL2RenderingContextBase::uniform4fv(
+ 
+ void WebGL2RenderingContextBase::uniform1iv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLint> v,
++    const TypedArrayArgument<GLint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLint* data;
+@@ -2850,7 +2850,7 @@ void WebGL2RenderingContextBase::uniform1iv(
+ 
+ void WebGL2RenderingContextBase::uniform2iv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLint> v,
++    const TypedArrayArgument<GLint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLint* data;
+@@ -2865,7 +2865,7 @@ void WebGL2RenderingContextBase::uniform2iv(
+ 
+ void WebGL2RenderingContextBase::uniform3iv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLint> v,
++    const TypedArrayArgument<GLint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLint* data;
+@@ -2880,7 +2880,7 @@ void WebGL2RenderingContextBase::uniform3iv(
+ 
+ void WebGL2RenderingContextBase::uniform4iv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLint> v,
++    const TypedArrayArgument<GLint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLint* data;
+@@ -2895,7 +2895,7 @@ void WebGL2RenderingContextBase::uniform4iv(
+ 
+ void WebGL2RenderingContextBase::uniform1uiv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLuint> v,
++    const TypedArrayArgument<GLuint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLuint* data;
+@@ -2910,7 +2910,7 @@ void WebGL2RenderingContextBase::uniform1uiv(
+ 
+ void WebGL2RenderingContextBase::uniform2uiv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLuint> v,
++    const TypedArrayArgument<GLuint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLuint* data;
+@@ -2925,7 +2925,7 @@ void WebGL2RenderingContextBase::uniform2uiv(
+ 
+ void WebGL2RenderingContextBase::uniform3uiv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLuint> v,
++    const TypedArrayArgument<GLuint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLuint* data;
+@@ -2940,7 +2940,7 @@ void WebGL2RenderingContextBase::uniform3uiv(
+ 
+ void WebGL2RenderingContextBase::uniform4uiv(
+     const WebGLUniformLocation* location,
+-    base::span<const GLuint> v,
++    const TypedArrayArgument<GLuint>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLuint* data;
+@@ -2956,7 +2956,7 @@ void WebGL2RenderingContextBase::uniform4uiv(
+ void WebGL2RenderingContextBase::uniformMatrix2fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -2971,7 +2971,7 @@ void WebGL2RenderingContextBase::uniformMatrix2fv(
+ void WebGL2RenderingContextBase::uniformMatrix3fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -2986,7 +2986,7 @@ void WebGL2RenderingContextBase::uniformMatrix3fv(
+ void WebGL2RenderingContextBase::uniformMatrix4fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> v,
++    const TypedArrayArgument<GLfloat>& v,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3001,7 +3001,7 @@ void WebGL2RenderingContextBase::uniformMatrix4fv(
+ void WebGL2RenderingContextBase::uniformMatrix2x3fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> value,
++    const TypedArrayArgument<GLfloat>& value,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3017,7 +3017,7 @@ void WebGL2RenderingContextBase::uniformMatrix2x3fv(
+ void WebGL2RenderingContextBase::uniformMatrix3x2fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> value,
++    const TypedArrayArgument<GLfloat>& value,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3033,7 +3033,7 @@ void WebGL2RenderingContextBase::uniformMatrix3x2fv(
+ void WebGL2RenderingContextBase::uniformMatrix2x4fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> value,
++    const TypedArrayArgument<GLfloat>& value,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3049,7 +3049,7 @@ void WebGL2RenderingContextBase::uniformMatrix2x4fv(
+ void WebGL2RenderingContextBase::uniformMatrix4x2fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> value,
++    const TypedArrayArgument<GLfloat>& value,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3065,7 +3065,7 @@ void WebGL2RenderingContextBase::uniformMatrix4x2fv(
+ void WebGL2RenderingContextBase::uniformMatrix3x4fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> value,
++    const TypedArrayArgument<GLfloat>& value,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3081,7 +3081,7 @@ void WebGL2RenderingContextBase::uniformMatrix3x4fv(
+ void WebGL2RenderingContextBase::uniformMatrix4x3fv(
+     const WebGLUniformLocation* location,
+     GLboolean transpose,
+-    base::span<const GLfloat> value,
++    const TypedArrayArgument<GLfloat>& value,
+     GLuint src_offset,
+     GLuint src_length) {
+   const GLfloat* data;
+@@ -3407,10 +3407,11 @@ WebGLTexture* WebGL2RenderingContextBase::ValidateTexImageBinding(
+                                   params.function_id != kTexSubImage2D);
+ }
+ 
+-void WebGL2RenderingContextBase::clearBufferiv(GLenum buffer,
+-                                               GLint drawbuffer,
+-                                               base::span<const GLint> value,
+-                                               GLuint src_offset) {
++void WebGL2RenderingContextBase::clearBufferiv(
++    GLenum buffer,
++    GLint drawbuffer,
++    const TypedArrayArgument<GLint>& value,
++    GLuint src_offset) {
+   if (isContextLost() ||
+       !ValidateClearBuffer("clearBufferiv", buffer, value.size(), src_offset)) {
+     return;
+@@ -3424,13 +3425,15 @@ void WebGL2RenderingContextBase::clearBufferiv(GLenum buffer,
+   ClearIfComposited(kClearCallerDrawOrClear);
+   // SAFETY: Already validated by ValidateClearBuffer()
+   ContextGL()->ClearBufferiv(buffer, drawbuffer,
+-                             value.subspan(src_offset).data());
++                             value.subspan(src_offset, buffer == GL_COLOR ? 4u : 1u)
++                                 .data());
+ }
+ 
+-void WebGL2RenderingContextBase::clearBufferuiv(GLenum buffer,
+-                                                GLint drawbuffer,
+-                                                base::span<const GLuint> value,
+-                                                GLuint src_offset) {
++void WebGL2RenderingContextBase::clearBufferuiv(
++    GLenum buffer,
++    GLint drawbuffer,
++    const TypedArrayArgument<GLuint>& value,
++    GLuint src_offset) {
+   if (isContextLost() || !ValidateClearBuffer("clearBufferuiv", buffer,
+                                               value.size(), src_offset)) {
+     return;
+@@ -3443,13 +3446,15 @@ void WebGL2RenderingContextBase::clearBufferuiv(GLenum buffer,
+   // as they cannot have UINT type. Ignore any pending implicit clears.
+ 
+   ContextGL()->ClearBufferuiv(buffer, drawbuffer,
+-                              value.subspan(src_offset).data());
++                              value.subspan(src_offset, buffer == GL_COLOR ? 4u : 1u)
++                                  .data());
+ }
+ 
+-void WebGL2RenderingContextBase::clearBufferfv(GLenum buffer,
+-                                               GLint drawbuffer,
+-                                               base::span<const GLfloat> value,
+-                                               GLuint src_offset) {
++void WebGL2RenderingContextBase::clearBufferfv(
++    GLenum buffer,
++    GLint drawbuffer,
++    const TypedArrayArgument<GLfloat>& value,
++    GLuint src_offset) {
+   if (isContextLost() ||
+       !ValidateClearBuffer("clearBufferfv", buffer, value.size(), src_offset)) {
+     return;
+@@ -3469,7 +3474,8 @@ void WebGL2RenderingContextBase::clearBufferfv(GLenum buffer,
+   ClearIfComposited(kClearCallerDrawOrClear);
+ 
+   ContextGL()->ClearBufferfv(buffer, drawbuffer,
+-                             value.subspan(src_offset).data());
++                             value.subspan(src_offset, buffer == GL_COLOR ? 4u : 1u)
++                                 .data());
+ 
+   // This might have been used to clear the color buffer of the default back
+   // buffer. Notification is required to update the canvas.
+diff --git a/renderer/modules/webgl/webgl2_rendering_context_base.h b/renderer/modules/webgl/webgl2_rendering_context_base.h
+index b50684b6..fce24b30 100644
+--- a/renderer/modules/webgl/webgl2_rendering_context_base.h
++++ b/renderer/modules/webgl/webgl2_rendering_context_base.h
+@@ -682,96 +682,96 @@ class WebGL2RenderingContextBase : public WebGLRenderingContextBase {
+   void uniform3ui(const WebGLUniformLocation*, GLuint, GLuint, GLuint);
+   void uniform4ui(const WebGLUniformLocation*, GLuint, GLuint, GLuint, GLuint);
+   void uniform1fv(const WebGLUniformLocation*,
+-                  base::span<const GLfloat>,
++                  const TypedArrayArgument<GLfloat>&,
+                   GLuint,
+                   GLuint);
+   void uniform2fv(const WebGLUniformLocation*,
+-                  base::span<const GLfloat>,
++                  const TypedArrayArgument<GLfloat>&,
+                   GLuint,
+                   GLuint);
+   void uniform3fv(const WebGLUniformLocation*,
+-                  base::span<const GLfloat>,
++                  const TypedArrayArgument<GLfloat>&,
+                   GLuint,
+                   GLuint);
+   void uniform4fv(const WebGLUniformLocation*,
+-                  base::span<const GLfloat>,
++                  const TypedArrayArgument<GLfloat>&,
+                   GLuint,
+                   GLuint);
+   void uniform1iv(const WebGLUniformLocation*,
+-                  base::span<const GLint>,
++                  const TypedArrayArgument<GLint>&,
+                   GLuint,
+                   GLuint);
+   void uniform2iv(const WebGLUniformLocation*,
+-                  base::span<const GLint>,
++                  const TypedArrayArgument<GLint>&,
+                   GLuint,
+                   GLuint);
+   void uniform3iv(const WebGLUniformLocation*,
+-                  base::span<const GLint>,
++                  const TypedArrayArgument<GLint>&,
+                   GLuint,
+                   GLuint);
+   void uniform4iv(const WebGLUniformLocation*,
+-                  base::span<const GLint>,
++                  const TypedArrayArgument<GLint>&,
+                   GLuint,
+                   GLuint);
+   void uniform1uiv(const WebGLUniformLocation*,
+-                   base::span<const GLuint>,
++                   const TypedArrayArgument<GLuint>&,
+                    GLuint,
+                    GLuint);
+   void uniform2uiv(const WebGLUniformLocation*,
+-                   base::span<const GLuint>,
++                   const TypedArrayArgument<GLuint>&,
+                    GLuint,
+                    GLuint);
+   void uniform3uiv(const WebGLUniformLocation*,
+-                   base::span<const GLuint>,
++                   const TypedArrayArgument<GLuint>&,
+                    GLuint,
+                    GLuint);
+   void uniform4uiv(const WebGLUniformLocation*,
+-                   base::span<const GLuint>,
++                   const TypedArrayArgument<GLuint>&,
+                    GLuint,
+                    GLuint);
+   void uniformMatrix2fv(const WebGLUniformLocation*,
+                         GLboolean,
+-                        base::span<const GLfloat>,
++                        const TypedArrayArgument<GLfloat>&,
+                         GLuint,
+                         GLuint);
+   void uniformMatrix3fv(const WebGLUniformLocation*,
+                         GLboolean,
+-                        base::span<const GLfloat>,
++                        const TypedArrayArgument<GLfloat>&,
+                         GLuint,
+                         GLuint);
+   void uniformMatrix4fv(const WebGLUniformLocation*,
+                         GLboolean,
+-                        base::span<const GLfloat>,
++                        const TypedArrayArgument<GLfloat>&,
+                         GLuint,
+                         GLuint);
+   void uniformMatrix2x3fv(const WebGLUniformLocation*,
+                           GLboolean,
+-                          base::span<const GLfloat>,
++                          const TypedArrayArgument<GLfloat>&,
+                           GLuint,
+                           GLuint);
+   void uniformMatrix3x2fv(const WebGLUniformLocation*,
+                           GLboolean,
+-                          base::span<const GLfloat>,
++                          const TypedArrayArgument<GLfloat>&,
+                           GLuint,
+                           GLuint);
+   void uniformMatrix2x4fv(const WebGLUniformLocation*,
+                           GLboolean,
+-                          base::span<const GLfloat>,
++                          const TypedArrayArgument<GLfloat>&,
+                           GLuint,
+                           GLuint);
+   void uniformMatrix4x2fv(const WebGLUniformLocation*,
+                           GLboolean,
+-                          base::span<const GLfloat>,
++                          const TypedArrayArgument<GLfloat>&,
+                           GLuint,
+                           GLuint);
+   void uniformMatrix3x4fv(const WebGLUniformLocation*,
+                           GLboolean,
+-                          base::span<const GLfloat>,
++                          const TypedArrayArgument<GLfloat>&,
+                           GLuint,
+                           GLuint);
+   void uniformMatrix4x3fv(const WebGLUniformLocation*,
+                           GLboolean,
+-                          base::span<const GLfloat>,
++                          const TypedArrayArgument<GLfloat>&,
+                           GLuint,
+                           GLuint);
+   // Have to re-declare/re-define the following uniform*()
+@@ -818,9 +818,9 @@ class WebGL2RenderingContextBase : public WebGLRenderingContextBase {
+ 
+   /* Multiple Render Targets */
+   void drawBuffers(const Vector<GLenum>&);
+-  void clearBufferiv(GLenum, GLint, base::span<const GLint>, GLuint);
+-  void clearBufferuiv(GLenum, GLint, base::span<const GLuint>, GLuint);
+-  void clearBufferfv(GLenum, GLint, base::span<const GLfloat>, GLuint);
++  void clearBufferiv(GLenum, GLint, const TypedArrayArgument<GLint>&, GLuint);
++  void clearBufferuiv(GLenum, GLint, const TypedArrayArgument<GLuint>&, GLuint);
++  void clearBufferfv(GLenum, GLint, const TypedArrayArgument<GLfloat>&, GLuint);
+   void clearBufferfi(GLenum, GLint, GLfloat, GLint);
+ 
+   /* Query Objects */
+diff --git a/renderer/modules/webgl/webgl_multi_draw.cc b/renderer/modules/webgl/webgl_multi_draw.cc
+index 24027d11..59b6d629 100644
+--- a/renderer/modules/webgl/webgl_multi_draw.cc
++++ b/renderer/modules/webgl/webgl_multi_draw.cc
+@@ -42,12 +42,13 @@ const char* WebGLMultiDraw::ExtensionName() {
+   return "WEBGL_multi_draw";
+ }
+ 
+-void WebGLMultiDraw::multiDrawArraysWEBGL(GLenum mode,
+-                                          base::span<const int32_t> firsts,
+-                                          GLuint firstsOffset,
+-                                          base::span<const int32_t> counts,
+-                                          GLuint countsOffset,
+-                                          GLsizei drawcount) {
++void WebGLMultiDraw::multiDrawArraysWEBGL(
++    GLenum mode,
++    const TypedArrayArgument<int32_t>& firsts,
++    GLuint firstsOffset,
++    const TypedArrayArgument<int32_t>& counts,
++    GLuint countsOffset,
++    GLsizei drawcount) {
+   WebGLExtensionScopedContext scoped(this);
+   if (scoped.IsLost() ||
+       !ValidateDrawcount(&scoped, "multiDrawArraysWEBGL", drawcount) ||
+@@ -64,17 +65,21 @@ void WebGLMultiDraw::multiDrawArraysWEBGL(GLenum mode,
+       "multiDrawArraysWEBGL", CanvasPerformanceMonitor::DrawType::kDrawArrays,
+       [&]() {
+         scoped.Context()->ContextGL()->MultiDrawArraysWEBGL(
+-            mode, &firsts[firstsOffset], &counts[countsOffset], drawcount);
++            mode,
++            firsts.subspan(firstsOffset, drawcount).data(),
++            counts.subspan(countsOffset, drawcount).data(),
++            drawcount);
+       });
+ }
+ 
+-void WebGLMultiDraw::multiDrawElementsWEBGL(GLenum mode,
+-                                            base::span<const int32_t> counts,
+-                                            GLuint countsOffset,
+-                                            GLenum type,
+-                                            base::span<const int32_t> offsets,
+-                                            GLuint offsetsOffset,
+-                                            GLsizei drawcount) {
++void WebGLMultiDraw::multiDrawElementsWEBGL(
++    GLenum mode,
++    const TypedArrayArgument<int32_t>& counts,
++    GLuint countsOffset,
++    GLenum type,
++    const TypedArrayArgument<int32_t>& offsets,
++    GLuint offsetsOffset,
++    GLsizei drawcount) {
+   WebGLExtensionScopedContext scoped(this);
+   if (scoped.IsLost() ||
+       !ValidateDrawcount(&scoped, "multiDrawElementsWEBGL", drawcount) ||
+@@ -91,18 +96,21 @@ void WebGLMultiDraw::multiDrawElementsWEBGL(GLenum mode,
+       "multiDrawElementsWEBGL",
+       CanvasPerformanceMonitor::DrawType::kDrawElements, [&]() {
+         scoped.Context()->ContextGL()->MultiDrawElementsWEBGL(
+-            mode, &counts[countsOffset], type, &offsets[offsetsOffset],
++            mode,
++            counts.subspan(countsOffset, drawcount).data(),
++            type,
++            offsets.subspan(offsetsOffset, drawcount).data(),
+             drawcount);
+       });
+ }
+ 
+ void WebGLMultiDraw::multiDrawArraysInstancedWEBGL(
+     GLenum mode,
+-    base::span<const int32_t> firsts,
++    const TypedArrayArgument<int32_t>& firsts,
+     GLuint firstsOffset,
+-    base::span<const int32_t> counts,
++    const TypedArrayArgument<int32_t>& counts,
+     GLuint countsOffset,
+-    base::span<const int32_t> instanceCounts,
++    const TypedArrayArgument<int32_t>& instanceCounts,
+     GLuint instanceCountsOffset,
+     GLsizei drawcount) {
+   WebGLExtensionScopedContext scoped(this);
+@@ -124,19 +132,22 @@ void WebGLMultiDraw::multiDrawArraysInstancedWEBGL(
+       "multiDrawArraysInstancedWEBGL",
+       CanvasPerformanceMonitor::DrawType::kDrawArrays, [&]() {
+         scoped.Context()->ContextGL()->MultiDrawArraysInstancedWEBGL(
+-            mode, &firsts[firstsOffset], &counts[countsOffset],
+-            &instanceCounts[instanceCountsOffset], drawcount);
++            mode,
++            firsts.subspan(firstsOffset, drawcount).data(),
++            counts.subspan(countsOffset, drawcount).data(),
++            instanceCounts.subspan(instanceCountsOffset, drawcount).data(),
++            drawcount);
+       });
+ }
+ 
+ void WebGLMultiDraw::multiDrawElementsInstancedWEBGL(
+     GLenum mode,
+-    base::span<const int32_t> counts,
++    const TypedArrayArgument<int32_t>& counts,
+     GLuint countsOffset,
+     GLenum type,
+-    base::span<const int32_t> offsets,
++    const TypedArrayArgument<int32_t>& offsets,
+     GLuint offsetsOffset,
+-    base::span<const int32_t> instanceCounts,
++    const TypedArrayArgument<int32_t>& instanceCounts,
+     GLuint instanceCountsOffset,
+     GLsizei drawcount) {
+   WebGLExtensionScopedContext scoped(this);
+@@ -159,8 +170,12 @@ void WebGLMultiDraw::multiDrawElementsInstancedWEBGL(
+       "multiDrawElementsInstancedWEBGL",
+       CanvasPerformanceMonitor::DrawType::kDrawElements, [&]() {
+         scoped.Context()->ContextGL()->MultiDrawElementsInstancedWEBGL(
+-            mode, &counts[countsOffset], type, &offsets[offsetsOffset],
+-            &instanceCounts[instanceCountsOffset], drawcount);
++            mode,
++            counts.subspan(countsOffset, drawcount).data(),
++            type,
++            offsets.subspan(offsetsOffset, drawcount).data(),
++            instanceCounts.subspan(instanceCountsOffset, drawcount).data(),
++            drawcount);
+       });
+ }
+ 
+diff --git a/renderer/modules/webgl/webgl_multi_draw.h b/renderer/modules/webgl/webgl_multi_draw.h
+index 9ad5096d..41b2fc08 100644
+--- a/renderer/modules/webgl/webgl_multi_draw.h
++++ b/renderer/modules/webgl/webgl_multi_draw.h
+@@ -5,6 +5,7 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_WEBGL_MULTI_DRAW_H_
+ #define THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_WEBGL_MULTI_DRAW_H_
+ 
++#include "third_party/blink/renderer/bindings/core/v8/pass_as_span.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_extension.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_multi_draw_common.h"
+ 
+@@ -24,38 +25,38 @@ class WebGLMultiDraw final : public WebGLExtension,
+   WebGLExtensionName GetName() const override;
+ 
+   void multiDrawArraysWEBGL(GLenum mode,
+-                            base::span<const int32_t> firstsList,
++                            const TypedArrayArgument<int32_t>& firstsList,
+                             GLuint firstsOffset,
+-                            base::span<const int32_t> countsList,
++                            const TypedArrayArgument<int32_t>& countsList,
+                             GLuint countsOffset,
+                             GLsizei drawcount);
+ 
+   void multiDrawElementsWEBGL(GLenum mode,
+-                              base::span<const int32_t> countsList,
++                              const TypedArrayArgument<int32_t>& countsList,
+                               GLuint countsOffset,
+                               GLenum type,
+-                              base::span<const int32_t> offsetsList,
++                              const TypedArrayArgument<int32_t>& offsetsList,
+                               GLuint offsetsOffset,
+                               GLsizei drawcount);
+ 
+   void multiDrawArraysInstancedWEBGL(
+       GLenum mode,
+-      base::span<const int32_t> firstsList,
++      const TypedArrayArgument<int32_t>& firstsList,
+       GLuint firstsOffset,
+-      base::span<const int32_t> countsList,
++      const TypedArrayArgument<int32_t>& countsList,
+       GLuint countsOffset,
+-      base::span<const int32_t> instanceCountsList,
++      const TypedArrayArgument<int32_t>& instanceCountsList,
+       GLuint instanceCountsOffset,
+       GLsizei drawcount);
+ 
+   void multiDrawElementsInstancedWEBGL(
+       GLenum mode,
+-      base::span<const int32_t> countsList,
++      const TypedArrayArgument<int32_t>& countsList,
+       GLuint countsOffset,
+       GLenum type,
+-      base::span<const int32_t> offsetsList,
++      const TypedArrayArgument<int32_t>& offsetsList,
+       GLuint offsetsOffset,
+-      base::span<const int32_t> instanceCountsList,
++      const TypedArrayArgument<int32_t>& instanceCountsList,
+       GLuint instanceCountsOffset,
+       GLsizei drawcount);
+ };
+diff --git a/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.cc b/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.cc
+index 30fe4be1..d904d04b 100644
+--- a/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.cc
++++ b/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.cc
+@@ -57,13 +57,13 @@ const char* WebGLMultiDrawInstancedBaseVertexBaseInstance::ExtensionName() {
+ void WebGLMultiDrawInstancedBaseVertexBaseInstance::
+     multiDrawArraysInstancedBaseInstanceWEBGL(
+         GLenum mode,
+-        base::span<const int32_t> firsts,
++        const TypedArrayArgument<int32_t>& firsts,
+         GLuint firsts_offset,
+-        base::span<const int32_t> counts,
++        const TypedArrayArgument<int32_t>& counts,
+         GLuint counts_offset,
+-        base::span<const int32_t> instance_counts,
++        const TypedArrayArgument<int32_t>& instance_counts,
+         GLuint instance_counts_offset,
+-        base::span<const uint32_t> baseinstances,
++        const TypedArrayArgument<uint32_t>& baseinstances,
+         GLuint baseinstances_offset,
+         GLsizei drawcount) {
+   WebGLExtensionScopedContext scoped(this);
+@@ -92,25 +92,28 @@ void WebGLMultiDrawInstancedBaseVertexBaseInstance::
+         scoped.Context()
+             ->ContextGL()
+             ->MultiDrawArraysInstancedBaseInstanceWEBGL(
+-                mode, &firsts[firsts_offset], &counts[counts_offset],
+-                &instance_counts[instance_counts_offset],
+-                &baseinstances[baseinstances_offset], drawcount);
++                mode,
++                firsts.subspan(firsts_offset, drawcount).data(),
++                counts.subspan(counts_offset, drawcount).data(),
++                instance_counts.subspan(instance_counts_offset, drawcount).data(),
++                baseinstances.subspan(baseinstances_offset, drawcount).data(),
++                drawcount);
+       });
+ }
+ 
+ void WebGLMultiDrawInstancedBaseVertexBaseInstance::
+     multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(
+         GLenum mode,
+-        base::span<const int32_t> counts,
++        const TypedArrayArgument<int32_t>& counts,
+         GLuint counts_offset,
+         GLenum type,
+-        base::span<const int32_t> offsets,
++        const TypedArrayArgument<int32_t>& offsets,
+         GLuint offsets_offset,
+-        base::span<const int32_t> instance_counts,
++        const TypedArrayArgument<int32_t>& instance_counts,
+         GLuint instance_counts_offset,
+-        base::span<const int32_t> basevertices,
++        const TypedArrayArgument<int32_t>& basevertices,
+         GLuint basevertices_offset,
+-        base::span<const uint32_t> baseinstances,
++        const TypedArrayArgument<uint32_t>& baseinstances,
+         GLuint baseinstances_offset,
+         GLsizei drawcount) {
+   WebGLExtensionScopedContext scoped(this);
+@@ -147,10 +150,14 @@ void WebGLMultiDrawInstancedBaseVertexBaseInstance::
+         scoped.Context()
+             ->ContextGL()
+             ->MultiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(
+-                mode, &counts[counts_offset], type, &offsets[offsets_offset],
+-                &instance_counts[instance_counts_offset],
+-                &basevertices[basevertices_offset],
+-                &baseinstances[baseinstances_offset], drawcount);
++                mode,
++                counts.subspan(counts_offset, drawcount).data(),
++                type,
++                offsets.subspan(offsets_offset, drawcount).data(),
++                instance_counts.subspan(instance_counts_offset, drawcount).data(),
++                basevertices.subspan(basevertices_offset, drawcount).data(),
++                baseinstances.subspan(baseinstances_offset, drawcount).data(),
++                drawcount);
+       });
+ }
+ 
+diff --git a/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.h b/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.h
+index dd1327d4..9d9a2059 100644
+--- a/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.h
++++ b/renderer/modules/webgl/webgl_multi_draw_instanced_base_vertex_base_instance.h
+@@ -5,6 +5,7 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_WEBGL_MULTI_DRAW_INSTANCED_BASE_VERTEX_BASE_INSTANCE_H_
+ #define THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_WEBGL_MULTI_DRAW_INSTANCED_BASE_VERTEX_BASE_INSTANCE_H_
+ 
++#include "third_party/blink/renderer/bindings/core/v8/pass_as_span.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_extension.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_multi_draw_common.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
+@@ -28,28 +29,28 @@ class WebGLMultiDrawInstancedBaseVertexBaseInstance final
+ 
+   void multiDrawArraysInstancedBaseInstanceWEBGL(
+       GLenum mode,
+-      base::span<const int32_t> firsts_list,
++      const TypedArrayArgument<int32_t>& firsts_list,
+       GLuint firsts_offset,
+-      base::span<const int32_t> counts_list,
++      const TypedArrayArgument<int32_t>& counts_list,
+       GLuint counts_offset,
+-      base::span<const int32_t> instance_counts_list,
++      const TypedArrayArgument<int32_t>& instance_counts_list,
+       GLuint instance_counts_offset,
+-      base::span<const uint32_t> baseinstances_list,
++      const TypedArrayArgument<uint32_t>& baseinstances_list,
+       GLuint baseinstances_offset,
+       GLsizei drawcount);
+ 
+   void multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(
+       GLenum mode,
+-      base::span<const int32_t> counts_list,
++      const TypedArrayArgument<int32_t>& counts_list,
+       GLuint counts_offset,
+       GLenum type,
+-      base::span<const int32_t> offsets_list,
++      const TypedArrayArgument<int32_t>& offsets_list,
+       GLuint offsets_offset,
+-      base::span<const int32_t> instance_counts_list,
++      const TypedArrayArgument<int32_t>& instance_counts_list,
+       GLuint instance_counts_offset,
+-      base::span<const int32_t> basevertices_list,
++      const TypedArrayArgument<int32_t>& basevertices_list,
+       GLuint basevertices_offset,
+-      base::span<const uint32_t> baseinstances_list,
++      const TypedArrayArgument<uint32_t>& baseinstances_list,
+       GLuint baseinstances_offset,
+       GLsizei drawcount);
+ };
+diff --git a/renderer/modules/webgl/webgl_rendering_context_base.h b/renderer/modules/webgl/webgl_rendering_context_base.h
+index 89229956..ac78f594 100644
+--- a/renderer/modules/webgl/webgl_rendering_context_base.h
++++ b/renderer/modules/webgl/webgl_rendering_context_base.h
+@@ -38,6 +38,7 @@
+ #include "device/vr/public/mojom/vr_service.mojom-blink-forward.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/web_graphics_context_3d_provider.h"
++#include "third_party/blink/renderer/bindings/core/v8/pass_as_span.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_webgl_context_attributes.h"
+@@ -1808,6 +1809,45 @@ class MODULES_EXPORT WebGLRenderingContextBase
+         required_min_size, src_offset, length, out_data, out_length);
+   }
+ 
++  // The same for arrays of which only a part is converted.
++  template <typename T>
++  bool ValidateUniformParameters(const char* function_name,
++                                 const WebGLUniformLocation* location,
++                                 const TypedArrayArgument<T>& v,
++                                 GLsizei required_min_size,
++                                 GLuint src_offset,
++                                 size_t src_length,
++                                 const T** out_data,
++                                 GLuint* out_length) {
++    if (!ValidateUniformParameters(function_name, location,
++                                   v.unconverted_span(), required_min_size,
++                                   src_offset, src_length, out_data,
++                                   out_length)) {
++      return false;
++    }
++    *out_data =
++        v.subspan(src_offset, size_t{*out_length} * required_min_size).data();
++    return true;
++  }
++  bool ValidateUniformMatrixParameters(const char* function_name,
++                                       const WebGLUniformLocation* location,
++                                       GLboolean transpose,
++                                       const TypedArrayArgument<GLfloat>& v,
++                                       GLsizei required_min_size,
++                                       GLuint src_offset,
++                                       size_t src_length,
++                                       const GLfloat** out_data,
++                                       GLuint* out_length) {
++    if (!ValidateUniformMatrixParameters(
++            function_name, location, transpose, v.unconverted_span(),
++            required_min_size, src_offset, src_length, out_data, out_length)) {
++      return false;
++    }
++    *out_data =
++        v.subspan(src_offset, size_t{*out_length} * required_min_size).data();
++    return true;
++  }
++
+   // Helper function to validate the target for bufferData and
+   // getBufferParameter.
+   virtual bool ValidateBufferTarget(const char* function_name, GLenum target);

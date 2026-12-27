@@ -1,0 +1,55 @@
+From 65cd2830559cb683ad8ba1337e530fb8345b297c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 04:52:21 -0600
+Subject: [PATCH] AIX: set up fontconfig in the renderer as in the browser
+ process
+
+The renderer asks fontconfig by itself on AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/BUILD.gn                               | 4 ++++
+ renderer/renderer_main_platform_delegate_aix.cc | 8 +++++++-
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/renderer/BUILD.gn b/renderer/BUILD.gn
+index 2ddf420..58138ea 100644
+--- a/renderer/BUILD.gn
++++ b/renderer/BUILD.gn
+@@ -359,6 +359,10 @@ target(link_target_type, "renderer") {
+     deps += [ "//components/services/font/public/cpp" ]
+   }
+ 
++  if (current_os == "aix") {
++    deps += [ "//third_party/fontconfig" ]
++  }
++
+   if (is_fuchsia) {
+     sources += [ "renderer_main_platform_delegate_fuchsia.cc" ]
+     public_deps += [ "//third_party/fuchsia-sdk/sdk/fidl/fuchsia.mediacodec:fuchsia.mediacodec_hlcpp" ]
+diff --git a/renderer/renderer_main_platform_delegate_aix.cc b/renderer/renderer_main_platform_delegate_aix.cc
+index 0456c0d..2d19d87 100644
+--- a/renderer/renderer_main_platform_delegate_aix.cc
++++ b/renderer/renderer_main_platform_delegate_aix.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "content/renderer/renderer_main_platform_delegate.h"
+ 
++#include "ui/gfx/linux/fontconfig_util.h"
++
+ namespace content {
+ 
+ RendererMainPlatformDelegate::RendererMainPlatformDelegate(
+@@ -11,7 +13,11 @@ RendererMainPlatformDelegate::RendererMainPlatformDelegate(
+ 
+ RendererMainPlatformDelegate::~RendererMainPlatformDelegate() = default;
+ 
+-void RendererMainPlatformDelegate::PlatformInitialize() {}
++void RendererMainPlatformDelegate::PlatformInitialize() {
++  // This process asks fontconfig for fonts by itself. Set it up in the same way
++  // as in the browser process, so that both find the same fonts.
++  gfx::GetGlobalFontConfig();
++}
+ 
+ void RendererMainPlatformDelegate::PlatformUninitialize() {}
+ 
