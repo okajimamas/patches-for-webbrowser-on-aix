@@ -18,11 +18,15 @@ This is an experimental project, not a polished or production-ready port, and it
 
 ## What is here
 
-| Folder | Contents |
-|---|---|
-| [firefox/](firefox) | Firefox 153 ESR: patches, build scripts, instructions |
-| [chromium/](chromium) | Chromium 146: patches, instructions |
-| [mesa/](mesa) | patches for Mesa 25.0.7, which draws WebGL on the CPU |
+**Browsers**
+
+- [firefox/](firefox): Firefox 153 ESR: patches, build scripts, instructions
+- [chromium/](chromium): Chromium 146: patches, instructions
+
+**Shared component**
+
+- [mesa/](mesa): patches for Mesa 25.0.7, the library that both browsers use to draw WebGL on
+  the CPU (optional in Chromium)
 
 **This is an experiment.** The usual sandboxes of Firefox and Chromium are not available in
 these ports, and each browser is made from one fixed state of the source that doesn't get
