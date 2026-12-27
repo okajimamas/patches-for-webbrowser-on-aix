@@ -1,0 +1,119 @@
+From a797f32d304fe1cb863a3d612226028e449fe384 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 12:31:58 -0600
+Subject: [PATCH] Keep messages of JavaScript bindings in host byte order
+
+The bindings used a typed array to find out the byte order of the host, which is
+wrong when typed arrays are little endian on a big-endian host.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ public/js/BUILD.gn                |  9 +++++++++
+ public/js/big_endian_host.js.part |  4 ++++
+ public/js/bindings_lite.js        | 22 +++++++++++++---------
+ 3 files changed, 26 insertions(+), 9 deletions(-)
+ create mode 100644 public/js/big_endian_host.js.part
+
+diff --git a/public/js/BUILD.gn b/public/js/BUILD.gn
+index 96e0f16..49e9933 100644
+--- a/public/js/BUILD.gn
++++ b/public/js/BUILD.gn
+@@ -2,6 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//v8/gni/v8.gni")
+ import("//build/config/python.gni")
+ import("//mojo/public/tools/bindings/mojom.gni")
+ import("//third_party/closure_compiler/closure_args.gni")
+@@ -92,6 +93,9 @@ concatenate_files("generate_mojo_internal_js") {
+     "mojo_internal_preamble.js.part",
+     "bindings_lite.js",
+   ]
++  if (v8_little_endian_typed_arrays) {
++    inputs += [ "big_endian_host.js.part" ]
++  }
+   output = "mojo_internal.js"
+ }
+ 
+@@ -126,6 +130,11 @@ concatenate_files("bindings_uncompiled_module") {
+   inputs = [
+     "bindings_uncompiled_module_preamble.js.part",
+     "bindings_lite.js",
++  ]
++  if (v8_little_endian_typed_arrays) {
++    inputs += [ "big_endian_host.js.part" ]
++  }
++  inputs += [
+     "$root_gen_dir/mojo/public/interfaces/bindings/interface_control_messages.mojom-lite.js",
+     "$root_gen_dir/mojo/public/interfaces/bindings/pipe_control_messages.mojom-lite.js",
+     "interface_support.js",
+diff --git a/public/js/big_endian_host.js.part b/public/js/big_endian_host.js.part
+new file mode 100644
+index 0000000..fe431d9
+--- /dev/null
++++ b/public/js/big_endian_host.js.part
+@@ -0,0 +1,4 @@
++
++// Typed arrays are little endian here, but messages have the byte order of the
++// host.
++mojo.internal.kHostLittleEndian = false;
+diff --git a/public/js/bindings_lite.js b/public/js/bindings_lite.js
+index 8caf6f6..66dfbd4 100644
+--- a/public/js/bindings_lite.js
++++ b/public/js/bindings_lite.js
+@@ -45,6 +45,8 @@ mojo.internal.kMessageFlagIsResponse = 1 << 1;
+ mojo.internal.kInterfaceNamespaceBit = 0x80000000;
+ 
+ /** @const {boolean} */
++// big_endian_host.js.part replaces this where typed arrays don't have the byte
++// order of the host.
+ mojo.internal.kHostLittleEndian = (function() {
+   const wordBytes = new Uint8Array(new Uint16Array([1]).buffer);
+   return !!wordBytes[0];
+@@ -427,13 +429,13 @@ mojo.internal.Message = class {
+     /** @private {number} */
+     this.nextInterfaceIdIndex_ = 0;
+ 
+-    /** @private {?Uint32Array} */
++    /** @private {?DataView} */
+     this.interfaceIds_ = null;
+ 
+     if (dimensions.numInterfaceIds) {
+-      this.interfaceIds_ = new Uint32Array(
++      this.interfaceIds_ = new DataView(
+           this.buffer, headerWithPayloadSize + mojo.internal.kArrayHeaderSize,
+-          dimensions.numInterfaceIds);
++          dimensions.numInterfaceIds * 4);
+     }
+ 
+     /** @private {number} */
+@@ -550,7 +552,8 @@ mojo.internal.Encoder = class {
+     const id = sender.associatePeerOfOutgoingEndpoint(endpoint);
+     const index = this.message_.nextInterfaceIdIndex_++;
+     this.encodeUint32(offset, index);
+-    this.message_.interfaceIds_[index] = id;
++    this.message_.interfaceIds_.setUint32(
++        index * 4, id, mojo.internal.kHostLittleEndian);
+   }
+ 
+   encodeString(offset, value) {
+@@ -1236,12 +1239,13 @@ mojo.internal.Decoder = class {
+     const interfaceIdsOffset = Number(mojo.internal.getUint64(message, 40));
+     const numInterfaceIds = message.getUint32(
+         interfaceIdsOffset + 44, mojo.internal.kHostLittleEndian);
+-    const interfaceIds = new Uint32Array(
+-        message.buffer,
+-        interfaceIdsOffset + mojo.internal.kArrayHeaderSize + 40,
+-        numInterfaceIds);
+     const index = this.decodeUint32(offset);
+-    const interfaceId = interfaceIds[index];
++    if (index >= numInterfaceIds) {
++      throw new Error('invalid index of an associated endpoint');
++    }
++    const interfaceId = message.getUint32(
++        interfaceIdsOffset + mojo.internal.kArrayHeaderSize + 40 + index * 4,
++        mojo.internal.kHostLittleEndian);
+     const endpoint = new mojo.internal.interfaceSupport.Endpoint(
+         receivingEndpoint.router, interfaceId);
+     receivingEndpoint.router.addEndpoint(endpoint, interfaceId);

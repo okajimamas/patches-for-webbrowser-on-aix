@@ -1,0 +1,24 @@
+From 0bafb6a080e229e88fec94c71f87419e9179ea24 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:27 -0600
+Subject: [PATCH] Work without GLOB_TILDE
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/remote_file_oss.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/common/remote_file_oss.cc b/src/common/remote_file_oss.cc
+index fb6f23a..f93f5df 100644
+--- a/src/common/remote_file_oss.cc
++++ b/src/common/remote_file_oss.cc
+@@ -377,6 +377,9 @@ int HandleGlobError(const char *epath, int eerrno) {
+ absl::Status RemoteGlobMatch(std::string_view glob,
+                              std::vector<std::string> &matches) {
+ #if defined(FUZZTEST_HAS_OSS_GLOB)
++#ifndef GLOB_TILDE
++#define GLOB_TILDE 0  // An extension that some systems, such as AIX, lack.
++#endif
+   // See `man glob.3`.
+   ::glob_t glob_ret = {};
+   if (int ret = ::glob(std::string{glob}.c_str(), GLOB_TILDE, HandleGlobError,

@@ -1,0 +1,20 @@
+From d8f2f26bcf97f9b1fef8c91af29df17df18ca84f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:28 -0600
+Subject: [PATCH] Keep the copyright years of the files that AIX files follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/animation/animation_aix.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/gfx/animation/animation_aix.cc b/gfx/animation/animation_aix.cc
+index fc793ef..01e5650 100644
+--- a/gfx/animation/animation_aix.cc
++++ b/gfx/animation/animation_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2011 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 

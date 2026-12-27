@@ -1,0 +1,43 @@
+From ea32072a0da5f836b40e01c925da2d2724a3e901 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:39:59 -0600
+Subject: [PATCH] raw_ptr no-compile test: expect the message of builds without
+ PartitionAlloc
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/partition_alloc/page_allocator_internals_posix.h     | 2 +-
+ .../src/partition_alloc/pointers/raw_ptr_nocompile.nc        | 5 +++++
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h b/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
+index 90085c1..209f620 100644
+--- a/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
++++ b/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
+@@ -332,7 +332,7 @@ void DiscardSystemPagesInternal(uintptr_t address, size_t length) {
+   // performance benefits unclear.
+   //
+   // Therefore, we just do the simple thing: MADV_DONTNEED.
+-  PA_PCHECK(0 == madvise(ptr, length, MADV_DONTNEED));
++  PA_PCHECK(0 == madvise(static_cast<char*>(ptr), length, MADV_DONTNEED));
+ #endif  // PA_BUILDFLAG(IS_APPLE)
+ }
+ 
+diff --git a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc
+index e6a7ec8..a518b49 100644
+--- a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc
++++ b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc
+@@ -27,8 +27,13 @@ enum TypeB {};
+ 
+ void UnknownTraits() {
+   constexpr auto InvalidRawPtrTrait = static_cast<base::RawPtrTraits>(-1);
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   raw_ptr<TypeA, InvalidRawPtrTrait> ptr_a;                                // expected-error@*:* {{Unknown raw_ptr trait(s)}}
+   raw_ptr<TypeB, DisableDanglingPtrDetection | InvalidRawPtrTrait> ptr_b;  // expected-error@*:* {{Unknown raw_ptr trait(s)}}
++#else
++  raw_ptr<TypeA, InvalidRawPtrTrait> ptr_a;                                // expected-error@*:* {{static assertion failed due to requirement}}
++  raw_ptr<TypeB, DisableDanglingPtrDetection | InvalidRawPtrTrait> ptr_b;  // expected-error@*:* {{static assertion failed due to requirement}}
++#endif
+ }
+ 
+ void DifferentTypeAssignment() {

@@ -1,0 +1,365 @@
+From d6a729effaa683c9d7acaae692a06fac68ad6592 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 12:31:57 -0600
+Subject: [PATCH] Test the byte order of typed arrays
+
+Also let the fast API test functions of d8 read typed arrays with their byte
+order.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/d8/d8-test.cc                     |  17 +-
+ test/mjsunit/typedarray-byte-order.js | 290 ++++++++++++++++++++++++++
+ 2 files changed, 299 insertions(+), 8 deletions(-)
+ create mode 100644 test/mjsunit/typedarray-byte-order.js
+
+diff --git a/src/d8/d8-test.cc b/src/d8/d8-test.cc
+index 67ee85a..78fc7b0 100644
+--- a/src/d8/d8-test.cc
++++ b/src/d8/d8-test.cc
+@@ -7,6 +7,7 @@
+ #include "include/v8-fast-api-calls.h"
+ #include "include/v8-template.h"
+ #include "src/api/api-inl.h"
++#include "src/objects/typed-array-byte-order.h"
+ 
+ // This file exposes a d8.test.fast_c_api object, which adds testing facility
+ // for writing mjsunit tests that exercise fast API calls.
+@@ -385,7 +386,7 @@ class FastCApiObject {
+     size_t length = typed_array_arg.As<TypedArray>()->ByteLength() / sizeof(T);
+     double sum = 0;
+     for (size_t i = 0; i < length; ++i) {
+-      sum += static_cast<double>(memory[i]);
++      sum += static_cast<double>(i::LoadTypedArrayElement(memory + i));
+     }
+     return static_cast<Type>(sum);
+   }
+@@ -422,15 +423,15 @@ class FastCApiObject {
+       int64_t sum = 0;
+       for (unsigned i = 0; i < length; ++i) {
+         if (typed_array_arg->IsUint8Array()) {
+-          sum += static_cast<uint8_t*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<uint8_t*>(data) + i);
+         } else if (typed_array_arg->IsInt32Array()) {
+-          sum += static_cast<int32_t*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<int32_t*>(data) + i);
+         } else if (typed_array_arg->IsUint32Array()) {
+-          sum += static_cast<uint32_t*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<uint32_t*>(data) + i);
+         } else if (typed_array_arg->IsBigInt64Array()) {
+-          sum += static_cast<int64_t*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<int64_t*>(data) + i);
+         } else if (typed_array_arg->IsBigUint64Array()) {
+-          sum += static_cast<uint64_t*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<uint64_t*>(data) + i);
+         }
+       }
+       info.GetReturnValue().Set(Number::New(isolate, sum));
+@@ -439,9 +440,9 @@ class FastCApiObject {
+       double sum = 0;
+       for (unsigned i = 0; i < length; ++i) {
+         if (typed_array_arg->IsFloat32Array()) {
+-          sum += static_cast<float*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<float*>(data) + i);
+         } else if (typed_array_arg->IsFloat64Array()) {
+-          sum += static_cast<double*>(data)[i];
++          sum += i::LoadTypedArrayElement(static_cast<double*>(data) + i);
+         }
+       }
+       info.GetReturnValue().Set(Number::New(isolate, sum));
+diff --git a/test/mjsunit/typedarray-byte-order.js b/test/mjsunit/typedarray-byte-order.js
+new file mode 100644
+index 0000000..b01ca13
+--- /dev/null
++++ b/test/mjsunit/typedarray-byte-order.js
+@@ -0,0 +1,290 @@
++// Copyright 2026 the V8 project authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Flags: --allow-natives-syntax --js-float16array --sparkplug
++
++// All ways to read and write the elements of typed arrays have to agree on
++// their byte order. DataView has an explicit one, so it is the reference.
++
++const kLittle = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
++
++const kinds = [
++  [Int8Array, 'Int8', [1, -2, 127, -128]],
++  [Uint8Array, 'Uint8', [1, 2, 255, 128]],
++  [Int16Array, 'Int16', [1, -2, 0x1234, -0x7edc]],
++  [Uint16Array, 'Uint16', [1, 2, 0x1234, 0xfedc]],
++  [Int32Array, 'Int32', [1, -2, 0x12345678, -0x7edcba98]],
++  [Uint32Array, 'Uint32', [1, 2, 0x12345678, 0xfedcba98]],
++  [Float16Array, 'Float16', [1, -2.5, 0.0999755859375, -Infinity]],
++  [Float32Array, 'Float32', [1, -2.5, Math.fround(1.1), -Infinity]],
++  [Float64Array, 'Float64', [1, -2.5, Math.PI, -Infinity]],
++  [BigInt64Array, 'BigInt64', [1n, -2n, 0x123456789abcdef0n, -(1n << 63n)]],
++  [BigUint64Array, 'BigUint64', [1n, 2n, 0x123456789abcdef0n, (1n << 64n) - 2n]],
++];
++
++function check(ta, name, values, what) {
++  const view = new DataView(ta.buffer, ta.byteOffset, ta.byteLength);
++  const size = ta.BYTES_PER_ELEMENT;
++  for (let i = 0; i < values.length; ++i) {
++    assertEquals(values[i], view['get' + name](i * size, kLittle),
++                 `${what} ${name}[${i}]`);
++  }
++}
++
++function fresh(C, name, values, shared) {
++  const size = C.BYTES_PER_ELEMENT;
++  const B = shared ? SharedArrayBuffer : ArrayBuffer;
++  const buffer = new B((values.length + 2) * size);
++  const view = new DataView(buffer);
++  values.forEach((v, i) => view['set' + name]((i + 1) * size, v, kLittle));
++  return new C(buffer, size, values.length);
++}
++
++// Functions that are compiled separately for each kind.
++function makeFunctions() {
++  return new Function(`
++    return {
++      load(ta, i) { return ta[i]; },
++      store(ta, i, v) { ta[i] = v; },
++      loadConst(ta) { return [ta[0], ta[1], ta[2], ta[3]]; },
++      storeConst(ta, v) { ta[0] = v[0]; ta[1] = v[1]; ta[2] = v[2]; ta[3] = v[3]; },
++      copy(a, b) { for (let i = 0; i < a.length; ++i) b[i] = a[i]; },
++      at(ta, i) { return ta.at(i); },
++      forOf(ta) { const r = []; for (const x of ta) r.push(x); return r; },
++      addOne(ta, one) { for (let i = 0; i < ta.length; ++i) ta[i] += one; },
++    };`)();
++}
++
++function testAccesses(C, name, values, shared, prepare) {
++  const f = makeFunctions();
++  function run() {
++    const ta = fresh(C, name, values, shared);
++    for (let i = 0; i < values.length; ++i) {
++      assertEquals(values[i], f.load(ta, i));
++      assertEquals(values[i], f.at(ta, i));
++    }
++    assertEquals(values, f.loadConst(ta));
++    assertEquals(values, f.forOf(ta));
++    const other = fresh(C, name, [0, 0, 0, 0].map(x => typeof values[0] === 'bigint' ? 0n : 0), shared);
++    values.forEach((v, i) => f.store(other, i, v));
++    check(other, name, values, 'store');
++    other.fill(values[0]);
++    check(other, name, values.map(_ => values[0]), 'fill');
++    f.storeConst(other, values);
++    check(other, name, values, 'constant store');
++    other.fill(values[1]);
++    f.copy(ta, other);
++    check(other, name, values, 'copy');
++    const one = typeof values[0] === 'bigint' ? 1n : 1;
++    f.addOne(other, one);
++    const expected = new C(1);
++    values.forEach((v, i) => {
++      expected[0] = v + one;
++      assertEquals(expected[0], other[i]);
++    });
++  }
++  run(); run();
++  for (const k in f) prepare(f[k]);
++  run(); run();
++}
++
++for (const [C, name, values] of kinds) {
++  for (const shared of [false, true]) {
++    testAccesses(C, name, values, shared, _ => {});
++    testAccesses(C, name, values, shared, g => {
++      %PrepareFunctionForOptimization(g);
++      %CompileBaseline(g);
++    });
++    testAccesses(C, name, values, shared, g => {
++      %PrepareFunctionForOptimization(g);
++      // The feedback is there already.
++      %OptimizeMaglevOnNextCall(g);
++    });
++    testAccesses(C, name, values, shared, g => {
++      %PrepareFunctionForOptimization(g);
++      %OptimizeFunctionOnNextCall(g);
++    });
++  }
++}
++
++// Builtins and the runtime.
++for (const [C, name, values] of kinds) {
++  for (const shared of [false, true]) {
++    const make = () => fresh(C, name, values, shared);
++    const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
++    check(new C(values), name, values, 'constructor');
++    check(C.from(values), name, values, 'from');
++    check(C.of(...values), name, values, 'of');
++    check(new C(make()), name, values, 'copy constructor');
++    check(make().slice(1), name, values.slice(1), 'slice');
++    check(make().subarray(1), name, values.slice(1), 'subarray');
++    check(make().reverse(), name, values.slice().reverse(), 'reverse');
++    check(make().toReversed(), name, values.slice().reverse(), 'toReversed');
++    check(make().sort(), name, values.slice().sort(compare), 'sort');
++    check(make().toSorted(), name, values.slice().sort(compare), 'toSorted');
++    check(make().sort((a, b) => compare(b, a)), name,
++          values.slice().sort((a, b) => compare(b, a)), 'sort with function');
++    check(make().map(x => x), name, values, 'map');
++    check(make().filter(_ => true), name, values, 'filter');
++    check(make().with(1, values[3]), name,
++          [values[0], values[3], values[2], values[3]], 'with');
++    check(make().copyWithin(0, 2), name,
++          [values[2], values[3], values[2], values[3]], 'copyWithin');
++    let ta = make();
++    ta.set([values[3], values[2]], 1);
++    check(ta, name, [values[0], values[3], values[2], values[3]], 'set');
++    ta.set(make());
++    check(ta, name, values, 'set from array of the same kind');
++    ta.fill(values[2], 1, 3);
++    check(ta, name, [values[0], values[2], values[2], values[3]], 'fill');
++    ta = make();
++    assertEquals(2, ta.indexOf(values[2]));
++    assertEquals(2, ta.lastIndexOf(values[2]));
++    assertTrue(ta.includes(values[2]));
++    assertEquals(values.join(), ta.join());
++    assertEquals(values, Array.from(ta));
++    assertEquals(values, [...ta]);
++    assertEquals(values, Array.prototype.slice.call(ta));
++    assertEquals(values, Object.values(ta));
++    assertEquals(values, Reflect.apply((...x) => x, null, ta));
++    assertEquals(values, ((...x) => x)(...ta));
++    assertEquals(4, new Set(ta).size);
++    assertEquals(values[2], Object.getOwnPropertyDescriptor(ta, 2).value);
++    Object.defineProperty(ta, 0, {value: values[2]});
++    check(ta, name, [values[2], ...values.slice(1)], 'defineProperty');
++    Reflect.set(ta, 0, values[3]);
++    check(ta, name, [values[3], ...values.slice(1)], 'Reflect.set');
++    // Conversions between kinds.
++    for (const [D, other] of kinds) {
++      const big = typeof values[0] === 'bigint';
++      if (big !== (other.startsWith('Big'))) continue;
++      const small = big ? [1n, 2n, 3n, 4n] : [1, 2, 3, 4];
++      const from = fresh(C, name, small, shared);
++      check(new D(from), other, small, 'conversion from ' + name);
++      const to = new D(4);
++      to.set(from);
++      check(to, other, small, 'set from ' + name);
++    }
++  }
++}
++
++// Large arrays use other paths for sorting and filling.
++for (const [C, name, values] of kinds) {
++  const big = typeof values[0] === 'bigint';
++  const expected = [];
++  for (let i = 0; i < 100; ++i) expected.push(big ? BigInt(i) : i);
++  const ta = new C(100);
++  for (let i = 0; i < 100; ++i) ta[(i * 37) % 100] = expected[i];
++  ta.sort();
++  check(ta, name, expected, 'large sort');
++}
++
++// Atomics.
++function atomics(ta, i, v, w) {
++  const r = [];
++  r.push(Atomics.store(ta, i, v), Atomics.load(ta, i));
++  r.push(Atomics.exchange(ta, i, w), Atomics.load(ta, i));
++  r.push(Atomics.compareExchange(ta, i, w, v), ta[i]);
++  r.push(Atomics.compareExchange(ta, i, w, w), ta[i]);
++  r.push(Atomics.add(ta, i, w), ta[i]);
++  r.push(Atomics.sub(ta, i, w), ta[i]);
++  r.push(Atomics.and(ta, i, w), ta[i]);
++  r.push(Atomics.or(ta, i, v), ta[i]);
++  r.push(Atomics.xor(ta, i, w), ta[i]);
++  return r;
++}
++for (const [C, name, values] of kinds) {
++  if (name.startsWith('Float')) continue;
++  const v = values[2], w = values[1];
++  const wrap = x => { const t = new C(1); t[0] = x; return t[0]; };
++  const and = wrap(v & w), or = wrap(and | v), xor = wrap(or ^ w);
++  const expected =
++      [v, v, v, w, w, v, v, v, v, wrap(v + w), wrap(v + w), v, v, and, and,
++       or, or, xor];
++  const f = new Function('return ' + atomics)();
++  for (const shared of [false, true]) {
++    const go = () => {
++      const ta = fresh(C, name, values, shared);
++      assertEquals(expected, f(ta, 1, v, w), name);
++      check(ta, name, [values[0], xor, ...values.slice(2)], 'atomics');
++    };
++    %PrepareFunctionForOptimization(f);
++    go(); go();
++    %OptimizeMaglevOnNextCall(f);
++    go();
++    %OptimizeFunctionOnNextCall(f);
++    go();
++  }
++}
++for (const C of [Int32Array, BigInt64Array]) {
++  const v = C === Int32Array ? 0x12345678 : 0x123456789abcdef0n;
++  const ta = new C(new SharedArrayBuffer(16));
++  ta[1] = v;
++  assertEquals('timed-out', Atomics.wait(ta, 1, v, 0));
++  ta[1]++;
++  assertEquals('not-equal', Atomics.wait(ta, 1, v, 0));
++}
++
++// asm.js uses the same memory.
++{
++  function Module(stdlib, foreign, heap) {
++    'use asm';
++    var i16 = new stdlib.Int16Array(heap);
++    var u16 = new stdlib.Uint16Array(heap);
++    var i32 = new stdlib.Int32Array(heap);
++    var f32 = new stdlib.Float32Array(heap);
++    var f64 = new stdlib.Float64Array(heap);
++    var fround = stdlib.Math.fround;
++    function store(a, b, c) {
++      a = a | 0;
++      b = +b;
++      c = fround(c);
++      i16[1] = a;
++      i32[1] = a;
++      f64[1] = b;
++      f32[4] = c;
++    }
++    function ints() {
++      return ((i16[1] | 0) + (u16[1] | 0) + (i32[1] | 0)) | 0;
++    }
++    function floats() {
++      return +(+f64[1] + +f32[4]);
++    }
++    return {store: store, ints: ints, floats: floats};
++  }
++  const buffer = new ArrayBuffer(0x10000);
++  const m = Module(globalThis, {}, buffer);
++  const view = new DataView(buffer);
++  for (let i = 0; i < 2; ++i) {
++    m.store(-1234567, Math.PI, 2.5);
++    assertEquals(-1234567, view.getInt32(4, kLittle));
++    assertEquals(-1234567 << 16 >> 16, view.getInt16(2, kLittle));
++    assertEquals(Math.PI, view.getFloat64(8, kLittle));
++    assertEquals(2.5, view.getFloat32(16, kLittle));
++    const low = -1234567 << 16 >> 16;
++    assertEquals(low + (low & 0xffff) - 1234567, m.ints());
++    assertEquals(Math.PI + 2.5, m.floats());
++  }
++}
++
++// The memory of WebAssembly is always little endian.
++if (kLittle && typeof WebAssembly === 'object') {
++  const module = new WebAssembly.Module(new Uint8Array([
++    0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 6, 1, 0x60, 1, 0x7f, 1, 0x7f, 3, 2, 1,
++    0, 5, 3, 1, 0, 1, 7, 9, 2, 1, 0x6d, 2, 0, 1, 0x66, 0, 0, 10, 9, 1, 7, 0,
++    0x20, 0, 0x28, 2, 0, 0x0b,
++  ]));
++  const {m, f} = new WebAssembly.Instance(module).exports;
++  new Uint32Array(m.buffer)[2] = 0x12345678;
++  assertEquals(0x12345678, f(8));
++  assertEquals(0x78, new Uint8Array(m.buffer)[8]);
++}
++
++// Serialization keeps the elements.
++if (typeof d8 === 'object' && d8.serializer) {
++  for (const [C, name, values] of kinds) {
++    const copy = d8.serializer.deserialize(d8.serializer.serialize(new C(values)));
++    check(copy, name, values, 'serializer');
++  }
++}

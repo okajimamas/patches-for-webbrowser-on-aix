@@ -1,0 +1,76 @@
+From 81c669b7cde2d422aeef637156068214e694538b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 05:13:59 -0600
+Subject: [PATCH] AIX: leave out what needs Linux system interfaces
+
+Peer credentials of sockets, perf events and the sandbox hook.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ named_mojo_ipc_server/BUILD.gn           | 2 +-
+ on_device_translation/service/BUILD.gn   | 2 +-
+ power_metrics/BUILD.gn                   | 2 +-
+ power_metrics/energy_metrics_provider.cc | 4 ++--
+ 4 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/named_mojo_ipc_server/BUILD.gn b/named_mojo_ipc_server/BUILD.gn
+index e96eff03..51ccb58d 100644
+--- a/named_mojo_ipc_server/BUILD.gn
++++ b/named_mojo_ipc_server/BUILD.gn
+@@ -35,7 +35,7 @@ static_library("named_mojo_ipc_server") {
+     "//mojo/public/cpp/system",
+   ]
+   libs = []
+-  if ((is_linux || current_os == "aix")) {
++  if (is_linux) {
+     sources += [ "named_mojo_server_endpoint_connector_linux.cc" ]
+   } else if (is_win) {
+     sources += [ "named_mojo_server_endpoint_connector_win.cc" ]
+diff --git a/on_device_translation/service/BUILD.gn b/on_device_translation/service/BUILD.gn
+index 0af2636e..5acb4c73 100644
+--- a/on_device_translation/service/BUILD.gn
++++ b/on_device_translation/service/BUILD.gn
+@@ -29,7 +29,7 @@ source_set("on_device_translation_service") {
+     "//mojo/public/cpp/bindings",
+   ]
+ 
+-  if ((is_linux || current_os == "aix") || is_chromeos) {
++  if (is_linux || is_chromeos) {
+     sources += [
+       "sandbox_hook.cc",
+       "sandbox_hook.h",
+diff --git a/power_metrics/BUILD.gn b/power_metrics/BUILD.gn
+index 17a7c12d..ffea7187 100644
+--- a/power_metrics/BUILD.gn
++++ b/power_metrics/BUILD.gn
+@@ -41,7 +41,7 @@ static_library("power_metrics") {
+     ldflags = [ "/DELAYLOAD:setupapi.dll" ]
+   }
+ 
+-  if ((is_linux || current_os == "aix") || is_chromeos) {
++  if (is_linux || is_chromeos) {
+     sources += [
+       "energy_metrics_provider_linux.cc",
+       "energy_metrics_provider_linux.h",
+diff --git a/power_metrics/energy_metrics_provider.cc b/power_metrics/energy_metrics_provider.cc
+index a7534344..29683e05 100644
+--- a/power_metrics/energy_metrics_provider.cc
++++ b/power_metrics/energy_metrics_provider.cc
+@@ -7,7 +7,7 @@
+ #include "build/build_config.h"
+ #if BUILDFLAG(IS_WIN)
+ #include "components/power_metrics/energy_metrics_provider_win.h"
+-#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include "components/power_metrics/energy_metrics_provider_linux.h"
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+@@ -20,7 +20,7 @@ EnergyMetricsProvider::~EnergyMetricsProvider() = default;
+ std::unique_ptr<EnergyMetricsProvider> EnergyMetricsProvider::Create() {
+ #if BUILDFLAG(IS_WIN)
+   return EnergyMetricsProviderWin::Create();
+-#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   return EnergyMetricsProviderLinux::Create();
+ #else
+   return nullptr;

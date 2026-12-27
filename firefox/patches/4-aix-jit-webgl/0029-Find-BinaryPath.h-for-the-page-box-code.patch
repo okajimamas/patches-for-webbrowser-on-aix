@@ -1,0 +1,41 @@
+From aad05997ce6e6b0cf6f613f7896d980c5c3f32ec Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 19:00:35 -0600
+Subject: [PATCH] Find BinaryPath.h for the page box code
+
+The header is not exported to mozilla/. ipc/glue includes it the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ipc/chromium/moz.build               | 1 +
+ ipc/chromium/src/base/pagebox_aix.cc | 2 +-
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/ipc/chromium/moz.build b/ipc/chromium/moz.build
+index b707f58aa5..297557f421 100644
+--- a/ipc/chromium/moz.build
++++ b/ipc/chromium/moz.build
+@@ -129,6 +129,7 @@ if CONFIG["TARGET_KERNEL"] == "AIX":
+     SOURCES += [
+         "src/base/pagebox_aix.cc",
+     ]
++    LOCAL_INCLUDES += ["/xpcom/build"]
+ 
+ if CONFIG["TARGET_KERNEL"] in ("SunOS", "AIX"):
+     SOURCES += [
+diff --git a/ipc/chromium/src/base/pagebox_aix.cc b/ipc/chromium/src/base/pagebox_aix.cc
+index 730f50270c..971ffb7b62 100644
+--- a/ipc/chromium/src/base/pagebox_aix.cc
++++ b/ipc/chromium/src/base/pagebox_aix.cc
+@@ -16,7 +16,7 @@
+ #include <sys/wait.h>
+ 
+ #include "base/eintr_wrapper.h"
+-#include "mozilla/BinaryPath.h"
++#include "BinaryPath.h"
+ 
+ namespace base {
+ 
+-- 
+2.51.2
+

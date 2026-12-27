@@ -1,0 +1,147 @@
+From 78c9517248b2a85021c931cdd1a4714552d3f4a5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:00:03 -0600
+Subject: [PATCH] Encode images with the right colours in imgTools on
+ big-endian machines
+
+imgTools passes B8G8R8A8 pixels to the encoders as INPUT_FORMAT_HOSTARGB,
+which they read as native 32-bit integers. The two are the same only on
+little-endian machines. On AIX, colours and alpha were mixed up. This affected
+favicons that Places encodes again when it stores them, for example .ico files
+with several sizes and large PNG files, and imgITools users in general.
+
+Image frames can also be A8R8G8B8 there. So convert the pixels according to the
+format of the surface instead of drawing them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ image/imgTools.cpp | 73 ++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 71 insertions(+), 2 deletions(-)
+
+diff --git a/image/imgTools.cpp b/image/imgTools.cpp
+index a2e3fc6434..fdb2627fef 100644
+--- a/image/imgTools.cpp
++++ b/image/imgTools.cpp
+@@ -9,6 +9,7 @@
+ #include "gfxUtils.h"
+ #include "mozilla/gfx/2D.h"
+ #include "mozilla/gfx/Logging.h"
++#include "mozilla/gfx/Swizzle.h"
+ #include "mozilla/RefPtr.h"
+ #include "nsCOMPtr.h"
+ #include "mozilla/dom/Document.h"
+@@ -417,6 +418,35 @@ imgTools::DecodeImageAsync(nsIInputStream* aInStr, const nsACString& aMimeType,
+   return NS_OK;
+ }
+ 
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++// Image frames are B8G8R8A8 or A8R8G8B8 on big-endian machines, and drawing
++// doesn't convert reliably between the two. So convert according to the format.
++static already_AddRefed<DataSourceSurface> ConvertSurface(
++    SourceSurface* aSurface, SurfaceFormat aFormat) {
++  RefPtr<DataSourceSurface> source = aSurface->GetDataSurface();
++  RefPtr<DataSourceSurface> dest =
++      Factory::CreateDataSourceSurface(aSurface->GetSize(), aFormat);
++  if (NS_WARN_IF(!source || !dest)) {
++    return nullptr;
++  }
++
++  DataSourceSurface::ScopedMap sourceMap(source, DataSourceSurface::READ);
++  DataSourceSurface::ScopedMap destMap(dest, DataSourceSurface::WRITE);
++  if (!sourceMap.IsMapped() || !destMap.IsMapped() ||
++      !SwizzleData(sourceMap.GetData(), sourceMap.GetStride(),
++                   source->GetFormat(), destMap.GetData(), destMap.GetStride(),
++                   aFormat, source->GetSize())) {
++    return nullptr;
++  }
++  return dest.forget();
++}
++
++static bool IsARGB(SourceSurface* aSurface) {
++  return aSurface->GetFormat() == SurfaceFormat::A8R8G8B8 ||
++         aSurface->GetFormat() == SurfaceFormat::X8R8G8B8;
++}
++#endif
++
+ /**
+  * This takes a DataSourceSurface rather than a SourceSurface because some
+  * of the callers have a DataSourceSurface and we don't want to call
+@@ -441,11 +471,32 @@ static nsresult EncodeImageData(DataSourceSurface* aDataSurface,
+   }
+ 
+   IntSize size = aDataSurface->GetSize();
+-  uint32_t dataLength = aMap.GetStride() * size.height;
++  const uint8_t* data = aMap.GetData();
++  int32_t stride = aMap.GetStride();
++
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  // The encoders read INPUT_FORMAT_HOSTARGB as native 32-bit integers. That is
++  // the same as B8G8R8A8 only on little-endian machines.
++  RefPtr<DataSourceSurface> hostSurface =
++      Factory::CreateDataSourceSurface(size, SurfaceFormat::A8R8G8B8);
++  if (NS_WARN_IF(!hostSurface)) {
++    return NS_ERROR_OUT_OF_MEMORY;
++  }
++  DataSourceSurface::ScopedMap hostMap(hostSurface, DataSourceSurface::WRITE);
++  if (!hostMap.IsMapped() ||
++      !SwizzleData(data, stride, aDataSurface->GetFormat(), hostMap.GetData(),
++                   hostMap.GetStride(), SurfaceFormat::A8R8G8B8, size)) {
++    return NS_ERROR_FAILURE;
++  }
++  data = hostMap.GetData();
++  stride = hostMap.GetStride();
++#endif
++
++  uint32_t dataLength = stride * size.height;
+ 
+   // Encode the bitmap
+   nsresult rv = encoder->InitFromData(
+-      aMap.GetData(), dataLength, size.width, size.height, aMap.GetStride(),
++      data, dataLength, size.width, size.height, stride,
+       imgIEncoder::INPUT_FORMAT_HOSTARGB, aOutputOptions, VoidCString());
+   NS_ENSURE_SUCCESS(rv, rv);
+ 
+@@ -482,8 +533,12 @@ imgTools::EncodeImage(imgIContainer* aContainer, const nsACString& aMimeType,
+     dataSurface = frame->GetDataSurface();
+   } else {
+     // Convert format to SurfaceFormat::B8G8R8A8
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++    dataSurface = ConvertSurface(frame, SurfaceFormat::B8G8R8A8);
++#else
+     dataSurface = gfxUtils::CopySurfaceToDataSourceSurfaceWithFormat(
+         frame, SurfaceFormat::B8G8R8A8);
++#endif
+   }
+ 
+   NS_ENSURE_TRUE(dataSurface, NS_ERROR_FAILURE);
+@@ -523,6 +578,13 @@ imgTools::EncodeScaledImage(imgIContainer* aContainer,
+           imgIContainer::FLAG_SYNC_DECODE | imgIContainer::FLAG_ASYNC_NOTIFY);
+   NS_ENSURE_TRUE(frame, NS_ERROR_FAILURE);
+ 
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  if (IsARGB(frame)) {
++    frame = ConvertSurface(frame, SurfaceFormat::B8G8R8A8);
++    NS_ENSURE_TRUE(frame, NS_ERROR_FAILURE);
++  }
++#endif
++
+   // If the given surface is the right size/format, we can encode it directly.
+   if (scaledSize == frame->GetSize() &&
+       (frame->GetFormat() == SurfaceFormat::B8G8R8A8 ||
+@@ -590,6 +652,13 @@ imgTools::EncodeCroppedImage(imgIContainer* aContainer,
+       imgIContainer::FLAG_SYNC_DECODE | imgIContainer::FLAG_ASYNC_NOTIFY);
+   NS_ENSURE_TRUE(frame, NS_ERROR_FAILURE);
+ 
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  if (IsARGB(frame)) {
++    frame = ConvertSurface(frame, SurfaceFormat::B8G8R8A8);
++    NS_ENSURE_TRUE(frame, NS_ERROR_FAILURE);
++  }
++#endif
++
+   int32_t frameWidth = frame->GetSize().width;
+   int32_t frameHeight = frame->GetSize().height;
+ 
+-- 
+2.51.2
+

@@ -1,0 +1,33 @@
+From 2adcea8e2a768d2f6fa9cf49db4377afeeaac3f9 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:50:28 -0600
+Subject: [PATCH] Keep dialogs above the window they belong to on AIX
+
+Set WM_TRANSIENT_FOR for windows with a parent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ozone/platform/x11/x11_window.cc | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/ozone/platform/x11/x11_window.cc b/ozone/platform/x11/x11_window.cc
+index cbed749..4bbb690 100644
+--- a/ozone/platform/x11/x11_window.cc
++++ b/ozone/platform/x11/x11_window.cc
+@@ -352,6 +352,16 @@ void X11Window::Initialize(PlatformWindowInitProperties properties) {
+   connection_->SetProperty(xwindow_, x11::GetAtom("_NET_WM_PID"),
+                            x11::Atom::CARDINAL, pid);
+ 
++#if BUILDFLAG(IS_AIX)
++  // Dialogs with a window of their own must not get behind their parent.
++  if (properties.type == PlatformWindowType::kWindow &&
++      properties.parent_widget != gfx::kNullAcceleratedWidget) {
++    connection_->SetProperty(
++        xwindow_, x11::Atom::WM_TRANSIENT_FOR, x11::Atom::WINDOW,
++        static_cast<x11::Window>(properties.parent_widget));
++  }
++#endif
++
+   x11::Atom window_type;
+   switch (properties.type) {
+     case PlatformWindowType::kMenu:

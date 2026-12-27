@@ -1,0 +1,31 @@
+diff --git a/src/dispatch_common.c b/src/dispatch_common.c
+index 153eb7c..adedd85 100644
+--- a/src/dispatch_common.c
++++ b/src/dispatch_common.c
+@@ -164,7 +164,9 @@
+ #include <windows.h>
+ #else
+ #include <dlfcn.h>
+-#include <err.h>
++#ifndef _AIX
++#include <err.h> /* unused, and AIX has none */
++#endif
+ #include <pthread.h>
+ #endif
+ #include <string.h>
+@@ -306,10 +308,15 @@ get_dlopen_handle(void **handle, const char *lib_name, bool exit_on_fail, bool l
+     pthread_mutex_lock(&api.mutex);
+     if (!*handle) {
+         int flags = RTLD_LAZY | RTLD_LOCAL;
++#ifdef RTLD_NOLOAD
+         if (!load)
+             flags |= RTLD_NOLOAD;
+ 
+         *handle = dlopen(lib_name, flags);
++#else
++        /* AIX has no RTLD_NOLOAD: report "not loaded" instead of loading it. */
++        *handle = load ? dlopen(lib_name, flags) : NULL;
++#endif
+         if (!*handle) {
+             if (exit_on_fail) {
+                 fprintf(stderr, "Couldn't open %s: %s\n", lib_name, dlerror());

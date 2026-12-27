@@ -1,0 +1,42 @@
+From 83cf114f2152bfa8f88433b10f0b02fad567c6c9 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:26 -0600
+Subject: [PATCH] Keep the copyright years of the files that AIX files follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/child_process_launcher_helper_aix.cc    | 2 +-
+ browser/devtools/devtools_frontend_host_none.cc | 2 +-
+ renderer/renderer_main_platform_delegate_aix.cc | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/browser/child_process_launcher_helper_aix.cc b/browser/child_process_launcher_helper_aix.cc
+index e888801..882c93f 100644
+--- a/browser/child_process_launcher_helper_aix.cc
++++ b/browser/child_process_launcher_helper_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2017 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/browser/devtools/devtools_frontend_host_none.cc b/browser/devtools/devtools_frontend_host_none.cc
+index a41edfc..8c5529d 100644
+--- a/browser/devtools/devtools_frontend_host_none.cc
++++ b/browser/devtools/devtools_frontend_host_none.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2014 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/renderer/renderer_main_platform_delegate_aix.cc b/renderer/renderer_main_platform_delegate_aix.cc
+index 5b323a6..0456c0d 100644
+--- a/renderer/renderer_main_platform_delegate_aix.cc
++++ b/renderer/renderer_main_platform_delegate_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2012 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 

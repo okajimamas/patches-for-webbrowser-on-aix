@@ -1,0 +1,44 @@
+From b7f78d38d308595553727bd8e294099d6ea720f7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 00:40:32 -0600
+Subject: [PATCH] AIX: clone std::vector<bool> in the document metadata
+
+Its const elements are proxy objects with the ABI of the system's libc++.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/webid/document_metadata.cc | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/browser/webid/document_metadata.cc b/browser/webid/document_metadata.cc
+index 5d94445..936e19d 100644
+--- a/browser/webid/document_metadata.cc
++++ b/browser/webid/document_metadata.cc
+@@ -5,10 +5,27 @@
+ #include "content/browser/webid/document_metadata.h"
+ 
+ #include <optional>
++#include <vector>
+ 
++#include "build/build_config.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "services/service_manager/public/cpp/interface_provider.h"
+ 
++#if BUILDFLAG(IS_AIX)
++namespace mojo {
++
++// With the ABI of the system's libc++, the elements of a const
++// std::vector<bool> are proxy objects, which the default can't clone.
++template <>
++struct CloneTraits<std::vector<bool>> {
++  static std::vector<bool> Clone(const std::vector<bool>& input) {
++    return input;
++  }
++};
++
++}  // namespace mojo
++#endif
++
+ namespace content::webid {
+ 
+ namespace {

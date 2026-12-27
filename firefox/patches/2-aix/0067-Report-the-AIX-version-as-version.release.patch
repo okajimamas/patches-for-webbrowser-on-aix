@@ -1,0 +1,41 @@
+From 31923962208f7cfacce04fa4e75f65df6e7dc317 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 22:44:54 -0600
+Subject: [PATCH] Report the AIX version as version.release
+
+uname() has the major version in 'version' and the minor in 'release', so AIX 7.3 was shown as '3 7'.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ nsprpub/pr/src/md/unix/unix.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/nsprpub/pr/src/md/unix/unix.c b/nsprpub/pr/src/md/unix/unix.c
+index 0204d95be0..2144d3bf27 100644
+--- a/nsprpub/pr/src/md/unix/unix.c
++++ b/nsprpub/pr/src/md/unix/unix.c
+@@ -3220,9 +3220,21 @@ PRStatus _MD_getsysinfo(PRSysInfo cmd, char* name, PRUint32 namelen) {
+   if (PR_SI_SYSNAME == cmd) {
+     (void)PR_snprintf(name, namelen, info.sysname);
+   } else if (PR_SI_RELEASE == cmd) {
++#if defined(AIX)
++    /* AIX 7.3 has the version "7" and the release "3". */
++    (void)PR_snprintf(name, namelen, "%s.%s", info.version, info.release);
++#else
+     (void)PR_snprintf(name, namelen, info.release);
++#endif
+   } else if (PR_SI_RELEASE_BUILD == cmd) {
++#if defined(AIX)
++    /* The version is already part of PR_SI_RELEASE. */
++    if (namelen) {
++      *name = 0;
++    }
++#else
+     (void)PR_snprintf(name, namelen, info.version);
++#endif
+   } else {
+     return PR_FAILURE;
+   }
+-- 
+2.51.2
+

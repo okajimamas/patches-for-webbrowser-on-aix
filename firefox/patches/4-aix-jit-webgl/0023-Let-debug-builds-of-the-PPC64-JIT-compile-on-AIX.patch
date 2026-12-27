@@ -1,0 +1,36 @@
+From 9e7606455f61ad8b09e5effd5f9eea5fced9bf0b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 11:13:00 -0600
+Subject: [PATCH] Let debug builds of the PPC64 JIT compile on AIX
+
+The set of float registers is a __uint128_t, which wants 16-byte alignment.
+Debug builds keep such a set in the MacroAssembler. On AIX alignof(max_align_t)
+is 8, so js_new and LifoAlloc::new_ refuse the CodeGenerator and the baseline
+snapshot. Give the type 8-byte alignment there. Release builds do not change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/jit/ppc64/Architecture-ppc64.h | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/js/src/jit/ppc64/Architecture-ppc64.h b/js/src/jit/ppc64/Architecture-ppc64.h
+index bfb4753b05..6dabfc0e2a 100644
+--- a/js/src/jit/ppc64/Architecture-ppc64.h
++++ b/js/src/jit/ppc64/Architecture-ppc64.h
+@@ -213,7 +213,13 @@ class FloatRegisters {
+   typedef uint8_t Code;
+   typedef FPRegisterID Encoding;
+   // 3 kinds × 32 regs = 96 bits needed. Use __uint128_t.
++#if defined(_AIX) && defined(DEBUG)
++  // max_align_t has 8 bytes on AIX. Debug builds keep a register set in the
++  // MacroAssembler, and js_new and LifoAlloc do not take types that need more.
++  typedef __uint128_t SetType __attribute__((aligned(8)));
++#else
+   typedef __uint128_t SetType;
++#endif
+ 
+   enum Kind : uint8_t { Double, Single, Simd128, NumTypes };
+ 
+-- 
+2.51.2
+

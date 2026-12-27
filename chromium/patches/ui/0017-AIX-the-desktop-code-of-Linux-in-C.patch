@@ -1,0 +1,1508 @@
+From a43f3af86aae2e17564d7c876ef84019251aec7c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:21:57 -0600
+Subject: [PATCH] AIX: the desktop code of Linux in C++
+
+Made with aixify.py: BUILDFLAG(IS_LINUX) becomes (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)). Conditions around zygote, crashpad, the sandbox, /proc and /sys are left as they were. Not compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/accelerators/accelerator.cc                 |  2 +-
+ base/accelerators/accelerator_unittest.cc        |  2 +-
+ base/accelerators/command.cc                     |  2 +-
+ .../global_accelerator_listener_ozone.cc         |  6 +++---
+ base/clipboard/clipboard.cc                      |  4 ++--
+ base/clipboard/clipboard_test_template.h         |  2 +-
+ base/clipboard/test/test_clipboard.cc            |  2 +-
+ .../os_exchange_data_provider_non_backed.cc      |  2 +-
+ base/ime/dummy_text_input_client.cc              |  2 +-
+ base/ime/dummy_text_input_client.h               |  2 +-
+ base/ime/fake_text_input_client.cc               |  2 +-
+ base/ime/fake_text_input_client.h                |  2 +-
+ base/ime/init/input_method_initializer.cc        |  6 +++---
+ .../linux/linux_input_method_context_factory.cc  |  4 ++--
+ base/ime/text_input_client.h                     |  2 +-
+ base/resource/resource_bundle.cc                 |  2 +-
+ base/test/skia_gold_pixel_diff.cc                |  2 +-
+ base/test/ui_controls.h                          |  2 +-
+ base/ui_base_features.cc                         |  4 ++--
+ base/ui_base_switches.h                          |  4 ++--
+ base/webui/web_ui_util.cc                        |  4 ++--
+ base/x/selection_utils.cc                        |  4 ++--
+ base/x/x11_cursor_factory.cc                     |  4 ++--
+ base/x/x11_cursor_factory.h                      |  4 ++--
+ base/x/x11_cursor_loader.cc                      |  6 +++---
+ base/x/x11_display_manager.cc                    |  4 ++--
+ base/x/x11_drag_context.cc                       |  4 ++--
+ base/x/x11_os_exchange_data_provider.cc          |  4 ++--
+ base/x/x11_shm_image_pool.cc                     |  4 ++--
+ color/color_id.h                                 |  2 +-
+ color/system_theme.h                             |  2 +-
+ message_center/views/message_popup_view.cc       |  2 +-
+ native_theme/features/native_theme_features.cc   |  2 +-
+ native_theme/native_theme.h                      |  2 +-
+ native_theme/native_theme_base.cc                |  2 +-
+ views/accessibility/view_accessibility.cc        |  4 ++--
+ views/controls/button/label_button_unittest.cc   |  2 +-
+ views/controls/button/menu_button_unittest.cc    |  2 +-
+ .../editable_combobox_unittest.cc                |  4 ++--
+ views/controls/label_unittest.cc                 |  4 ++--
+ views/controls/menu/menu_controller_unittest.cc  |  2 +-
+ views/controls/prefix_selector.cc                |  2 +-
+ views/controls/prefix_selector.h                 |  2 +-
+ views/controls/textfield/textfield.cc            | 14 +++++++-------
+ views/controls/textfield/textfield.h             |  4 ++--
+ .../textfield/textfield_model_unittest.cc        |  8 ++++----
+ views/controls/textfield/textfield_unittest.cc   | 16 ++++++++--------
+ views/controls/webview/webview_unittest.cc       |  2 +-
+ views/corewm/tooltip_controller_unittest.cc      |  2 +-
+ views/examples/widget_example.cc                 |  2 +-
+ views/focus/focus_manager.cc                     |  4 ++--
+ views/interaction/interaction_test_util_views.cc |  2 +-
+ views/style/platform_style.cc                    |  4 ++--
+ .../ui_controls_factory_desktop_aura_ozone.cc    |  2 +-
+ views/test/widget_test.cc                        |  6 +++---
+ views/test/widget_test.h                         |  4 ++--
+ views/test/widget_test_api.cc                    |  6 +++---
+ views/test/widget_test_aura.cc                   |  2 +-
+ views/views_delegate.cc                          |  2 +-
+ views/views_delegate.h                           |  2 +-
+ .../desktop_drag_drop_client_ozone.cc            |  2 +-
+ .../desktop_drag_drop_client_ozone.h             |  4 ++--
+ .../desktop_native_widget_aura_unittest.cc       |  2 +-
+ .../desktop_window_tree_host_platform.cc         |  6 +++---
+ views/widget/root_view.cc                        |  2 +-
+ views/widget/root_view_unittest.cc               |  4 ++--
+ views/widget/widget.cc                           |  4 ++--
+ views/widget/widget.h                            |  2 +-
+ views/widget/widget_interactive_uitest.cc        |  2 +-
+ views/widget/widget_unittest.cc                  |  8 ++++----
+ views/window/default_frame_view.cc               |  2 +-
+ views/window/dialog_delegate.cc                  |  2 +-
+ views/window/frame_background.cc                 |  2 +-
+ 73 files changed, 126 insertions(+), 126 deletions(-)
+
+diff --git a/base/accelerators/accelerator.cc b/base/accelerators/accelerator.cc
+index 46b49a4..f0e31fb 100644
+--- a/base/accelerators/accelerator.cc
++++ b/base/accelerators/accelerator.cc
+@@ -335,7 +335,7 @@ std::vector<std::u16string> Accelerator::GetLongFormModifiers() const {
+     modifiers.push_back(l10n_util::GetStringUTF16(IDS_APP_SEARCH_KEY));
+ #elif BUILDFLAG(IS_WIN)
+     modifiers.push_back(l10n_util::GetStringUTF16(IDS_APP_WINDOWS_KEY));
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     modifiers.push_back(l10n_util::GetStringUTF16(IDS_APP_SUPER_KEY));
+ #else
+     NOTREACHED();
+diff --git a/base/accelerators/accelerator_unittest.cc b/base/accelerators/accelerator_unittest.cc
+index 311f5cb..dbacdab 100644
+--- a/base/accelerators/accelerator_unittest.cc
++++ b/base/accelerators/accelerator_unittest.cc
+@@ -56,7 +56,7 @@ TEST(AcceleratorTest, MAYBE_GetShortcutText) {
+ #if BUILDFLAG(IS_MAC)
+       {VKEY_T, EF_COMMAND_DOWN | EF_CONTROL_DOWN, nullptr, u"⌃⌘T"},
+ #endif
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+       {VKEY_T, EF_COMMAND_DOWN | EF_CONTROL_DOWN, u"Super+Ctrl+T", nullptr},
+ #endif
+   };
+diff --git a/base/accelerators/command.cc b/base/accelerators/command.cc
+index 83c866f..ef45976 100644
+--- a/base/accelerators/command.cc
++++ b/base/accelerators/command.cc
+@@ -80,7 +80,7 @@ std::string Command::CommandPlatform() {
+   return ui::kKeybindingPlatformMac;
+ #elif BUILDFLAG(IS_CHROMEOS)
+   return ui::kKeybindingPlatformChromeOs;
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return ui::kKeybindingPlatformLinux;
+ #elif BUILDFLAG(IS_FUCHSIA)
+   // TODO(crbug.com/40220501): Change this once we decide what string should be
+diff --git a/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc b/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
+index 0e85d30..fd89bf4 100644
+--- a/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
++++ b/base/accelerators/global_accelerator_listener/global_accelerator_listener_ozone.cc
+@@ -11,7 +11,7 @@
+ #include "ui/base/accelerators/accelerator.h"
+ #include "ui/ozone/public/ozone_platform.h"
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_DBUS)
+ #include "base/environment.h"
+ #include "base/feature_list.h"
+ #include "base/nix/xdg_util.h"
+@@ -23,7 +23,7 @@
+ using content::BrowserThread;
+ 
+ namespace {
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_DBUS)
+ BASE_FEATURE(kGlobalShortcutsPortal, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ constexpr char kSessionSuffix[] = "_global_shortcuts";
+@@ -48,7 +48,7 @@ GlobalAcceleratorListener* GlobalAcceleratorListener::GetInstance() {
+     return instance->get();
+   }
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_DBUS)
+   // ListShortcuts on GNOME will return an empty list when the session is
+   // created, making this class incorrectly believe it must rebind all
+   // shortcuts, leading to a dialog shown on every browser start.
+diff --git a/base/clipboard/clipboard.cc b/base/clipboard/clipboard.cc
+index b1c1655..d93064a 100644
+--- a/base/clipboard/clipboard.cc
++++ b/base/clipboard/clipboard.cc
+@@ -28,7 +28,7 @@
+ #include "ui/gfx/geometry/size.h"
+ #include "url/gurl.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #endif
+ 
+@@ -78,7 +78,7 @@ bool Clipboard::IsSupportedClipboardBuffer(ClipboardBuffer buffer) {
+ 
+ // static
+ bool Clipboard::IsMiddleClickPasteEnabled() {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (auto* linux_ui = ui::LinuxUi::instance()) {
+     return linux_ui->PrimaryPasteEnabled();
+   }
+diff --git a/base/clipboard/clipboard_test_template.h b/base/clipboard/clipboard_test_template.h
+index b2be9f5..5ce16b1 100644
+--- a/base/clipboard/clipboard_test_template.h
++++ b/base/clipboard/clipboard_test_template.h
+@@ -287,7 +287,7 @@ TYPED_TEST(ClipboardTest, RTFTest) {
+ 
+ // MultipleBufferTest only ran on Linux because Linux is the only platform that
+ // supports the selection buffer by default.
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ TYPED_TEST(ClipboardTest, MultipleBufferTest) {
+   if (!ui::Clipboard::IsSupportedClipboardBuffer(
+           ui::ClipboardBuffer::kSelection)) {
+diff --git a/base/clipboard/test/test_clipboard.cc b/base/clipboard/test/test_clipboard.cc
+index 1bc0865..fb60075 100644
+--- a/base/clipboard/test/test_clipboard.cc
++++ b/base/clipboard/test/test_clipboard.cc
+@@ -79,7 +79,7 @@ bool TestClipboard::IsFormatAvailable(
+   if (!IsReadAllowed(GetStore(buffer).data_src, data_dst)) {
+     return false;
+   }
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   // The linux clipboard treats the presence of text on the clipboard
+   // as the url format being available.
+   if (format == ClipboardFormatType::UrlType())
+diff --git a/base/dragdrop/os_exchange_data_provider_non_backed.cc b/base/dragdrop/os_exchange_data_provider_non_backed.cc
+index 952f3a1..9b91200 100644
+--- a/base/dragdrop/os_exchange_data_provider_non_backed.cc
++++ b/base/dragdrop/os_exchange_data_provider_non_backed.cc
+@@ -104,7 +104,7 @@ void OSExchangeDataProviderNonBacked::SetPickledData(
+ 
+ std::optional<std::u16string> OSExchangeDataProviderNonBacked::GetString()
+     const {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   if (HasFile()) {
+     // Various Linux file managers both pass a list of file:// URIs and set the
+     // string representation to the URI. We explicitly don't want to return use
+diff --git a/base/ime/dummy_text_input_client.cc b/base/ime/dummy_text_input_client.cc
+index f35418a..06fd59c 100644
+--- a/base/ime/dummy_text_input_client.cc
++++ b/base/ime/dummy_text_input_client.cc
+@@ -175,7 +175,7 @@ bool DummyTextInputClient::ShouldDoLearning() {
+   return false;
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ bool DummyTextInputClient::SetCompositionFromExistingText(
+     const gfx::Range& range,
+     const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) {
+diff --git a/base/ime/dummy_text_input_client.h b/base/ime/dummy_text_input_client.h
+index 630e13b..6a36f9f 100644
+--- a/base/ime/dummy_text_input_client.h
++++ b/base/ime/dummy_text_input_client.h
+@@ -73,7 +73,7 @@ class DummyTextInputClient : public TextInputClient {
+   ukm::SourceId GetClientSourceForMetrics() const override;
+   bool ShouldDoLearning() override;
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   bool SetCompositionFromExistingText(
+       const gfx::Range& range,
+       const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) override;
+diff --git a/base/ime/fake_text_input_client.cc b/base/ime/fake_text_input_client.cc
+index 7f6e2a7..c54a952 100644
+--- a/base/ime/fake_text_input_client.cc
++++ b/base/ime/fake_text_input_client.cc
+@@ -227,7 +227,7 @@ bool FakeTextInputClient::ShouldDoLearning() {
+   return should_do_learning_;
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ bool FakeTextInputClient::SetCompositionFromExistingText(
+     const gfx::Range& range,
+     const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) {
+diff --git a/base/ime/fake_text_input_client.h b/base/ime/fake_text_input_client.h
+index e4b983b..4aeffbf 100644
+--- a/base/ime/fake_text_input_client.h
++++ b/base/ime/fake_text_input_client.h
+@@ -107,7 +107,7 @@ class FakeTextInputClient : public TextInputClient {
+   void SetTextEditCommandForNextKeyEvent(TextEditCommand command) override;
+   ukm::SourceId GetClientSourceForMetrics() const override;
+   bool ShouldDoLearning() override;
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   bool SetCompositionFromExistingText(
+       const gfx::Range& range,
+       const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) override;
+diff --git a/base/ime/init/input_method_initializer.cc b/base/ime/init/input_method_initializer.cc
+index ce9d6fe..2e86c98 100644
+--- a/base/ime/init/input_method_initializer.cc
++++ b/base/ime/init/input_method_initializer.cc
+@@ -9,7 +9,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ 
+-#if defined(USE_AURA) && BUILDFLAG(IS_LINUX)
++#if defined(USE_AURA) && (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/base/ime/linux/fake_input_method_context.h"
+ #include "ui/base/ime/linux/linux_input_method_context_factory.h"
+ #elif BUILDFLAG(IS_WIN)
+@@ -33,7 +33,7 @@ void ShutdownInputMethod() {
+ }
+ 
+ void InitializeInputMethodForTesting() {
+-#if defined(USE_AURA) && BUILDFLAG(IS_LINUX)
++#if defined(USE_AURA) && (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   GetInputMethodContextFactoryForTest() =
+       base::BindRepeating([](LinuxInputMethodContextDelegate* delegate)
+                               -> std::unique_ptr<LinuxInputMethodContext> {
+@@ -45,7 +45,7 @@ void InitializeInputMethodForTesting() {
+ }
+ 
+ void ShutdownInputMethodForTesting() {
+-#if defined(USE_AURA) && BUILDFLAG(IS_LINUX)
++#if defined(USE_AURA) && (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // The function owns the factory (as a static variable that's returned by
+   // reference), so setting this to an empty factory will free the old one.
+   GetInputMethodContextFactoryForTest() = LinuxInputMethodContextFactory();
+diff --git a/base/ime/linux/linux_input_method_context_factory.cc b/base/ime/linux/linux_input_method_context_factory.cc
+index bb58cba..bf3da45 100644
+--- a/base/ime/linux/linux_input_method_context_factory.cc
++++ b/base/ime/linux/linux_input_method_context_factory.cc
+@@ -9,7 +9,7 @@
+ #include "build/build_config.h"
+ #include "ui/base/ime/linux/fake_input_method_context.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #include "ui/linux/linux_ui_delegate.h"
+ #endif
+@@ -32,7 +32,7 @@ std::unique_ptr<LinuxInputMethodContext> CreateLinuxInputMethodContext(
+   if (auto factory = GetInputMethodContextFactoryForTest())
+     return factory.Run(delegate);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Give the toolkit a chance to create the context.
+   if (auto* linux_ui = LinuxUi::instance()) {
+     if (auto context = linux_ui->CreateInputMethodContext(delegate))
+diff --git a/base/ime/text_input_client.h b/base/ime/text_input_client.h
+index 87b2e84..8b20dfc 100644
+--- a/base/ime/text_input_client.h
++++ b/base/ime/text_input_client.h
+@@ -337,7 +337,7 @@ class COMPONENT_EXPORT(UI_BASE_IME) TextInputClient {
+   // fields that are considered 'private' (e.g. in incognito tabs).
+   virtual bool ShouldDoLearning() = 0;
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   // Start composition over a given UTF-16 code range from existing text. This
+   // should only be used for composition scenario when IME wants to start
+   // composition on existing text. Returns whether the operation was successful.
+diff --git a/base/resource/resource_bundle.cc b/base/resource/resource_bundle.cc
+index 383cc1e..7af5f0c 100644
+--- a/base/resource/resource_bundle.cc
++++ b/base/resource/resource_bundle.cc
+@@ -996,7 +996,7 @@ void ResourceBundle::ReloadFonts() {
+ }
+ 
+ ResourceScaleFactor ResourceBundle::GetMaxResourceScaleFactor() const {
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   return max_scale_factor_;
+ #else
+   return GetMaxSupportedResourceScaleFactor();
+diff --git a/base/test/skia_gold_pixel_diff.cc b/base/test/skia_gold_pixel_diff.cc
+index a501ba6..6e2858f 100644
+--- a/base/test/skia_gold_pixel_diff.cc
++++ b/base/test/skia_gold_pixel_diff.cc
+@@ -116,7 +116,7 @@ const char* GetPlatformName() {
+   return "windows";
+ #elif BUILDFLAG(IS_APPLE)
+   return "macOS";
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return "linux";
+ #elif BUILDFLAG(IS_CHROMEOS)
+   return "ash";
+diff --git a/base/test/ui_controls.h b/base/test/ui_controls.h
+index cfa72b5..a26bd9b 100644
+--- a/base/test/ui_controls.h
++++ b/base/test/ui_controls.h
+@@ -191,7 +191,7 @@ bool SendTouchEventsNotifyWhenDone(int action,
+                                    base::OnceClosure task);
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Forces the platform implementation to use screen coordinates, even if they're
+ // not really available, the next time that ui_controls::SendMouseMove() or
+ // ui_controls::SendMouseMoveNotifyWhenDone() is called, or some other method
+diff --git a/base/ui_base_features.cc b/base/ui_base_features.cc
+index ee0af46..71dee37 100644
+--- a/base/ui_base_features.cc
++++ b/base/ui_base_features.cc
+@@ -164,7 +164,7 @@ BASE_FEATURE(kUiCompositorUsesLayerLists, base::FEATURE_DISABLED_BY_DEFAULT);
+ // Enables the use of a touch fling curve that is based on the behavior of
+ // native apps on Windows.
+ BASE_FEATURE(kExperimentalFlingAnimation,
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+              base::FEATURE_DISABLED_BY_DEFAULT
+@@ -252,7 +252,7 @@ bool IsForcedColorsEnabled() {
+ // and Linux. This feature will be released for other platforms in later
+ // milestones.
+ BASE_FEATURE(kEyeDropper,
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_CHROMEOS)
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+diff --git a/base/ui_base_switches.h b/base/ui_base_switches.h
+index 7809526..81af60b 100644
+--- a/base/ui_base_switches.h
++++ b/base/ui_base_switches.h
+@@ -37,13 +37,13 @@ inline constexpr char kDisableModalAnimations[] = "disable-modal-animations";
+ inline constexpr char kShowMacOverlayBorders[] = "show-mac-overlay-borders";
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ // Specifies system font family name. Improves determinism when rendering pages
+ // in headless mode.
+ inline constexpr char kSystemFontFamily[] = "system-font-family";
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Specify the toolkit used to construct the Linux GUI.
+ inline constexpr char kUiToolkitFlag[] = "ui-toolkit";
+ // Specify the GTK version to be loaded.
+diff --git a/base/webui/web_ui_util.cc b/base/webui/web_ui_util.cc
+index f5b6886..ad3d8f8 100644
+--- a/base/webui/web_ui_util.cc
++++ b/base/webui/web_ui_util.cc
+@@ -42,7 +42,7 @@ namespace {
+ constexpr float kMaxScaleFactor = 1000.0f;
+ 
+ std::string GetFontFamilyMd() {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return "Roboto, " + GetFontFamily();
+ #else
+   return GetFontFamily();
+@@ -217,7 +217,7 @@ void AppendWebUiCssTextDefaults(std::string* html) {
+ std::string GetFontFamily() {
+   std::string font_family = l10n_util::GetStringUTF8(IDS_WEB_FONT_FAMILY);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   std::string font_name = ui::ResourceBundle::GetSharedInstance()
+                               .GetFont(ui::ResourceBundle::BaseFont)
+                               .GetFontName();
+diff --git a/base/x/selection_utils.cc b/base/x/selection_utils.cc
+index 43852ea..6075d07 100644
+--- a/base/x/selection_utils.cc
++++ b/base/x/selection_utils.cc
+@@ -25,7 +25,7 @@
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/gfx/x/atom_cache.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "components/dbus/xdg/file_transfer_portal.h"
+ #endif
+ 
+@@ -43,7 +43,7 @@ std::vector<x11::Atom> GetURLAtomsFrom() {
+ }
+ 
+ std::vector<x11::Atom> GetURIListAtomsFrom() {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (dbus_xdg::FileTransferPortal::IsAvailableSync()) {
+     return {x11::GetAtom(kMimeTypePortalFileTransfer),
+             x11::GetAtom(kMimeTypePortalFiles), x11::GetAtom(kMimeTypeUriList)};
+diff --git a/base/x/x11_cursor_factory.cc b/base/x/x11_cursor_factory.cc
+index f4f486f..709d256 100644
+--- a/base/x/x11_cursor_factory.cc
++++ b/base/x/x11_cursor_factory.cc
+@@ -13,7 +13,7 @@
+ #include "ui/gfx/geometry/point.h"
+ #include "ui/gfx/x/connection.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #endif
+ 
+@@ -70,7 +70,7 @@ scoped_refptr<PlatformCursor> X11CursorFactory::CreateAnimatedCursor(
+ }
+ 
+ void X11CursorFactory::ObserveThemeChanges() {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   auto* linux_ui = LinuxUi::instance();
+   DCHECK(linux_ui);
+   cursor_theme_observation_.Observe(linux_ui);
+diff --git a/base/x/x11_cursor_factory.h b/base/x/x11_cursor_factory.h
+index ccb7049..372b277 100644
+--- a/base/x/x11_cursor_factory.h
++++ b/base/x/x11_cursor_factory.h
+@@ -20,7 +20,7 @@ namespace ui {
+ class X11Cursor;
+ class XCursorLoader;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ class LinuxUi;
+ #endif
+ 
+@@ -62,7 +62,7 @@ class COMPONENT_EXPORT(UI_BASE_X) X11CursorFactory
+   // initializing `cursor_loader_` will modify `default_cursors_`.
+   std::unique_ptr<XCursorLoader> cursor_loader_;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   base::ScopedObservation<LinuxUi, CursorThemeManagerObserver>
+       cursor_theme_observation_{this};
+ #endif
+diff --git a/base/x/x11_cursor_loader.cc b/base/x/x11_cursor_loader.cc
+index 04365d8..2e38350 100644
+--- a/base/x/x11_cursor_loader.cc
++++ b/base/x/x11_cursor_loader.cc
+@@ -37,7 +37,7 @@
+ #include "ui/gfx/x/connection.h"
+ #include "ui/gfx/x/xproto.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #endif
+ 
+@@ -224,7 +224,7 @@ scoped_refptr<base::RefCountedMemory> ReadCursorFile(
+     const std::string& rm_xcursor_theme) {
+   constexpr const char kDefaultTheme[] = "default";
+   std::string themes[] = {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     // The toolkit theme has the highest priority.
+     LinuxUi::instance() ? LinuxUi::instance()->GetCursorThemeName()
+                         : std::string(),
+@@ -414,7 +414,7 @@ uint32_t XCursorLoader::GetPreferredCursorSize() const {
+     return size;
+   }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Let the toolkit have the next say.
+   auto* linux_ui = LinuxUi::instance();
+   size = linux_ui ? linux_ui->GetCursorThemeSize() : 0;
+diff --git a/base/x/x11_display_manager.cc b/base/x/x11_display_manager.cc
+index 65af54d..3559700 100644
+--- a/base/x/x11_display_manager.cc
++++ b/base/x/x11_display_manager.cc
+@@ -16,7 +16,7 @@
+ #include "ui/gfx/x/randr.h"
+ #include "ui/gfx/x/xproto.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #endif
+ 
+@@ -92,7 +92,7 @@ void XDisplayManager::FetchDisplayList() {
+           ? display::Display::GetForcedDeviceScaleFactor()
+           : 1.0f};
+   const auto* display_config = &empty_display_config;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (const auto* linux_ui = ui::LinuxUi::instance()) {
+     display_config = &linux_ui->display_config();
+   }
+diff --git a/base/x/x11_drag_context.cc b/base/x/x11_drag_context.cc
+index d5fa4cf..fc0e10d 100644
+--- a/base/x/x11_drag_context.cc
++++ b/base/x/x11_drag_context.cc
+@@ -15,7 +15,7 @@
+ #include "ui/gfx/x/connection.h"
+ #include "ui/gfx/x/xproto.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/clipboard/clipboard_util_linux.h"
+ #include "ui/base/x/selection_utils.h"
+@@ -150,7 +150,7 @@ void XDragContext::OnSelectionNotify(const x11::SelectionNotifyEvent& event) {
+     scoped_refptr<base::RefCountedMemory> data;
+     x11::Atom type = x11::Atom::None;
+     if (GetRawBytesOfProperty(local_window_, property, &data, &type)) {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+       // If the source provided a portal key, retrieve the files now.
+       if (target == x11::GetAtom(kMimeTypePortalFileTransfer) ||
+           target == x11::GetAtom(kMimeTypePortalFiles)) {
+diff --git a/base/x/x11_os_exchange_data_provider.cc b/base/x/x11_os_exchange_data_provider.cc
+index 33a6971..14875ba 100644
+--- a/base/x/x11_os_exchange_data_provider.cc
++++ b/base/x/x11_os_exchange_data_provider.cc
+@@ -28,7 +28,7 @@
+ #include "ui/gfx/x/atom_cache.h"
+ #include "ui/gfx/x/connection.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/base/clipboard/clipboard_util_linux.h"
+ #endif
+ 
+@@ -217,7 +217,7 @@ void XOSExchangeDataProvider::SetFilenames(
+           base::JoinString(paths, "\n")));
+   format_map_.Insert(x11::GetAtom(kMimeTypeUriList), mem);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Synchronously register files to get the key. This blocks the UI thread
+   // briefly but ensures the key is ready for the data offer.
+   std::string key = ui::clipboard_util::RegisterFilesWithPortal(filenames);
+diff --git a/base/x/x11_shm_image_pool.cc b/base/x/x11_shm_image_pool.cc
+index 3f254f1..07e4975 100644
+--- a/base/x/x11_shm_image_pool.cc
++++ b/base/x/x11_shm_image_pool.cc
+@@ -187,7 +187,7 @@ bool XShmImagePool::Resize(const gfx::Size& pixel_size) {
+         shmctl(state.shmid, IPC_RMID, nullptr);
+         return false;
+       }
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+       // On Linux, a shmid can still be attached after IPC_RMID if otherwise
+       // kept alive.  Detach before XShmAttach to prevent a memory leak in case
+       // the process dies.
+@@ -206,7 +206,7 @@ bool XShmImagePool::Resize(const gfx::Size& pixel_size) {
+         return false;
+       state.shmseg = shmseg;
+       state.shmem_attached_to_server = true;
+-#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS)
++#if !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CHROMEOS)
+       // The Linux-specific shmctl behavior above may not be portable, so we're
+       // forced to do IPC_RMID after the server has attached to the segment.
+       shmctl(state.shmid, IPC_RMID, nullptr);
+diff --git a/color/color_id.h b/color/color_id.h
+index 10067d1..5de9d53 100644
+--- a/color/color_id.h
++++ b/color/color_id.h
+@@ -662,7 +662,7 @@
+   E_CPONLY(kColorCrosSysPositive) \
+   E_CPONLY(kColorCrosSysComplementVariant) \
+   E_CPONLY(kColorCrosSysInputFieldOnBase)
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #define PLATFORM_SPECIFIC_COLOR_IDS \
+   E_CPONLY(kColorNativeBoxFrameBorder)\
+   E_CPONLY(kColorNativeHeaderButtonBorderActive) \
+diff --git a/color/system_theme.h b/color/system_theme.h
+index dc8009d..d2383bc 100644
+--- a/color/system_theme.h
++++ b/color/system_theme.h
+@@ -15,7 +15,7 @@ namespace ui {
+ enum class SystemTheme {
+   // Classic theme, used in the default or users' chosen theme.
+   kDefault = 0,
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   kGtk = 1,
+   kQt = 2,
+   kMaxValue = kQt,
+diff --git a/message_center/views/message_popup_view.cc b/message_center/views/message_popup_view.cc
+index d6d5c67..6be83c0 100644
+--- a/message_center/views/message_popup_view.cc
++++ b/message_center/views/message_popup_view.cc
+@@ -164,7 +164,7 @@ std::unique_ptr<views::Widget> MessagePopupView::Show() {
+       views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+       views::Widget::InitParams::TYPE_POPUP);
+   params.z_order = ui::ZOrderLevel::kFloatingWindow;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Make the widget explicitly activatable as TYPE_POPUP is not activatable by
+   // default but we need focus for the inline reply textarea.
+   params.activatable = views::Widget::InitParams::Activatable::kYes;
+diff --git a/native_theme/features/native_theme_features.cc b/native_theme/features/native_theme_features.cc
+index a3be318..858a6dc 100644
+--- a/native_theme/features/native_theme_features.cc
++++ b/native_theme/features/native_theme_features.cc
+@@ -46,7 +46,7 @@ bool IsFluentOverlayScrollbarEnabled() {
+ 
+ bool IsFluentScrollbarEnabled() {
+ // Fluent scrollbars are only used for some OSes due to UI design guidelines.
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return true;
+ #else
+   return false;
+diff --git a/native_theme/native_theme.h b/native_theme/native_theme.h
+index 8e2849f..132de8e 100644
+--- a/native_theme/native_theme.h
++++ b/native_theme/native_theme.h
+@@ -64,7 +64,7 @@ class COMPONENT_EXPORT(NATIVE_THEME) NativeTheme {
+   // A part being sized or painted.
+   enum Part {
+     kCheckbox,
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     kFrameTopArea,
+ #endif
+     kInnerSpinButton,
+diff --git a/native_theme/native_theme_base.cc b/native_theme/native_theme_base.cc
+index a0201f3..3a9fe6f 100644
+--- a/native_theme/native_theme_base.cc
++++ b/native_theme/native_theme_base.cc
+@@ -169,7 +169,7 @@ void NativeThemeBase::PaintImpl(cc::PaintCanvas* canvas,
+                     std::get<ButtonExtraParams>(extra_params), dark_mode,
+                     contrast, accent_color);
+       break;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     case kFrameTopArea:
+       PaintFrameTopArea(canvas, state, rect,
+                         std::get<FrameTopAreaExtraParams>(extra_params));
+diff --git a/views/accessibility/view_accessibility.cc b/views/accessibility/view_accessibility.cc
+index e0b3d51..791235a 100644
+--- a/views/accessibility/view_accessibility.cc
++++ b/views/accessibility/view_accessibility.cc
+@@ -35,7 +35,7 @@
+ #include "ui/views/accessibility/view_ax_platform_node_delegate_win.h"
+ #elif BUILDFLAG(IS_MAC)
+ #include "ui/views/accessibility/view_ax_platform_node_delegate_mac.h"
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/views/accessibility/view_ax_platform_node_delegate_auralinux.h"
+ #endif
+ 
+@@ -105,7 +105,7 @@ std::unique_ptr<ViewAccessibility> ViewAccessibility::Create(View* view) {
+   return ViewAXPlatformNodeDelegateWin::CreatePlatformSpecific(view);
+ #elif BUILDFLAG(IS_MAC)
+   return ViewAXPlatformNodeDelegateMac::CreatePlatformSpecific(view);
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return ViewAXPlatformNodeDelegateAuraLinux::CreatePlatformSpecific(view);
+ #endif
+ }
+diff --git a/views/controls/button/label_button_unittest.cc b/views/controls/button/label_button_unittest.cc
+index 95f4de9..284ca54 100644
+--- a/views/controls/button/label_button_unittest.cc
++++ b/views/controls/button/label_button_unittest.cc
+@@ -104,7 +104,7 @@ class LabelButtonTest : public test::WidgetTest {
+     // ColorProvider and use a hardcoded black or (on Mac) have a ColorProvider
+     // that reliably returns black.
+     styled_normal_text_color_ = SK_ColorBLACK;
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)) && \
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)) && \
+     BUILDFLAG(ENABLE_DESKTOP_AURA)
+     // The Linux theme provides a non-black highlight text color, but it's not
+     // used for styled buttons.
+diff --git a/views/controls/button/menu_button_unittest.cc b/views/controls/button/menu_button_unittest.cc
+index f0d876e..1113539 100644
+--- a/views/controls/button/menu_button_unittest.cc
++++ b/views/controls/button/menu_button_unittest.cc
+@@ -204,7 +204,7 @@ class TestDragDropClient : public aura::client::DragDropClient,
+                                  const gfx::Point& screen_location,
+                                  int allowed_operations,
+                                  ui::mojom::DragEventSource source) override;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   void UpdateDragImage(const gfx::ImageSkia& image,
+                        const gfx::Vector2d& offset) override {}
+ #endif
+diff --git a/views/controls/editable_combobox/editable_combobox_unittest.cc b/views/controls/editable_combobox/editable_combobox_unittest.cc
+index 80c58a1..525535e 100644
+--- a/views/controls/editable_combobox/editable_combobox_unittest.cc
++++ b/views/controls/editable_combobox/editable_combobox_unittest.cc
+@@ -650,7 +650,7 @@ TEST_F(EditableComboboxTest, SpaceIsReflectedInTextfield) {
+   EXPECT_EQ(u"a  b", combobox_->GetText());
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Flaky on Windows and Linux. https://crbug.com/965601
+ #define MAYBE_MenuCanAdaptToContentChange DISABLED_MenuCanAdaptToContentChange
+ #else
+@@ -686,7 +686,7 @@ TEST_F(EditableComboboxTest, MAYBE_MenuCanAdaptToContentChange) {
+   EXPECT_EQ(menu_runner1, menu_runner2);
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Flaky on Linux. https://crbug.com/1204584
+ #define MAYBE_RefocusingReopensMenuBasedOnLatestContent \
+   DISABLED_RefocusingReopensMenuBasedOnLatestContent
+diff --git a/views/controls/label_unittest.cc b/views/controls/label_unittest.cc
+index 324a7b4..0ba47da 100644
+--- a/views/controls/label_unittest.cc
++++ b/views/controls/label_unittest.cc
+@@ -275,7 +275,7 @@ TEST_F(LabelTest, Metadata) {
+ }
+ 
+ TEST_F(LabelTest, FontPropertySymbol) {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   // On linux, the fonts are mocked with a custom FontConfig. The "Courier New"
+   // family name is mapped to Cousine-Regular.ttf (see: $build/test_fonts/*).
+   std::string font_name("Courier New");
+@@ -1788,7 +1788,7 @@ TEST_F(LabelSelectionTest, MouseDragWord) {
+   EXPECT_EQ(u"drag word", GetSelectedText());
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Verify selection clipboard behavior on text selection.
+ TEST_F(LabelSelectionTest, SelectionClipboard) {
+   label()->SetText(u"Label selection clipboard");
+diff --git a/views/controls/menu/menu_controller_unittest.cc b/views/controls/menu/menu_controller_unittest.cc
+index 17e061e..8eec519 100644
+--- a/views/controls/menu/menu_controller_unittest.cc
++++ b/views/controls/menu/menu_controller_unittest.cc
+@@ -229,7 +229,7 @@ class TestDragDropClient : public aura::client::DragDropClient {
+                                  const gfx::Point& screen_location,
+                                  int allowed_operations,
+                                  ui::mojom::DragEventSource source) override;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   void UpdateDragImage(const gfx::ImageSkia& image,
+                        const gfx::Vector2d& offset) override {}
+ #endif
+diff --git a/views/controls/prefix_selector.cc b/views/controls/prefix_selector.cc
+index e65a627..11cc29f 100644
+--- a/views/controls/prefix_selector.cc
++++ b/views/controls/prefix_selector.cc
+@@ -193,7 +193,7 @@ bool PrefixSelector::ShouldDoLearning() {
+   return false;
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ bool PrefixSelector::SetCompositionFromExistingText(
+     const gfx::Range& range,
+     const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) {
+diff --git a/views/controls/prefix_selector.h b/views/controls/prefix_selector.h
+index 2dba374..4be4e4a 100644
+--- a/views/controls/prefix_selector.h
++++ b/views/controls/prefix_selector.h
+@@ -91,7 +91,7 @@ class VIEWS_EXPORT PrefixSelector : public ui::TextInputClient {
+   ukm::SourceId GetClientSourceForMetrics() const override;
+   bool ShouldDoLearning() override;
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   bool SetCompositionFromExistingText(
+       const gfx::Range& range,
+       const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) override;
+diff --git a/views/controls/textfield/textfield.cc b/views/controls/textfield/textfield.cc
+index 026d61a..96affcc 100644
+--- a/views/controls/textfield/textfield.cc
++++ b/views/controls/textfield/textfield.cc
+@@ -87,7 +87,7 @@
+ #include "base/win/win_util.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/base/ime/linux/text_edit_command_auralinux.h"
+ #include "ui/base/ime/text_input_flags.h"
+ #include "ui/linux/linux_ui.h"
+@@ -184,7 +184,7 @@ bool IsControlKeyModifier(int flags) {
+ // Control-modified key combination, but we cannot extend it to other platforms
+ // as Control has different meanings and behaviors.
+ // https://crrev.com/2580483002/#msg46
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   return flags & ui::EF_CONTROL_DOWN;
+ #else
+   return false;
+@@ -795,7 +795,7 @@ bool Textfield::OnKeyPressed(const ui::KeyEvent& event) {
+     return handled;
+   }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (!handled) {
+     if (auto* linux_ui = ui::LinuxUi::instance()) {
+       const auto command =
+@@ -980,7 +980,7 @@ void Textfield::AboutToRequestFocusFromTabTraversal(bool reverse) {
+ }
+ 
+ bool Textfield::SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Skip any accelerator handling that conflicts with custom keybindings.
+   if (auto* linux_ui = ui::LinuxUi::instance()) {
+     if (IsTextEditCommandEnabled(linux_ui->GetTextEditCommandForEvent(
+@@ -2073,7 +2073,7 @@ bool Textfield::ShouldDoLearning() {
+   return false;
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ // TODO(crbug.com/41452689): Implement this method to support Korean IME
+ // reconversion feature on native text fields (e.g. find bar).
+ bool Textfield::SetCompositionFromExistingText(
+@@ -2589,7 +2589,7 @@ ui::TextEditCommand Textfield::GetCommandForKeyEvent(
+ #endif
+         return ui::TextEditCommand::DELETE_BACKWARD;
+       }
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+       // Only erase by line break on Linux and ChromeOS.
+       if (shift) {
+         return ui::TextEditCommand::DELETE_TO_BEGINNING_OF_LINE;
+@@ -2597,7 +2597,7 @@ ui::TextEditCommand Textfield::GetCommandForKeyEvent(
+ #endif
+       return ui::TextEditCommand::DELETE_WORD_BACKWARD;
+     case ui::VKEY_DELETE:
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+       // Only erase by line break on Linux and ChromeOS.
+       if (shift && control) {
+         return ui::TextEditCommand::DELETE_TO_END_OF_LINE;
+diff --git a/views/controls/textfield/textfield.h b/views/controls/textfield/textfield.h
+index a31c515..67acfba 100644
+--- a/views/controls/textfield/textfield.h
++++ b/views/controls/textfield/textfield.h
+@@ -49,7 +49,7 @@
+ #include "ui/views/view_observer.h"
+ #include "ui/views/word_lookup_client.h"
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include <vector>
+ #endif
+ 
+@@ -481,7 +481,7 @@ class VIEWS_EXPORT Textfield : public View,
+   // Set whether the text should be used to improve typing suggestions.
+   void SetShouldDoLearning(bool value) { should_do_learning_ = value; }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   bool SetCompositionFromExistingText(
+       const gfx::Range& range,
+       const std::vector<ui::ImeTextSpan>& ui_ime_text_spans) override;
+diff --git a/views/controls/textfield/textfield_model_unittest.cc b/views/controls/textfield/textfield_model_unittest.cc
+index 9b42953..564fc22 100644
+--- a/views/controls/textfield/textfield_model_unittest.cc
++++ b/views/controls/textfield/textfield_model_unittest.cc
+@@ -176,7 +176,7 @@ TEST_F(TextfieldModelTest, EditString_ComplexScript) {
+ // TODO(xji): temporarily disable in platform Win since the complex script
+ // characters turned into empty square due to font regression. So, not able
+ // to test 2 characters belong to the same grapheme.
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(u"\x0915\x093f\x0061\x0062\x0915\x094d\x092e\x094d", model.text());
+ #endif
+   EXPECT_EQ(4U, model.GetCursorPosition());
+@@ -186,7 +186,7 @@ TEST_F(TextfieldModelTest, EditString_ComplexScript) {
+   // TODO(xji): temporarily disable in platform Win since the complex script
+   // characters turned into empty square due to font regression. So, not able
+   // to test 2 characters belong to the same grapheme.
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_TRUE(model.Delete());
+   EXPECT_EQ(u"\x0061\x0062\x0915\x094d\x092e\x094d", model.text());
+   model.MoveCursorTo(model.text().length());
+@@ -355,7 +355,7 @@ TEST_F(TextfieldModelTest, Selection_BidiWithNonSpacingMarks) {
+   // TODO(xji): temporarily disable in platform Win since the complex script
+   // characters turned into empty square due to font regression. So, not able
+   // to test 2 characters belong to the same grapheme.
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   model.Append(
+       u"abc\x05E9\x05BC\x05C1\x05B8\x05E0\x05B8"
+       u"def");
+@@ -941,7 +941,7 @@ TEST_F(TextfieldModelTest, SelectWordTest) {
+ // TODO(xji): temporarily disable in platform Win since the complex script
+ // characters and Chinese characters are turned into empty square due to font
+ // regression.
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ TEST_F(TextfieldModelTest, SelectWordTest_MixScripts) {
+   TextfieldModel model(this);
+   std::vector<WordAndCursor> word_and_cursor;
+diff --git a/views/controls/textfield/textfield_unittest.cc b/views/controls/textfield/textfield_unittest.cc
+index 60c480e..fa925c8 100644
+--- a/views/controls/textfield/textfield_unittest.cc
++++ b/views/controls/textfield/textfield_unittest.cc
+@@ -74,7 +74,7 @@
+ #include "base/win/windows_version.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/fake_linux_ui.h"
+ #include "ui/linux/linux_ui.h"
+ #endif
+@@ -1123,7 +1123,7 @@ TEST_F(TextfieldTest, KeyTest) {
+   }
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ // Control key shouldn't generate a printable character on Linux.
+ TEST_F(TextfieldTest, KeyTestControlModifier) {
+   InitTextfield();
+@@ -1563,7 +1563,7 @@ TEST_F(TextfieldTest, InsertionDeletionTest) {
+   SendWordEvent(ui::VKEY_LEFT, shift);
+   shift = true;
+   SendWordEvent(ui::VKEY_BACK, shift);
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(u"three ", textfield_->GetText());
+ #else
+   EXPECT_EQ(u"one three ", textfield_->GetText());
+@@ -1584,7 +1584,7 @@ TEST_F(TextfieldTest, InsertionDeletionTest) {
+   SendWordEvent(ui::VKEY_RIGHT, shift);
+   shift = true;
+   SendWordEvent(ui::VKEY_DELETE, shift);
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(u" two", textfield_->GetText());
+ #elif BUILDFLAG(IS_WIN)
+   EXPECT_EQ(u"two four", textfield_->GetText());
+@@ -1888,7 +1888,7 @@ TEST_F(TextfieldTest, OnKeyPress) {
+ TEST_F(TextfieldTest, OnKeyPressBinding) {
+   InitTextfield();
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Install a TextEditKeyBindingsDelegateAuraLinux that does nothing.
+   class TestDelegate : public ui::FakeLinuxUi {
+    public:
+@@ -1926,7 +1926,7 @@ TEST_F(TextfieldTest, OnKeyPressBinding) {
+   EXPECT_EQ(u"a", textfield_->GetText());
+   textfield_->clear();
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   ui::LinuxUi::SetInstance(old_linux_ui);
+ #endif
+ }
+@@ -3596,7 +3596,7 @@ TEST_F(TextfieldTest, CommitEmptyComposingTextTest) {
+   EXPECT_EQ(composed_text_length, 0u);
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ // SetCompositionFromExistingText is only available on Windows and Chrome OS.
+ TEST_F(TextfieldTest, SetCompositionFromExistingTextTest) {
+   InitTextfield();
+@@ -3706,7 +3706,7 @@ TEST_F(TextfieldTest, KeepInitiallySelectedWord) {
+   EXPECT_EQ(gfx::Range(7, 0), textfield_->GetSelectedRange());
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ TEST_F(TextfieldTest, SelectionClipboard) {
+   InitTextfield();
+   textfield_->SetText(u"0123");
+diff --git a/views/controls/webview/webview_unittest.cc b/views/controls/webview/webview_unittest.cc
+index 4830813..794e19e 100644
+--- a/views/controls/webview/webview_unittest.cc
++++ b/views/controls/webview/webview_unittest.cc
+@@ -452,7 +452,7 @@ TEST_F(WebViewUnitTest, ReparentingUpdatesParentAccessible) {
+ // This tests that we don't crash if WebView doesn't have a Widget or a
+ // Webcontents. https://crbug.com/1191999
+ // TODO(crbug.com/40923654): Re-enable this test
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #define MAYBE_ChangeAXMode DISABLED_ChangeAXMode
+ #else
+ #define MAYBE_ChangeAXMode ChangeAXMode
+diff --git a/views/corewm/tooltip_controller_unittest.cc b/views/corewm/tooltip_controller_unittest.cc
+index 8317067..1d12c6c 100644
+--- a/views/corewm/tooltip_controller_unittest.cc
++++ b/views/corewm/tooltip_controller_unittest.cc
+@@ -746,7 +746,7 @@ TEST_F(TooltipControllerTest, DISABLED_CloseOnCaptureLost) {
+ // Disabled on Linux as X11ScreenOzone::GetAcceleratedWidgetAtScreenPoint
+ // and WaylandScreen::GetAcceleratedWidgetAtScreenPoint don't consider z-order.
+ // Disabled on Windows due to failing bots. http://crbug.com/604479
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN)
+ #define MAYBE_Capture DISABLED_Capture
+ #else
+ #define MAYBE_Capture Capture
+diff --git a/views/examples/widget_example.cc b/views/examples/widget_example.cc
+index 8a6f5cd..127df92 100644
+--- a/views/examples/widget_example.cc
++++ b/views/examples/widget_example.cc
+@@ -51,7 +51,7 @@ void WidgetExample::CreateExampleView(View* container) {
+   modal_button->SetCallback(
+       base::BindRepeating(&WidgetExample::CreateDialogWidget,
+                           base::Unretained(this), modal_button, true));
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   // Windows does not support TYPE_CONTROL top-level widgets.
+   LabelButton* control_button = BuildButton(
+       container, GetStringUTF16(IDS_WIDGET_CHILD_WIDGET_BUTTON_LABEL));
+diff --git a/views/focus/focus_manager.cc b/views/focus/focus_manager.cc
+index ec1ba3c..d7f0a1f 100644
+--- a/views/focus/focus_manager.cc
++++ b/views/focus/focus_manager.cc
+@@ -609,7 +609,7 @@ bool FocusManager::RedirectAcceleratorToParentWidget(
+     return false;
+   }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Processing an accelerator can delete things. Because we
+   // need these objects afterwards on Linux, save widget_ as weak pointer and
+   // save the close_on_deactivate property value of widget_delegate in a
+@@ -627,7 +627,7 @@ bool FocusManager::RedirectAcceleratorToParentWidget(
+   const bool accelerator_processed =
+       focus_manager->ProcessAccelerator(accelerator);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Need to manually close the bubble widget on Linux. On Linux when the
+   // bubble is shown, the main widget remains active. Because of that when
+   // focus is set to the main widget to process accelerator, the main widget
+diff --git a/views/interaction/interaction_test_util_views.cc b/views/interaction/interaction_test_util_views.cc
+index 8343716..7ba4987 100644
+--- a/views/interaction/interaction_test_util_views.cc
++++ b/views/interaction/interaction_test_util_views.cc
+@@ -51,7 +51,7 @@
+ #include "ui/ozone/public/ozone_platform.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(IS_OZONE) && !BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(IS_OZONE) && !BUILDFLAG(IS_CHROMEOS)
+ #define HANDLE_WAYLAND_FAILURE 1
+ #else
+ #define HANDLE_WAYLAND_FAILURE 0
+diff --git a/views/style/platform_style.cc b/views/style/platform_style.cc
+index c817ecc..cacb8c8 100644
+--- a/views/style/platform_style.cc
++++ b/views/style/platform_style.cc
+@@ -23,7 +23,7 @@
+ #include "ui/views/controls/focusable_border.h"
+ #include "ui/views/controls/scrollbar/scroll_bar_views.h"
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/views/controls/scrollbar/overlay_scroll_bar.h"
+ #endif
+ #endif
+@@ -35,7 +35,7 @@ namespace views {
+ // static
+ std::unique_ptr<ScrollBar> PlatformStyle::CreateScrollBar(
+     ScrollBar::Orientation orientation) {
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return std::make_unique<OverlayScrollBar>(orientation);
+ #else
+   return std::make_unique<ScrollBarViews>(orientation);
+diff --git a/views/test/ui_controls_factory_desktop_aura_ozone.cc b/views/test/ui_controls_factory_desktop_aura_ozone.cc
+index 8038c15..07342da 100644
+--- a/views/test/ui_controls_factory_desktop_aura_ozone.cc
++++ b/views/test/ui_controls_factory_desktop_aura_ozone.cc
+@@ -237,7 +237,7 @@ bool SendMouseClick(MouseButton type, gfx::NativeWindow window_hint) {
+                          window_hint);
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // static
+ void ForceUseScreenCoordinatesOnce() {
+   g_ozone_ui_controls_test_helper->ForceUseScreenCoordinatesOnce();
+diff --git a/views/test/widget_test.cc b/views/test/widget_test.cc
+index 76368f6..bc74a9b 100644
+--- a/views/test/widget_test.cc
++++ b/views/test/widget_test.cc
+@@ -18,7 +18,7 @@
+ #include "base/test/test_timeouts.h"
+ #endif
+ 
+-#if (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS))
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CASTOS))
+ 
+ #include "ui/views/test/test_desktop_screen_ozone.h"
+ #elif BUILDFLAG(IS_WIN)
+@@ -167,7 +167,7 @@ DesktopWidgetTestInteractive::~DesktopWidgetTestInteractive() = default;
+ 
+ void DesktopWidgetTestInteractive::SetUp() {
+   SetUpForInteractiveTests();
+-#if (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS))
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CASTOS))
+   screen_ = views::test::TestDesktopScreenOzone::Create();
+ #elif BUILDFLAG(IS_WIN)
+   screen_ = std::make_unique<views::DesktopScreenWin>();
+@@ -175,7 +175,7 @@ void DesktopWidgetTestInteractive::SetUp() {
+   DesktopWidgetTest::SetUp();
+ }
+ 
+-#if (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS)) || BUILDFLAG(IS_WIN)
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CASTOS)) || BUILDFLAG(IS_WIN)
+ void DesktopWidgetTestInteractive::TearDown() {
+   DesktopWidgetTest::TearDown();
+   screen_.reset();
+diff --git a/views/test/widget_test.h b/views/test/widget_test.h
+index 6696d60..3aa8fe9 100644
+--- a/views/test/widget_test.h
++++ b/views/test/widget_test.h
+@@ -21,7 +21,7 @@
+ #include "ui/views/widget/widget_delegate.h"
+ #include "ui/views/widget/widget_observer.h"
+ 
+-#if (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS)) || BUILDFLAG(IS_WIN)
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CASTOS)) || BUILDFLAG(IS_WIN)
+ 
+ #include "ui/display/screen.h"
+ #endif
+@@ -205,7 +205,7 @@ class DesktopWidgetTestInteractive : public DesktopWidgetTest {
+   // DesktopWidgetTest
+   void SetUp() override;
+ 
+-#if (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS)) || BUILDFLAG(IS_WIN)
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CASTOS)) || BUILDFLAG(IS_WIN)
+   void TearDown() override;
+   std::unique_ptr<display::Screen> screen_;
+ #endif
+diff --git a/views/test/widget_test_api.cc b/views/test/widget_test_api.cc
+index 7a7dbf5..a544f44 100644
+--- a/views/test/widget_test_api.cc
++++ b/views/test/widget_test_api.cc
+@@ -7,7 +7,7 @@
+ #include "base/notimplemented.h"
+ #include "ui/views/widget/widget.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ 
+ #include <utility>
+ 
+@@ -29,7 +29,7 @@ void DisableActivationChangeHandlingForTests() {
+ 
+ AsyncWidgetRequestWaiter::AsyncWidgetRequestWaiter(Widget& widget)
+     : widget_(widget) {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (ui::OzonePlatform::RunningOnWaylandForTest()) {
+     // Wait for a Wayland roundtrip to ensure all side effects have been
+     // processed.
+@@ -48,7 +48,7 @@ AsyncWidgetRequestWaiter::~AsyncWidgetRequestWaiter() {
+ 
+ void AsyncWidgetRequestWaiter::Wait() {
+   CHECK(!waited_) << "`Wait` may only be called once.";
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   auto* host = aura::WindowTreeHostPlatform::GetHostForWindow(
+       widget_->GetNativeWindow());
+   if (ui::OzonePlatform::RunningOnWaylandForTest()) {
+diff --git a/views/test/widget_test_aura.cc b/views/test/widget_test_aura.cc
+index e7ac025..0280883 100644
+--- a/views/test/widget_test_aura.cc
++++ b/views/test/widget_test_aura.cc
+@@ -135,7 +135,7 @@ gfx::Size WidgetTest::GetNativeWidgetMinimumContentSize(Widget* widget) {
+   // the window manager is interested in knowing the size constraints. On
+   // ChromeOS, it's handled internally. Elsewhere, the size constraints need to
+   // be pushed to the window server when they change.
+-#if !BUILDFLAG(ENABLE_DESKTOP_AURA) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
++#if !BUILDFLAG(ENABLE_DESKTOP_AURA) || BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return widget->GetNativeWindow()->delegate()->GetMinimumSize();
+ #else
+   NOTREACHED();
+diff --git a/views/views_delegate.cc b/views/views_delegate.cc
+index 4209e9c..77e7994 100644
+--- a/views/views_delegate.cc
++++ b/views/views_delegate.cc
+@@ -92,7 +92,7 @@ bool ViewsDelegate::IsWindowInMetro(gfx::NativeWindow window) const {
+   return false;
+ }
+ #elif BUILDFLAG(ENABLE_DESKTOP_AURA) && \
+-    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
++    ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS))
+ gfx::ImageSkia* ViewsDelegate::GetDefaultWindowIcon() const {
+   return nullptr;
+ }
+diff --git a/views/views_delegate.h b/views/views_delegate.h
+index 5505bfb..370deb4 100644
+--- a/views/views_delegate.h
++++ b/views/views_delegate.h
+@@ -139,7 +139,7 @@ class VIEWS_EXPORT ViewsDelegate {
+   // environment.
+   virtual bool IsWindowInMetro(gfx::NativeWindow window) const;
+ #elif BUILDFLAG(ENABLE_DESKTOP_AURA) && \
+-    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
++    ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS))
+   virtual gfx::ImageSkia* GetDefaultWindowIcon() const;
+ #endif
+ 
+diff --git a/views/widget/desktop_aura/desktop_drag_drop_client_ozone.cc b/views/widget/desktop_aura/desktop_drag_drop_client_ozone.cc
+index 69257ed..0ae3622 100644
+--- a/views/widget/desktop_aura/desktop_drag_drop_client_ozone.cc
++++ b/views/widget/desktop_aura/desktop_drag_drop_client_ozone.cc
+@@ -203,7 +203,7 @@ DragOperation DesktopDragDropClientOzone::StartDragAndDrop(
+   return selected_operation_;
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ void DesktopDragDropClientOzone::UpdateDragImage(const gfx::ImageSkia& image,
+                                                  const gfx::Vector2d& offset) {
+   DCHECK(drag_handler_);
+diff --git a/views/widget/desktop_aura/desktop_drag_drop_client_ozone.h b/views/widget/desktop_aura/desktop_drag_drop_client_ozone.h
+index 5a14b46..d103870 100644
+--- a/views/widget/desktop_aura/desktop_drag_drop_client_ozone.h
++++ b/views/widget/desktop_aura/desktop_drag_drop_client_ozone.h
+@@ -67,7 +67,7 @@ class VIEWS_EXPORT DesktopDragDropClientOzone
+     // The offset of |drag_widget_| relative to the mouse position.
+     gfx::Vector2d offset;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     // The last received drag location.  The drag widget is moved asynchronously
+     // so its position is updated when the UI thread has time for that.  When
+     // the first change to the location happens, a call to UpdateDragWidget()
+@@ -88,7 +88,7 @@ class VIEWS_EXPORT DesktopDragDropClientOzone
+       const gfx::Point& root_location,
+       int allowed_operations,
+       ui::mojom::DragEventSource source) override;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   void UpdateDragImage(const gfx::ImageSkia& image,
+                        const gfx::Vector2d& offset) override;
+ #endif
+diff --git a/views/widget/desktop_aura/desktop_native_widget_aura_unittest.cc b/views/widget/desktop_aura/desktop_native_widget_aura_unittest.cc
+index 053e282..89f5a9c 100644
+--- a/views/widget/desktop_aura/desktop_native_widget_aura_unittest.cc
++++ b/views/widget/desktop_aura/desktop_native_widget_aura_unittest.cc
+@@ -71,7 +71,7 @@ TEST_F(DesktopNativeWidgetAuraTest, DesktopAuraWindowSizeTest) {
+ 
+   // On Linux we test this with popup windows because the WM may ignore the size
+   // suggestion for normal windows.
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   Widget::InitParams init_params = CreateParams(
+       Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_POPUP);
+ #else
+diff --git a/views/widget/desktop_aura/desktop_window_tree_host_platform.cc b/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
+index 1747612..447c80e 100644
+--- a/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
++++ b/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
+@@ -50,7 +50,7 @@
+ #include "ui/wm/core/window_util.h"
+ #include "ui/wm/public/window_move_client.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/views/widget/desktop_aura/desktop_drag_drop_client_ozone_linux.h"
+ #endif
+ 
+@@ -356,7 +356,7 @@ std::unique_ptr<aura::client::DragDropClient>
+ DesktopWindowTreeHostPlatform::CreateDragDropClient() {
+   ui::WmDragHandler* drag_handler = ui::GetWmDragHandler(*(platform_window()));
+   std::unique_ptr<DesktopDragDropClientOzone> drag_drop_client =
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+       std::make_unique<DesktopDragDropClientOzoneLinux>(window(), drag_handler);
+ #else
+       std::make_unique<DesktopDragDropClientOzone>(window(), drag_handler);
+@@ -1207,7 +1207,7 @@ bool DesktopWindowTreeHostPlatform::RotateFocusForWidget(
+ // DesktopWindowTreeHost:
+ 
+ // Linux subclasses this host and adds some Linux specific bits.
+-#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS)
++#if !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !BUILDFLAG(IS_CHROMEOS)
+ // static
+ DesktopWindowTreeHost* DesktopWindowTreeHost::Create(
+     internal::NativeWidgetDelegate* native_widget_delegate,
+diff --git a/views/widget/root_view.cc b/views/widget/root_view.cc
+index 854f6e7..16a9cbf 100644
+--- a/views/widget/root_view.cc
++++ b/views/widget/root_view.cc
+@@ -169,7 +169,7 @@ class AnnounceTextView : public View {
+ #if BUILDFLAG(IS_CHROMEOS)
+     // On ChromeOS, kAlert role can invoke an unnecessary event on reparenting.
+     GetViewAccessibility().SetRole(ax::mojom::Role::kStaticText);
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     // TODO(crbug.com/40658933): Use live regions (do not use alerts).
+     // May require setting kLiveStatus, kContainerLiveStatus to "polite".
+     GetViewAccessibility().SetRole(ax::mojom::Role::kAlert);
+diff --git a/views/widget/root_view_unittest.cc b/views/widget/root_view_unittest.cc
+index 2b354ea..0b7390f 100644
+--- a/views/widget/root_view_unittest.cc
++++ b/views/widget/root_view_unittest.cc
+@@ -954,7 +954,7 @@ TEST_F(RootViewTest, AnnounceTextAsTest) {
+             node_data.GetString16Attribute(ax::mojom::StringAttribute::kName));
+ #if BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(node_data.role, ax::mojom::Role::kStaticText);
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   EXPECT_EQ(node_data.role, ax::mojom::Role::kAlert);
+ #else
+   EXPECT_EQ(node_data.role, ax::mojom::Role::kAlert);
+@@ -977,7 +977,7 @@ TEST_F(RootViewTest, AnnounceTextAsTest) {
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(node_data.role, ax::mojom::Role::kStaticText);
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   EXPECT_EQ(node_data.role, ax::mojom::Role::kAlert);
+ #else
+   EXPECT_EQ(node_data.role, ax::mojom::Role::kStatus);
+diff --git a/views/widget/widget.cc b/views/widget/widget.cc
+index 76579d5..71005f0 100644
+--- a/views/widget/widget.cc
++++ b/views/widget/widget.cc
+@@ -65,7 +65,7 @@
+ #include "ui/views/widget/widget_removals_observer.h"
+ #include "ui/views/window/dialog_delegate.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #endif
+ 
+@@ -2559,7 +2559,7 @@ const ui::NativeTheme* Widget::GetNativeTheme() const {
+     return parent_->GetNativeTheme();
+   }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (auto* linux_ui_theme =
+           ui::LinuxUiTheme::GetForWindow(GetNativeWindow())) {
+     return linux_ui_theme->GetNativeTheme();
+diff --git a/views/widget/widget.h b/views/widget/widget.h
+index fe512d7..8c233ea 100644
+--- a/views/widget/widget.h
++++ b/views/widget/widget.h
+@@ -489,7 +489,7 @@ class VIEWS_EXPORT Widget : public internal::NativeWidgetDelegate,
+     bool force_system_menu_for_frameless = false;
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     // Only used by X11, for root level windows. Specifies the res_name and
+     // res_class fields, respectively, of the WM_CLASS window property. Controls
+     // window grouping and desktop file matching in Linux window managers.
+diff --git a/views/widget/widget_interactive_uitest.cc b/views/widget/widget_interactive_uitest.cc
+index 4db9936..74b0eff 100644
+--- a/views/widget/widget_interactive_uitest.cc
++++ b/views/widget/widget_interactive_uitest.cc
+@@ -1639,7 +1639,7 @@ TEST_F(DesktopWidgetTestInteractive, EventHandlersClearedOnWidgetMinimize) {
+ }
+ #endif
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)) && \
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)) && \
+     BUILDFLAG(ENABLE_DESKTOP_AURA)
+ // Tests that when a desktop native widget has modal transient child, it should
+ // avoid restore focused view itself as the modal transient child window will do
+diff --git a/views/widget/widget_unittest.cc b/views/widget/widget_unittest.cc
+index 9467ff8..af83e9c 100644
+--- a/views/widget/widget_unittest.cc
++++ b/views/widget/widget_unittest.cc
+@@ -2494,7 +2494,7 @@ TEST_F(WidgetObserverTest, ClosingOnHiddenParent) {
+ }
+ 
+ // Test behavior of NativeWidget*::GetWindowPlacement on the native desktop.
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // On desktop-Linux cheat and use non-desktop widgets. On X11, minimize is
+ // asynchronous. Also (harder) showing a window doesn't activate it without
+ // user interaction (or extra steps only done for interactive ui tests).
+@@ -2521,7 +2521,7 @@ TEST_F(DesktopWidgetTest, GetWindowPlacement) {
+ 
+   native_widget->GetWindowPlacement(&restored_bounds, &show_state);
+   EXPECT_EQ(expected_bounds, restored_bounds);
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   // Non-desktop/Ash widgets start off in "default" until a Restore().
+   EXPECT_EQ(ui::mojom::WindowShowState::kDefault, show_state);
+   widget->Restore();
+@@ -2714,7 +2714,7 @@ TEST_F(WidgetTest, GetWindowBoundsInScreen) {
+ // Chrome OS widgets need the shell to maximize/fullscreen window.
+ // Disable on desktop Linux because windows restore to the wrong bounds.
+ // See http://crbug.com/515369.
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #define MAYBE_GetRestoredBounds DISABLED_GetRestoredBounds
+ #else
+ #define MAYBE_GetRestoredBounds GetRestoredBounds
+@@ -4015,7 +4015,7 @@ TEST_F(DesktopWidgetTest, ValidDuringOnNativeWidgetDestroyingFromClose) {
+   EXPECT_EQ(gfx::Rect(), observer.bounds());
+   base::RunLoop().RunUntilIdle();
+ // Broken on Linux. See http://crbug.com/515379.
+-#if !BUILDFLAG(IS_LINUX)
++#if !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   EXPECT_EQ(screen_rect, observer.bounds());
+ #endif
+ }
+diff --git a/views/window/default_frame_view.cc b/views/window/default_frame_view.cc
+index 34ca2a0..d986079 100644
+--- a/views/window/default_frame_view.cc
++++ b/views/window/default_frame_view.cc
+@@ -285,7 +285,7 @@ int DefaultFrameView::NonClientTopBorderHeight() const {
+ int DefaultFrameView::CaptionButtonY() const {
+   // Maximized buttons start at window top so that even if their images aren't
+   // drawn flush with the screen edge, they still obey Fitts' Law.
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return FrameBorderThickness();
+ #else
+   return widget_->IsMaximized() ? FrameBorderThickness()
+diff --git a/views/window/dialog_delegate.cc b/views/window/dialog_delegate.cc
+index c1f2ec4..a88fb5d 100644
+--- a/views/window/dialog_delegate.cc
++++ b/views/window/dialog_delegate.cc
+@@ -129,7 +129,7 @@ Widget* DialogDelegate::CreateDialogWidget(
+ 
+ // static
+ bool DialogDelegate::CanSupportCustomFrame(gfx::NativeView parent) {
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(ENABLE_DESKTOP_AURA)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(ENABLE_DESKTOP_AURA)
+   // The new style doesn't support unparented dialogs on Linux desktop.
+   return parent != nullptr;
+ #else
+diff --git a/views/window/frame_background.cc b/views/window/frame_background.cc
+index f65d51d..c94cb46 100644
+--- a/views/window/frame_background.cc
++++ b/views/window/frame_background.cc
+@@ -110,7 +110,7 @@ void FrameBackground::PaintMaximized(gfx::Canvas* canvas,
+                                      int width) const {
+ // Fill the top with the frame color first so we have a constant background
+ // for areas not covered by the theme image.
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)) && \
++#if ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)) && \
+     BUILDFLAG(ENABLE_DESKTOP_AURA)
+   ui::NativeTheme::FrameTopAreaExtraParams frame_top_area;
+   frame_top_area.use_custom_frame = use_custom_frame_;

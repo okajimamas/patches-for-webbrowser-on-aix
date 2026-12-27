@@ -1,0 +1,277 @@
+From 84602406db2cf12042e3e8b9b5d9833c015a2052 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:09 -0600
+Subject: [PATCH] AIX: message pump on poll()
+
+MessagePumpEpoll already has a poll() mode. A pipe replaces eventfd, and a small header supplies the epoll types.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ message_loop/epoll_shim_aix.h      | 37 +++++++++++++++++
+ message_loop/message_pump_epoll.cc | 64 ++++++++++++++++++++++++++----
+ message_loop/message_pump_epoll.h  | 14 ++++++-
+ 3 files changed, 107 insertions(+), 8 deletions(-)
+ create mode 100644 message_loop/epoll_shim_aix.h
+
+diff --git a/message_loop/epoll_shim_aix.h b/message_loop/epoll_shim_aix.h
+new file mode 100644
+index 0000000..80613ec
+--- /dev/null
++++ b/message_loop/epoll_shim_aix.h
+@@ -0,0 +1,37 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_MESSAGE_LOOP_EPOLL_SHIM_AIX_H_
++#define BASE_MESSAGE_LOOP_EPOLL_SHIM_AIX_H_
++
++#include <stdint.h>
++
++// The types and constants of <sys/epoll.h> that MessagePumpEpoll uses. AIX has
++// no epoll; there the pump always waits with poll() and only uses these to
++// describe events.
++
++typedef union epoll_data {
++  void* ptr;
++  int fd;
++  uint32_t u32;
++  uint64_t u64;
++} epoll_data_t;
++
++struct epoll_event {
++  uint32_t events;
++  epoll_data_t data;
++};
++
++inline constexpr uint32_t EPOLLIN = 0x001;
++inline constexpr uint32_t EPOLLPRI = 0x002;
++inline constexpr uint32_t EPOLLOUT = 0x004;
++inline constexpr uint32_t EPOLLERR = 0x008;
++inline constexpr uint32_t EPOLLHUP = 0x010;
++inline constexpr uint32_t EPOLLONESHOT = 1u << 30;
++
++inline constexpr int EPOLL_CTL_ADD = 1;
++inline constexpr int EPOLL_CTL_DEL = 2;
++inline constexpr int EPOLL_CTL_MOD = 3;
++
++#endif  // BASE_MESSAGE_LOOP_EPOLL_SHIM_AIX_H_
+diff --git a/message_loop/message_pump_epoll.cc b/message_loop/message_pump_epoll.cc
+index f36682a..3226bf8 100644
+--- a/message_loop/message_pump_epoll.cc
++++ b/message_loop/message_pump_epoll.cc
+@@ -4,8 +4,6 @@
+ 
+ #include "base/message_loop/message_pump_epoll.h"
+ 
+-#include <sys/eventfd.h>
+-
+ #include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
+@@ -31,6 +29,14 @@
+ #include <iomanip>
+ #endif
+ 
++#if BUILDFLAG(IS_AIX)
++#include <unistd.h>
++
++#include "base/files/file_util.h"
++#else
++#include <sys/eventfd.h>
++#endif
++
+ namespace base {
+ 
+ namespace {
+@@ -44,7 +50,14 @@ std::atomic_bool g_use_batched_version = false;
+ std::atomic_bool g_use_poll = false;
+ 
+ constexpr std::pair<uint32_t, short int> kEpollToPollEvents[] = {
+-    {EPOLLIN, POLLIN},   {EPOLLOUT, POLLOUT}, {EPOLLRDHUP, POLLRDHUP},
++    {EPOLLIN, POLLIN},   {EPOLLOUT, POLLOUT},
++#if BUILDFLAG(IS_AIX)
++    // epoll forgets a closed descriptor, but poll() keeps returning it. Treat
++    // it as disconnected, so that it is not polled forever.
++    {EPOLLHUP, POLLNVAL},
++#else
++    {EPOLLRDHUP, POLLRDHUP},
++#endif
+     {EPOLLPRI, POLLPRI}, {EPOLLERR, POLLERR}, {EPOLLHUP, POLLHUP}};
+ 
+ void SetEventsForPoll(const uint32_t epoll_events, struct pollfd* poll_entry) {
+@@ -138,14 +151,21 @@ class MessagePumpEpoll::Interest : public RefCounted<Interest> {
+ };
+ 
+ MessagePumpEpoll::MessagePumpEpoll() {
++#if BUILDFLAG(IS_AIX)
++  int wake_pipe[2];
++  PCHECK(CreateLocalNonBlockingPipe(wake_pipe));
++  wake_event_.reset(wake_pipe[0]);
++  wake_event_writer_.reset(wake_pipe[1]);
++#else
+   epoll_.reset(epoll_create1(/*flags=*/0));
+   PCHECK(epoll_.is_valid());
+ 
+   wake_event_.reset(eventfd(0, EFD_NONBLOCK));
+   PCHECK(wake_event_.is_valid());
++#endif
+ 
+   epoll_event wake{.events = EPOLLIN, .data = {.ptr = &wake_event_}};
+-  int rv = epoll_ctl(epoll_.get(), EPOLL_CTL_ADD, wake_event_.get(), &wake);
++  int rv = EpollCtl(EPOLL_CTL_ADD, wake_event_.get(), &wake);
+   PCHECK(rv == 0);
+ 
+   struct pollfd poll_entry;
+@@ -302,8 +322,14 @@ void MessagePumpEpoll::Quit() {
+ }
+ 
+ void MessagePumpEpoll::ScheduleWork() {
++#if BUILDFLAG(IS_AIX)
++  const char value = 1;
++  ssize_t n =
++      HANDLE_EINTR(write(wake_event_writer_.get(), &value, sizeof(value)));
++#else
+   const uint64_t value = 1;
+   ssize_t n = HANDLE_EINTR(write(wake_event_.get(), &value, sizeof(value)));
++#endif
+ 
+   // EAGAIN here implies that the write() would overflow of the event counter,
+   // which is a condition we can safely ignore. It implies that the event
+@@ -319,12 +345,20 @@ void MessagePumpEpoll::ScheduleDelayedWork(
+   // seen in time for the next wait.
+ }
+ 
++int MessagePumpEpoll::EpollCtl(int op, int fd, epoll_event* event) {
++#if BUILDFLAG(IS_AIX)
++  return 0;
++#else
++  return epoll_ctl(epoll_.get(), op, fd, event);
++#endif
++}
++
+ void MessagePumpEpoll::AddEpollEvent(EpollEventEntry& entry) {
+   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+   DCHECK(!entry.stopped);
+   const uint32_t events = entry.ComputeActiveEvents();
+   epoll_event event{.events = events, .data = {.ptr = &entry}};
+-  int rv = epoll_ctl(epoll_.get(), EPOLL_CTL_ADD, entry.fd, &event);
++  int rv = EpollCtl(EPOLL_CTL_ADD, entry.fd, &event);
+ #if DCHECK_IS_ON()
+   // TODO(361611793): Remove these debug logs after resolving the issue.
+   if (rv != 0) {
+@@ -381,7 +415,7 @@ void MessagePumpEpoll::UpdateEpollEvent(EpollEventEntry& entry) {
+       return;
+     }
+     epoll_event event{.events = events, .data = {.ptr = &entry}};
+-    int rv = epoll_ctl(epoll_.get(), EPOLL_CTL_MOD, entry.fd, &event);
++    int rv = EpollCtl(EPOLL_CTL_MOD, entry.fd, &event);
+     DPCHECK(rv == 0);
+ #if DCHECK_IS_ON()
+     entry.PushEpollHistory(std::make_optional(event));
+@@ -401,7 +435,7 @@ void MessagePumpEpoll::UpdateEpollEvent(EpollEventEntry& entry) {
+ void MessagePumpEpoll::StopEpollEvent(EpollEventEntry& entry) {
+   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+   if (!entry.stopped) {
+-    int rv = epoll_ctl(epoll_.get(), EPOLL_CTL_DEL, entry.fd, nullptr);
++    int rv = EpollCtl(EPOLL_CTL_DEL, entry.fd, nullptr);
+     DPCHECK(rv == 0);
+ #if DCHECK_IS_ON()
+     entry.PushEpollHistory(std::nullopt);
+@@ -456,8 +490,12 @@ bool MessagePumpEpoll::WaitForEpollEvents(TimeDelta timeout) {
+   // to iterate through the list of watched fds. This value is pretty arbitrary,
+   // the internet suggests that under 1000 fds that epoll isn't noticeably
+   // faster than poll but this isn't easy to empirically measure.
++#if BUILDFLAG(IS_AIX)
++  constexpr bool use_poll = true;
++#else
+   bool use_poll =
+       g_use_poll.load(std::memory_order_relaxed) && entries_.size() < 500;
++#endif
+ 
+   if (use_poll) {
+     if (!GetEventsPoll(epoll_timeout, &poll_events)) {
+@@ -465,6 +503,7 @@ bool MessagePumpEpoll::WaitForEpollEvents(TimeDelta timeout) {
+     }
+     ready_events = span(poll_events).first(poll_events.size());
+   } else {
++#if !BUILDFLAG(IS_AIX)
+     const int epoll_result = epoll_wait(epoll_.get(), epoll_events,
+                                         std::size(epoll_events), epoll_timeout);
+     if (epoll_result < 0) {
+@@ -477,6 +516,7 @@ bool MessagePumpEpoll::WaitForEpollEvents(TimeDelta timeout) {
+ 
+     ready_events =
+         span(epoll_events).first(base::checked_cast<size_t>(epoll_result));
++#endif
+   }
+ 
+   for (epoll_event& e : ready_events) {
+@@ -672,9 +712,19 @@ void MessagePumpEpoll::HandleEvent(int fd,
+ void MessagePumpEpoll::HandleWakeUp() {
+   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+   BeginNativeWorkBatch();
++#if BUILDFLAG(IS_AIX)
++  // Empty the pipe, as reading an eventfd resets its counter.
++  char values[64];
++  ssize_t n;
++  do {
++    n = HANDLE_EINTR(read(wake_event_.get(), values, sizeof(values)));
++  } while (n == static_cast<ssize_t>(sizeof(values)));
++  DPCHECK(n > 0 || errno == EAGAIN);
++#else
+   uint64_t value;
+   ssize_t n = HANDLE_EINTR(read(wake_event_.get(), &value, sizeof(value)));
+   DPCHECK(n == sizeof(value));
++#endif
+ }
+ 
+ void MessagePumpEpoll::BeginNativeWorkBatch() {
+diff --git a/message_loop/message_pump_epoll.h b/message_loop/message_pump_epoll.h
+index f8fe03d..025e637 100644
+--- a/message_loop/message_pump_epoll.h
++++ b/message_loop/message_pump_epoll.h
+@@ -6,7 +6,6 @@
+ #define BASE_MESSAGE_LOOP_MESSAGE_PUMP_EPOLL_H_
+ 
+ #include <poll.h>
+-#include <sys/epoll.h>
+ 
+ #include <cstdint>
+ #include <map>
+@@ -23,8 +22,15 @@
+ #include "base/message_loop/watchable_io_message_pump_posix.h"
+ #include "base/threading/thread_checker.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+ 
++#if BUILDFLAG(IS_AIX)
++#include "base/message_loop/epoll_shim_aix.h"
++#else
++#include <sys/epoll.h>
++#endif
++
+ #if DCHECK_IS_ON()
+ #include <deque>
+ #include <optional>
+@@ -223,6 +229,8 @@ class BASE_EXPORT MessagePumpEpoll : public MessagePump,
+     bool should_quit = false;
+   };
+ 
++  // Calls epoll_ctl(), or does nothing where there is no epoll.
++  int EpollCtl(int op, int fd, epoll_event* event);
+   void AddEpollEvent(EpollEventEntry& entry);
+   void UpdateEpollEvent(EpollEventEntry& entry);
+   void StopEpollEvent(EpollEventEntry& entry);
+@@ -264,6 +272,10 @@ class BASE_EXPORT MessagePumpEpoll : public MessagePump,
+ 
+   // An eventfd object used to wake the pump's thread when scheduling new work.
+   ScopedFD wake_event_;
++#if BUILDFLAG(IS_AIX)
++  // `wake_event_` is the read end of a pipe, and this is its write end.
++  ScopedFD wake_event_writer_;
++#endif
+ 
+   // Tracks when we should next record periodic metrics.
+   base::TimeTicks next_metrics_time_;

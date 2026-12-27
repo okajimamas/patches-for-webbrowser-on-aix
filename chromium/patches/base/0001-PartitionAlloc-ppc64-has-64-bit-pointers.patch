@@ -1,0 +1,24 @@
+From be899663e0937a8e3612de2d6841414a5c271f02 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 06:30:51 -0600
+Subject: [PATCH] PartitionAlloc: ppc64 has 64-bit pointers
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ allocator/partition_allocator/partition_alloc.gni | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/allocator/partition_allocator/partition_alloc.gni b/allocator/partition_allocator/partition_alloc.gni
+index c172d06..4c332c1 100644
+--- a/allocator/partition_allocator/partition_alloc.gni
++++ b/allocator/partition_allocator/partition_alloc.gni
+@@ -71,7 +71,8 @@ is_clang_or_gcc = is_clang || !is_win
+ # Whether 64-bit pointers are used.
+ # A static_assert in partition_alloc_config.h verifies that.
+ if (current_cpu == "x64" || current_cpu == "arm64" || current_cpu == "arm64e" ||
+-    current_cpu == "loong64" || current_cpu == "riscv64") {
++    current_cpu == "loong64" || current_cpu == "riscv64" ||
++    current_cpu == "ppc64") {
+   assert(current_cpu != "arm64e" || (is_ios && target_environment == "device"))
+   has_64_bit_pointers = true
+ } else if (current_cpu == "x86" || current_cpu == "arm" ||

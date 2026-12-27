@@ -1,0 +1,61 @@
+From 6924eaa84fb94b0eb927a0bb53f249be24d6a93e Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:40:09 -0600
+Subject: [PATCH] Keep more bit-field structs compact on AIX
+
+AIX aligns uint8_t bit-fields to 4 bytes, so nsXPTType was 8 bytes instead of
+3. The structs only have byte-sized members, so packing them yields the
+layout that other platforms have. xptcodegen.py initializes the fields by
+position and doesn't depend on the order of the bits.
+---
+ layout/generic/JustificationUtils.h                          | 2 +-
+ .../src/google/protobuf/generated_message_tctable_decl.h     | 5 +++++
+ xpcom/reflect/xptinfo/xptinfo.h                              | 2 +-
+ 3 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/layout/generic/JustificationUtils.h b/layout/generic/JustificationUtils.h
+index 3af9b5b58d..dd4bbb79c3 100644
+--- a/layout/generic/JustificationUtils.h
++++ b/layout/generic/JustificationUtils.h
+@@ -63,7 +63,7 @@ struct JustificationInfo {
+   }
+ };
+ 
+-struct JustificationAssignment {
++struct MOZ_COMPACT_BITFIELDS JustificationAssignment {
+   // There are at most 2 gaps per end, so it is enough to use 2 bits.
+   uint8_t mGapsAtStart : 2;
+   uint8_t mGapsAtEnd : 2;
+diff --git a/toolkit/components/protobuf/src/google/protobuf/generated_message_tctable_decl.h b/toolkit/components/protobuf/src/google/protobuf/generated_message_tctable_decl.h
+index 395cc14b9b..7bec60e5c6 100644
+--- a/toolkit/components/protobuf/src/google/protobuf/generated_message_tctable_decl.h
++++ b/toolkit/components/protobuf/src/google/protobuf/generated_message_tctable_decl.h
+@@ -241,7 +241,12 @@ constexpr MapTypeCard MakeMapTypeCard(int number,
+ }
+ 
+ // Aux entry for map fields.
++#ifdef _AIX
++// Bit-fields are aligned to 4 bytes on AIX by default.
++struct __attribute__((packed)) MapAuxInfo {
++#else
+ struct MapAuxInfo {
++#endif
+   MapTypeCard key_type_card;
+   MapTypeCard value_type_card;
+   // When off, we fall back to table->fallback to handle the parse. An example
+diff --git a/xpcom/reflect/xptinfo/xptinfo.h b/xpcom/reflect/xptinfo/xptinfo.h
+index 2888ffaf43..1a4101cc05 100644
+--- a/xpcom/reflect/xptinfo/xptinfo.h
++++ b/xpcom/reflect/xptinfo/xptinfo.h
+@@ -204,7 +204,7 @@ static_assert(_TD_LAST_COMPLEX < 32, "nsXPTTypeTag must fit in 5 bits");
+  *
+  * nsXPTType contains 3 extra bits, reserved for use by nsXPTParamInfo.
+  */
+-struct nsXPTType {
++struct MOZ_COMPACT_BITFIELDS nsXPTType {
+   nsXPTTypeTag Tag() const { return static_cast<nsXPTTypeTag>(mTag); }
+ 
+   // The index in the function argument list which should be used when
+-- 
+2.51.2
+

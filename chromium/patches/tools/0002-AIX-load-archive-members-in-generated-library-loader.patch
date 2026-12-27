@@ -1,0 +1,29 @@
+From 28ddb3f65f615c60f6aa0c7cf2bc2726a69b1082 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: load archive members in generated library loaders
+
+Shared libraries are members of archives, so dlopen() needs RTLD_MEMBER.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ generate_library_loader/generate_library_loader.py | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/generate_library_loader/generate_library_loader.py b/generate_library_loader/generate_library_loader.py
+index 93cf7a1..8c19685 100755
+--- a/generate_library_loader/generate_library_loader.py
++++ b/generate_library_loader/generate_library_loader.py
+@@ -93,7 +93,12 @@ bool %(class_name)s::Load(const std::string& library_name) {
+     return false;
+ 
+ #if defined(%(unique_prefix)s_DLOPEN)
++#if defined(_AIX)
++  // The name can be "archive.a(member)".
++  library_ = dlopen(library_name.c_str(), RTLD_LAZY | RTLD_MEMBER);
++#else
+   library_ = dlopen(library_name.c_str(), RTLD_LAZY);
++#endif
+   if (!library_)
+     return false;
+ #endif

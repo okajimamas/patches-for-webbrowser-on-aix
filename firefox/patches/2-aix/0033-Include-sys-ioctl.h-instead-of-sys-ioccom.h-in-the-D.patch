@@ -1,0 +1,46 @@
+From 5159a0c7c9677562e6cba2963edac852d3690131 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:52 -0600
+Subject: [PATCH] Include <sys/ioctl.h> instead of <sys/ioccom.h> in
+ the DRM headers on AIX
+
+---
+ third_party/drm/drm/include/libdrm/drm.h | 4 ++++
+ third_party/drm/drm/xf86drm.h            | 4 ++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/third_party/drm/drm/include/libdrm/drm.h b/third_party/drm/drm/include/libdrm/drm.h
+index 1666e91b19..8ae5577e73 100644
+--- a/third_party/drm/drm/include/libdrm/drm.h
++++ b/third_party/drm/drm/include/libdrm/drm.h
+@@ -44,7 +44,11 @@ typedef unsigned int drm_handle_t;
+ #else /* One of the BSDs */
+ 
+ #include <stdint.h>
++#ifdef _AIX
++#include <sys/ioctl.h>
++#else
+ #include <sys/ioccom.h>
++#endif
+ #include <sys/types.h>
+ typedef int8_t   __s8;
+ typedef uint8_t  __u8;
+diff --git a/third_party/drm/drm/xf86drm.h b/third_party/drm/drm/xf86drm.h
+index b45337a486..8c680af850 100644
+--- a/third_party/drm/drm/xf86drm.h
++++ b/third_party/drm/drm/xf86drm.h
+@@ -58,7 +58,11 @@ extern "C" {
+ 
+ #else /* One of the *BSDs */
+ 
++#ifdef _AIX
++#include <sys/ioctl.h>
++#else
+ #include <sys/ioccom.h>
++#endif
+ #define DRM_IOCTL_NR(n)         ((n) & 0xff)
+ #define DRM_IOC_VOID            IOC_VOID
+ #define DRM_IOC_READ            IOC_OUT
+-- 
+2.51.2
+

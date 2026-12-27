@@ -1,0 +1,53 @@
+From 933f88eae20d3ebfe4e28448e16f7950b679de71 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 15:33:21 -0600
+Subject: [PATCH] Write and swap f64 slices without u64 pointers as well
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/lib.rs | 18 ++++++------------
+ 1 file changed, 6 insertions(+), 12 deletions(-)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 698b365..8c5eac7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1597,10 +1597,10 @@ pub trait ByteOrder:
+     /// assert_eq!(numbers_given, numbers_got);
+     /// ```
+     fn write_f64_into(src: &[f64], dst: &mut [u8]) {
+-        let src = unsafe {
+-            slice::from_raw_parts(src.as_ptr() as *const u64, src.len())
+-        };
+-        Self::write_u64_into(src, dst);
++        assert_eq!(dst.len(), 8 * src.len());
++        for (value, bytes) in src.iter().zip(dst.chunks_exact_mut(8)) {
++            Self::write_f64(bytes, *value);
++        }
+     }
+ 
+     /// Converts the given slice of unsigned 16 bit integers to a particular
+@@ -2115,10 +2115,7 @@ impl ByteOrder for BigEndian {
+     fn from_slice_f64(numbers: &mut [f64]) {
+         if cfg!(target_endian = "little") {
+             for n in numbers {
+-                unsafe {
+-                    let int = *(n as *const f64 as *const u64);
+-                    *n = *(&int.to_be() as *const u64 as *const f64);
+-                }
++                *n = f64::from_bits(n.to_bits().to_be());
+             }
+         }
+     }
+@@ -2293,10 +2290,7 @@ impl ByteOrder for LittleEndian {
+     fn from_slice_f64(numbers: &mut [f64]) {
+         if cfg!(target_endian = "big") {
+             for n in numbers {
+-                unsafe {
+-                    let int = *(n as *const f64 as *const u64);
+-                    *n = *(&int.to_le() as *const u64 as *const f64);
+-                }
++                *n = f64::from_bits(n.to_bits().to_le());
+             }
+         }
+     }

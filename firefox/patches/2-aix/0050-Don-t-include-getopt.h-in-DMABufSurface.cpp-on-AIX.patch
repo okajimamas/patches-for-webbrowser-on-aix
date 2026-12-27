@@ -1,0 +1,27 @@
+From 31ff3b364b400cec1694825802d979d9bfae1d22 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:58:59 -0600
+Subject: [PATCH] Don't include <getopt.h> in DMABufSurface.cpp on AIX
+
+---
+ widget/gtk/DMABufSurface.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/widget/gtk/DMABufSurface.cpp b/widget/gtk/DMABufSurface.cpp
+index 4f88f0c247..503c7ec682 100644
+--- a/widget/gtk/DMABufSurface.cpp
++++ b/widget/gtk/DMABufSurface.cpp
+@@ -12,7 +12,9 @@
+ 
+ #include <gbm.h>
+ #include <fcntl.h>
+-#include <getopt.h>
++#ifndef XP_AIX  // It has no <getopt.h>. Nothing here uses it.
++#  include <getopt.h>
++#endif
+ #include <signal.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+-- 
+2.51.2
+

@@ -1,0 +1,63 @@
+From 0054e6cd4bd53ab603bf09f51de2af2da89ce900 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:29:31 -0600
+Subject: [PATCH] Undefine AIX system macros that clash with
+ identifiers
+
+---
+ js/src/builtin/JSON.cpp           | 5 +++++
+ js/src/jit/BytecodeAnalysis.h     | 5 +++++
+ modules/fdlibm/src/math_private.h | 5 +++++
+ 3 files changed, 15 insertions(+)
+
+diff --git a/js/src/builtin/JSON.cpp b/js/src/builtin/JSON.cpp
+index 214d2600c2..e7f8183851 100644
+--- a/js/src/builtin/JSON.cpp
++++ b/js/src/builtin/JSON.cpp
+@@ -46,6 +46,11 @@
+ #include "vm/JSAtomUtils-inl.h"  // AtomToId, PrimitiveValueToId, IndexToId, IdToString,
+ #include "vm/NativeObject-inl.h"
+ 
++#ifdef _AIX
++// <malloc.h> defines this.
++#  undef MAX_STACK_DEPTH
++#endif
++
+ using namespace js;
+ 
+ using mozilla::AsVariant;
+diff --git a/js/src/jit/BytecodeAnalysis.h b/js/src/jit/BytecodeAnalysis.h
+index 451f8160c0..21179fa421 100644
+--- a/js/src/jit/BytecodeAnalysis.h
++++ b/js/src/jit/BytecodeAnalysis.h
+@@ -9,6 +9,11 @@
+ #include "js/Vector.h"
+ #include "vm/JSScript.h"
+ 
++#ifdef _AIX
++// <malloc.h> defines this.
++#  undef MAX_STACK_DEPTH
++#endif
++
+ namespace js {
+ namespace jit {
+ 
+diff --git a/modules/fdlibm/src/math_private.h b/modules/fdlibm/src/math_private.h
+index 64a83dbe86..728573f9a4 100644
+--- a/modules/fdlibm/src/math_private.h
++++ b/modules/fdlibm/src/math_private.h
+@@ -25,6 +25,11 @@
+ 
+ #include "fdlibm.h"
+ 
++#ifdef _AIX
++/* <sys/m_param.h> defines this. */
++#undef hz
++#endif
++
+ /*
+  * The original fdlibm code used statements like:
+  *	n0 = ((*(int*)&one)>>29)^1;		* index of high word *
+-- 
+2.51.2
+

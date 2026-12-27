@@ -1,0 +1,31 @@
+Workaround for:
+
+https://bugzilla.mozilla.org/show_bug.cgi?id=1450912
+
+GCC libstdc++ should be fixed to support locales on Solaris so that
+std::regex functionality works.
+
+--- firefox-153.0/browser/app/nsBrowserApp.cpp
++++ firefox-153.0/browser/app/nsBrowserApp.cpp
+@@ -336,6 +336,9 @@ }
+ #endif
+ 
+ int main(int argc, char* argv[], char* envp[]) {
++
++  setenv("LC_ALL", "C", 1);
++
+ #if defined(XP_UNIX)
+   ReserveDefaultFileDescriptors();
+ #endif
+--- firefox-153.0/js/xpconnect/shell/xpcshell.cpp
++++ firefox-153.0/js/xpconnect/shell/xpcshell.cpp
+@@ -37,6 +37,9 @@ #  include "FuzzerDefs.h"
+ #endif
+ 
+ int main(int argc, char** argv, char** envp) {
++
++  setenv("LC_ALL", "C", 1);
++
+ #ifdef MOZ_WIDGET_GTK
+   // A default display may or may not be required for xpcshell tests, and so
+   // is not created here. Instead we set the command line args, which is a

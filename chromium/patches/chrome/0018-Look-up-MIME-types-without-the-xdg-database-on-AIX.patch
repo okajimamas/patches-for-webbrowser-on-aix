@@ -1,0 +1,43 @@
+From 3130f53b6bdbb42cf13aca2861df8a372ec01fb5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:40 -0600
+Subject: [PATCH] Look up MIME types without the xdg database on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/icon_loader_auralinux.cc | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/browser/icon_loader_auralinux.cc b/browser/icon_loader_auralinux.cc
+index 233a3839e..88f3464f2 100644
+--- a/browser/icon_loader_auralinux.cc
++++ b/browser/icon_loader_auralinux.cc
+@@ -5,15 +5,27 @@
+ #include "chrome/browser/icon_loader.h"
+ 
+ #include "base/functional/bind.h"
+-#include "base/nix/mime_util_xdg.h"
++#include "build/build_config.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "ui/linux/linux_ui.h"
+ 
++#if BUILDFLAG(IS_AIX)
++#include "net/base/mime_util.h"
++#else
++#include "base/nix/mime_util_xdg.h"
++#endif
++
+ // static
+ IconLoader::IconGroup IconLoader::GroupForFilepath(
+     const base::FilePath& file_path) {
++#if BUILDFLAG(IS_AIX)
++  std::string mime_type;
++  net::GetMimeTypeFromFile(file_path, &mime_type);
++  return mime_type;
++#else
+   return base::nix::GetFileMimeType(file_path);
++#endif
+ }
+ 
+ // static

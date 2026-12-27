@@ -1,0 +1,27 @@
+From 08f3bd929f3e354db02519de66795a5591d04db1 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: a path for the X11 libraries
+
+aix_x11_path names a directory with include and lib. AIX's own libX11 isn't based on XCB.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/aix/aix.gni | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/config/aix/aix.gni b/config/aix/aix.gni
+index 9fe117e..1e58191 100644
+--- a/config/aix/aix.gni
++++ b/config/aix/aix.gni
+@@ -7,6 +7,10 @@ declare_args() {
+   # clang on AIX. Empty uses the libc++ of the system.
+   aix_libcxx_path = ""
+ 
++  # Directory with libX11, libX11-xcb and libxcb (include and lib) for the X11
++  # platform. The libX11 of AIX isn't based on xcb.
++  aix_x11_path = ""
++
+   # Baseline CPU for clang on AIX.
+   aix_mcpu = "pwr8"
+ }

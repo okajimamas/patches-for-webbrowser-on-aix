@@ -1,0 +1,23 @@
+From b55158557dfaf1c7c23370efc3a4693800afd7ab Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 05:21:24 -0600
+Subject: [PATCH] Test runner: know Power11 on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tools/testrunner/local/utils.py | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/tools/testrunner/local/utils.py b/tools/testrunner/local/utils.py
+index 556db21..bfc36f9 100644
+--- a/tools/testrunner/local/utils.py
++++ b/tools/testrunner/local/utils.py
+@@ -156,6 +156,8 @@ def GuessPowerProcessorVersion():
+       return 9
+     elif cfg.implementation == 0x40000:
+       return 10
++    elif cfg.implementation == 0x80000:
++      return 11
+     else:
+       raise Exception('Unable to guess power processor version')
+   else:

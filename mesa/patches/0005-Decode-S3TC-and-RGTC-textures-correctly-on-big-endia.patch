@@ -1,0 +1,132 @@
+From 8e06c7762152d0665e2329d0ff53aa350c557278 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 19:20:57 -0600
+Subject: [PATCH 5/7] Decode S3TC and RGTC textures correctly on big-endian
+ machines
+
+The generated code read the little-endian words of the blocks in the byte
+order of the machine, and returned the pixels with the bytes reversed. Swap
+the words after loading them and the pixels at the end, put the two halves of
+the 64-bit alpha block in the right order, and don't use the version of the
+color expansion that depends on the order of small vector elements.
+
+The decoder for the texture cache is not changed. It is disabled by
+LP_USE_TEXTURE_CACHE.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../auxiliary/gallivm/lp_bld_format_s3tc.c    | 56 ++++++++++++++++++-
+ 1 file changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/auxiliary/gallivm/lp_bld_format_s3tc.c b/src/gallium/auxiliary/gallivm/lp_bld_format_s3tc.c
+index 2215f24..1382dde 100644
+--- a/src/gallium/auxiliary/gallivm/lp_bld_format_s3tc.c
++++ b/src/gallium/auxiliary/gallivm/lp_bld_format_s3tc.c
+@@ -59,6 +59,46 @@
+ #include "lp_bld_intr.h"
+ 
+ 
++/**
++ * Convert 32-bit elements between the byte order of the machine and
++ * little-endian. The words of the blocks are little-endian in memory, and
++ * the decoders make pixels with red in the lowest byte, which has to be first
++ * in memory.
++ */
++static LLVMValueRef
++lp_build_swap_le32(struct gallivm_state *gallivm, LLVMValueRef v)
++{
++#if UTIL_ARCH_BIG_ENDIAN
++   LLVMTypeRef type = LLVMTypeOf(v);
++   char intrinsic[32];
++
++   lp_format_intrinsic(intrinsic, sizeof intrinsic, "llvm.bswap", type);
++   v = lp_build_intrinsic_unary(gallivm->builder, intrinsic, type, v);
++#endif
++   return v;
++}
++
++
++/**
++ * The same for n pixels in a <4*n x i8> vector.
++ */
++static LLVMValueRef
++lp_build_swap_le32_pixels(struct gallivm_state *gallivm, unsigned n,
++                          LLVMValueRef rgba)
++{
++#if UTIL_ARCH_BIG_ENDIAN
++   LLVMBuilderRef builder = gallivm->builder;
++   LLVMTypeRef type = LLVMTypeOf(rgba);
++
++   rgba = LLVMBuildBitCast(builder, rgba,
++                           lp_build_vec_type(gallivm, lp_type_uint_vec(32, 32 * n)), "");
++   rgba = lp_build_swap_le32(gallivm, rgba);
++   rgba = LLVMBuildBitCast(builder, rgba, type, "");
++#endif
++   return rgba;
++}
++
++
+ /**
+  * Reverse an interleave2_half
+  * (ie. pick every second element, independent lower/upper halfs)
+@@ -248,6 +288,7 @@ lp_build_gather_s3tc(struct gallivm_state *gallivm,
+                                       block_bits, block_bits, true,
+                                       base_ptr, offsets, i, false);
+       elems[i] = LLVMBuildBitCast(builder, elems[i], type32dxt, "");
++      elems[i] = lp_build_swap_le32(gallivm, elems[i]);
+    }
+    if (length == 1) {
+       LLVMValueRef elem = elems[0];
+@@ -606,7 +647,10 @@ s3tc_dxt1_full_to_rgba_aos(struct gallivm_state *gallivm,
+     */
+    col0 = LLVMBuildAnd(builder, colors, lp_build_const_int_vec(gallivm, type, 0x0000ffff), "");
+    col1 = LLVMBuildLShr(builder, colors, lp_build_const_int_vec(gallivm, type, 16), "");
+-   if (n > 1) {
++   /* color_expand2_565_to_8888 depends on the order of 8-bit and 16-bit
++    * elements in a 32-bit element.
++    */
++   if (n > 1 && UTIL_ARCH_LITTLE_ENDIAN) {
+       color_expand2_565_to_8888(gallivm, n, colors, &color0, &color1);
+    }
+    else {
+@@ -978,8 +1022,13 @@ s3tc_dxt5_alpha_channel(struct gallivm_state *gallivm,
+        * shift count without extraction (and it's actually easier to
+        * emulate than the 32bit one).
+        */
++#if UTIL_ARCH_LITTLE_ENDIAN
+       alpha64 = LLVMBuildShuffleVector(builder, alpha_lo, alpha_hi,
+                                        lp_build_const_unpackx2_shuffle(gallivm, n), "");
++#else
++      alpha64 = LLVMBuildShuffleVector(builder, alpha_hi, alpha_lo,
++                                       lp_build_const_unpackx2_shuffle(gallivm, n), "");
++#endif
+ 
+       alpha64 = LLVMBuildBitCast(builder, alpha64, LLVMVectorType(i64t, n), "");
+       shift = LLVMBuildZExt(builder, bit_pos, LLVMVectorType(i64t, n), "");
+@@ -2300,7 +2349,7 @@ lp_build_fetch_s3tc_rgba_aos(struct gallivm_state *gallivm,
+ 
+    /* always return just decompressed values - srgb conversion is done later */
+ 
+-   return rgba;
++   return lp_build_swap_le32_pixels(gallivm, n, rgba);
+ }
+ 
+ /**
+@@ -2347,6 +2396,7 @@ lp_build_gather_rgtc(struct gallivm_state *gallivm,
+                                       block_bits, block_bits, true,
+                                       base_ptr, offsets, i, false);
+       elems[i] = LLVMBuildBitCast(builder, elems[i], type32dxt, "");
++      elems[i] = lp_build_swap_le32(gallivm, elems[i]);
+    }
+    if (length == 1) {
+       LLVMValueRef elem = elems[0];
+@@ -2654,5 +2704,5 @@ lp_build_fetch_rgtc_rgba_aos(struct gallivm_state *gallivm,
+          break;
+       }
+    }
+-   return rgba;
++   return lp_build_swap_le32_pixels(gallivm, n, rgba);
+ }
+-- 
+2.51.2
+

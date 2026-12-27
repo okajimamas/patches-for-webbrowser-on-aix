@@ -1,0 +1,24 @@
+From c328a833251a30f104d13acee527f9bbe2c8c18a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:23 -0600
+Subject: [PATCH] AIX: undefine ALLOW_ALL from the system headers
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/api/messaging/messaging_delegate.h | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/browser/api/messaging/messaging_delegate.h b/browser/api/messaging/messaging_delegate.h
+index d19bfc2..c825d89 100644
+--- a/browser/api/messaging/messaging_delegate.h
++++ b/browser/api/messaging/messaging_delegate.h
+@@ -16,6 +16,9 @@
+ 
+ class GURL;
+ 
++// sys/ headers of AIX define this.
++#undef ALLOW_ALL
++
+ namespace content {
+ class BrowserContext;
+ class RenderFrameHost;

@@ -1,0 +1,31 @@
+From 8d054399a14a9f396176ab0bf10fe67d47ac1228 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:29:38 -0600
+Subject: [PATCH] Don't pass --noexecstack to the AIX assembler
+
+---
+ build/moz.configure/flags.configure | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/build/moz.configure/flags.configure b/build/moz.configure/flags.configure
+index 29cf9b6429..54d95f34cb 100644
+--- a/build/moz.configure/flags.configure
++++ b/build/moz.configure/flags.configure
+@@ -354,7 +354,13 @@ check_and_add_flag("-pipe", when=building_with_gcc)
+ check_and_add_linker_flag("-Wl,--build-id=uuid", when=check_build_id_uuid)
+ check_and_add_linker_flag("-Wl,--build-id=sha1", when=check_build_id_sha1)
+ 
+-check_and_add_asm_flag("-Wa,--noexecstack", when=building_with_gnu_compatible_cc)
++@depends(target, when=building_with_gnu_compatible_cc)
++def check_noexecstack_asm_flag(target):
++    # The AIX assembler has no such option.
++    return target.kernel != "AIX"
++
++
++check_and_add_asm_flag("-Wa,--noexecstack", when=check_noexecstack_asm_flag)
+ check_and_add_linker_flag("-Wl,-z,noexecstack", when=building_with_gnu_compatible_cc)
+ check_and_add_linker_flag("-Wl,-z,text", when=building_with_gnu_compatible_cc)
+ check_and_add_linker_flag("-Wl,-z,relro", when=building_with_gnu_compatible_cc)
+-- 
+2.51.2
+

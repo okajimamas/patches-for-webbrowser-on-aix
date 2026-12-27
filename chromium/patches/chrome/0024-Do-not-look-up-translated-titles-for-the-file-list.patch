@@ -1,0 +1,43 @@
+From 91e605f595a38e45e55aa191dd04df03abe0e759 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:35:06 -0600
+Subject: [PATCH] Do not look up translated titles for the file list
+
+The constructor of a table column takes its number as the number of a string, so opening the dialog ended the browser.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/views/select_file_dialog_views.cc | 20 +++++++++++++-------
+ 1 file changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/browser/ui/views/select_file_dialog_views.cc b/browser/ui/views/select_file_dialog_views.cc
+index da636184a..78d26d223 100644
+--- a/browser/ui/views/select_file_dialog_views.cc
++++ b/browser/ui/views/select_file_dialog_views.cc
+@@ -396,13 +396,19 @@ class FileDialogView : public views::View,
+         Text(u"Home", u"ホーム")));
+ 
+     // The files.
+-    std::vector<ui::TableColumn> columns;
+-    columns.emplace_back(kNameColumn, ui::TableColumn::LEFT, -1, 1.0f);
+-    columns.back().title = Text(u"Name", u"名前");
+-    columns.emplace_back(kSizeColumn, ui::TableColumn::RIGHT, 90, 0.0f);
+-    columns.back().title = Text(u"Size", u"サイズ");
+-    columns.emplace_back(kModifiedColumn, ui::TableColumn::LEFT, 170, 0.0f);
+-    columns.back().title = Text(u"Modified", u"更新日時");
++    // The constructor with arguments would look for a translated string with
++    // the number of the column.
++    std::vector<ui::TableColumn> columns(3);
++    columns[0].id = kNameColumn;
++    columns[0].title = Text(u"Name", u"名前");
++    columns[0].percent = 1.0f;
++    columns[1].id = kSizeColumn;
++    columns[1].title = Text(u"Size", u"サイズ");
++    columns[1].width = 90;
++    columns[1].alignment = ui::TableColumn::RIGHT;
++    columns[2].id = kModifiedColumn;
++    columns[2].title = Text(u"Modified", u"更新日時");
++    columns[2].width = 170;
+     auto table = std::make_unique<views::TableView>(
+         &model_, columns, views::TableType::kIconAndText,
+         /*single_selection=*/type_ != Type::SELECT_OPEN_MULTI_FILE);

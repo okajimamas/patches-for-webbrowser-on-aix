@@ -1,0 +1,25 @@
+From e31c0b406322f490ed0cc6e9a9e111a28ec2fe04 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:03:19 -0600
+Subject: [PATCH] PartitionAlloc: use 16 KB partition pages on AIX
+
+To fit its system pages of 4 KB, as on x86-64.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/partition_alloc/partition_alloc_constants.h             | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/allocator/partition_allocator/src/partition_alloc/partition_alloc_constants.h b/allocator/partition_allocator/src/partition_alloc/partition_alloc_constants.h
+index 43df8bc..7ddbf72 100644
+--- a/allocator/partition_allocator/src/partition_alloc/partition_alloc_constants.h
++++ b/allocator/partition_allocator/src/partition_alloc/partition_alloc_constants.h
+@@ -112,7 +112,7 @@ PA_ALWAYS_INLINE PAGE_ALLOCATOR_CONSTANTS_DECLARE_CONSTEXPR size_t
+ PartitionPageShift() {
+   return 16;  // 64 KiB
+ }
+-#elif PA_BUILDFLAG(PA_ARCH_CPU_PPC64)
++#elif PA_BUILDFLAG(PA_ARCH_CPU_PPC64) && !PA_BUILDFLAG(IS_AIX)
+ PA_ALWAYS_INLINE PAGE_ALLOCATOR_CONSTANTS_DECLARE_CONSTEXPR size_t
+ PartitionPageShift() {
+   return 18;  // 256 KiB

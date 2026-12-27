@@ -1,0 +1,97 @@
+From 2da891eda004e0df50d603f8b81508a6b1d6e459 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:26 -0600
+Subject: [PATCH] Keep the copyright years of the files that AIX files follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ allocator/partition_alloc_support_none.cc | 2 +-
+ process/memory_aix.cc                     | 2 +-
+ process/process_aix.cc                    | 2 +-
+ process/process_iterator_aix.cc           | 2 +-
+ process/process_metrics_aix.cc            | 2 +-
+ profiler/module_cache_aix.cc              | 2 +-
+ system/sys_info_aix.cc                    | 2 +-
+ threading/platform_thread_aix.cc          | 2 +-
+ 8 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/allocator/partition_alloc_support_none.cc b/allocator/partition_alloc_support_none.cc
+index 683386c..8e191ba 100644
+--- a/allocator/partition_alloc_support_none.cc
++++ b/allocator/partition_alloc_support_none.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2021 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/process/memory_aix.cc b/process/memory_aix.cc
+index 79e9e36..4969465 100644
+--- a/process/memory_aix.cc
++++ b/process/memory_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2013 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/process/process_aix.cc b/process/process_aix.cc
+index 9ef8365..ac0380b 100644
+--- a/process/process_aix.cc
++++ b/process/process_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2011 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/process/process_iterator_aix.cc b/process/process_iterator_aix.cc
+index d391015..5657111 100644
+--- a/process/process_iterator_aix.cc
++++ b/process/process_iterator_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2013 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/process/process_metrics_aix.cc b/process/process_metrics_aix.cc
+index c0a5b93..277aaba 100644
+--- a/process/process_metrics_aix.cc
++++ b/process/process_metrics_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2013 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/profiler/module_cache_aix.cc b/profiler/module_cache_aix.cc
+index ed36815..3cf6b2d 100644
+--- a/profiler/module_cache_aix.cc
++++ b/profiler/module_cache_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2018 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/system/sys_info_aix.cc b/system/sys_info_aix.cc
+index f59c278..febaf5a 100644
+--- a/system/sys_info_aix.cc
++++ b/system/sys_info_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2011 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/threading/platform_thread_aix.cc b/threading/platform_thread_aix.cc
+index 66ec872..a3303e6 100644
+--- a/threading/platform_thread_aix.cc
++++ b/threading/platform_thread_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2012 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 

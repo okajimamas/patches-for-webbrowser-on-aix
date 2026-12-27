@@ -1,0 +1,77 @@
+From 1e65fb3af95d478e5fc9a4474dc342da80da573e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:08:02 -0600
+Subject: [PATCH] AIX: desktop windows, menus, keyboard events, idle time
+
+Uses the versions that don't need GTK or X11. There is no file dialog yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/idle/BUILD.gn              | 2 +-
+ shell_dialogs/BUILD.gn          | 2 +-
+ views/BUILD.gn                  | 4 ++--
+ views/controls/webview/BUILD.gn | 3 ++-
+ 4 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/base/idle/BUILD.gn b/base/idle/BUILD.gn
+index 0eaf2b6..8a528d0 100644
+--- a/base/idle/BUILD.gn
++++ b/base/idle/BUILD.gn
+@@ -61,7 +61,7 @@ component("idle") {
+     deps += [ "//ui/gfx" ]
+   }
+ 
+-  if (is_fuchsia) {
++  if (is_fuchsia || current_os == "aix") {
+     sources += [ "idle_fuchsia.cc" ]
+   }
+ 
+diff --git a/shell_dialogs/BUILD.gn b/shell_dialogs/BUILD.gn
+index 819b8e5..663d44f 100644
+--- a/shell_dialogs/BUILD.gn
++++ b/shell_dialogs/BUILD.gn
+@@ -138,7 +138,7 @@ component("shell_dialogs") {
+     ]
+   }
+ 
+-  if (is_fuchsia) {
++  if (is_fuchsia || current_os == "aix") {
+     sources += [ "select_file_dialog_fuchsia.cc" ]
+   }
+ }
+diff --git a/views/BUILD.gn b/views/BUILD.gn
+index 5cbc7ac..782995f 100644
+--- a/views/BUILD.gn
++++ b/views/BUILD.gn
+@@ -915,7 +915,7 @@ component("views") {
+           "//ui/base:ozone_buildflags",
+         ]
+       }
+-      if (is_linux || is_fuchsia) {
++      if (is_linux || is_fuchsia || current_os == "aix") {
+         public += [
+           "widget/desktop_aura/desktop_window_tree_host_platform.h",
+           "widget/desktop_aura/window_move_client_platform.h",
+@@ -972,7 +972,7 @@ component("views") {
+     }
+   }
+ 
+-  if (is_fuchsia) {
++  if (is_fuchsia || current_os == "aix") {
+     sources += [ "controls/menu/menu_config_fuchsia.cc" ]
+   }
+ 
+diff --git a/views/controls/webview/BUILD.gn b/views/controls/webview/BUILD.gn
+index faa860e..a257de3 100644
+--- a/views/controls/webview/BUILD.gn
++++ b/views/controls/webview/BUILD.gn
+@@ -54,7 +54,8 @@ component("webview") {
+     "//ui/views",
+   ]
+ 
+-  if (is_linux || is_chromeos || is_android || is_fuchsia) {
++  if (is_linux || is_chromeos || is_android || is_fuchsia ||
++      current_os == "aix") {
+     if (use_ozone) {
+       sources += [ "unhandled_keyboard_event_handler_ozone.cc" ]
+       deps += [ "//ui/ozone" ]

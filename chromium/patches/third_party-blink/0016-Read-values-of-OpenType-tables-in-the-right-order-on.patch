@@ -1,0 +1,82 @@
+From 6ed2e752f7cc8db207b03a897522f99d91f1d271 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 17:30:09 -0600
+Subject: [PATCH] Read values of OpenType tables in the right order on
+ big-endian machines
+
+The tables are big-endian. Their values were always swapped, which broke vertical text metrics and the typographic ascent and descent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../platform/fonts/opentype/open_type_types.h | 23 ++++++++++++-------
+ renderer/platform/fonts/simple_font_data.cc   |  6 ++++-
+ 2 files changed, 20 insertions(+), 9 deletions(-)
+
+diff --git a/renderer/platform/fonts/opentype/open_type_types.h b/renderer/platform/fonts/opentype/open_type_types.h
+index f75194fc..a2b04b58 100644
+--- a/renderer/platform/fonts/opentype/open_type_types.h
++++ b/renderer/platform/fonts/opentype/open_type_types.h
+@@ -34,31 +34,38 @@
+ namespace blink {
+ namespace open_type {
+ 
++// Converts between the byte order of this machine and the big-endian order of
++// OpenType tables.
++template <typename T>
++constexpr T BigEndian(T value) {
++  return std::endian::native == std::endian::big ? value : std::byteswap(value);
++}
++
+ struct Int16 {
+   DISALLOW_NEW();
+-  Int16(int16_t u) : v(std::byteswap(u)) {}
+-  operator int16_t() const { return std::byteswap(v); }
++  Int16(int16_t u) : v(BigEndian(u)) {}
++  operator int16_t() const { return BigEndian(v); }
+   int16_t v;  // in BigEndian
+ };
+ 
+ struct UInt16 {
+   DISALLOW_NEW();
+-  UInt16(uint16_t u) : v(std::byteswap(u)) {}
+-  operator uint16_t() const { return std::byteswap(v); }
++  UInt16(uint16_t u) : v(BigEndian(u)) {}
++  operator uint16_t() const { return BigEndian(v); }
+   uint16_t v;  // in BigEndian
+ };
+ 
+ struct Int32 {
+   DISALLOW_NEW();
+-  Int32(int32_t u) : v(std::byteswap(u)) {}
+-  operator int32_t() const { return std::byteswap(v); }
++  Int32(int32_t u) : v(BigEndian(u)) {}
++  operator int32_t() const { return BigEndian(v); }
+   int32_t v;  // in BigEndian
+ };
+ 
+ struct UInt32 {
+   DISALLOW_NEW();
+-  UInt32(uint32_t u) : v(std::byteswap(u)) {}
+-  operator uint32_t() const { return std::byteswap(v); }
++  UInt32(uint32_t u) : v(BigEndian(u)) {}
++  operator uint32_t() const { return BigEndian(v); }
+   uint32_t v;  // in BigEndian
+ };
+ 
+diff --git a/renderer/platform/fonts/simple_font_data.cc b/renderer/platform/fonts/simple_font_data.cc
+index 01968c96..bc55af46 100644
+--- a/renderer/platform/fonts/simple_font_data.cc
++++ b/renderer/platform/fonts/simple_font_data.cc
+@@ -367,7 +367,11 @@ static std::pair<int16_t, int16_t> TypoAscenderAndDescender(
+                                        sizeof(buffer), buffer);
+   if (size == sizeof(buffer)) {
+     // The buffer values are in big endian.
+-    return std::make_pair(std::byteswap(buffer[0]), -std::byteswap(buffer[1]));
++    if constexpr (std::endian::native == std::endian::little) {
++      buffer[0] = std::byteswap(buffer[0]);
++      buffer[1] = std::byteswap(buffer[1]);
++    }
++    return std::make_pair(buffer[0], -buffer[1]);
+   }
+   return std::make_pair(0, 0);
+ }

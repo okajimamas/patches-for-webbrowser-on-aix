@@ -1,0 +1,44 @@
+From 83abc92bd3903f6b217ffc91df0a0719a902f407 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:29 -0600
+Subject: [PATCH] Show the folder of a download in a tab on AIX
+
+There is usually no file manager to call.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/platform_util_aix.cc | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/browser/platform_util_aix.cc b/browser/platform_util_aix.cc
+index 7a9a6bc0e..834325272 100644
+--- a/browser/platform_util_aix.cc
++++ b/browser/platform_util_aix.cc
+@@ -15,7 +15,12 @@
+ #include "base/task/thread_pool.h"
+ #include "chrome/browser/platform_util.h"
+ #include "chrome/browser/platform_util_internal.h"
++#include "chrome/browser/ui/browser_navigator.h"
++#include "chrome/browser/ui/browser_navigator_params.h"
+ #include "content/public/browser/browser_thread.h"
++#include "net/base/filename_util.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/base/window_open_disposition.h"
+ #include "url/gurl.h"
+ 
+ // Like platform_util_linux.cc, without D-Bus: files, folders and addresses go
+@@ -70,6 +75,14 @@ void PlatformOpenVerifiedItem(const base::FilePath& path, OpenItemType type) {
+ 
+ void ShowItemInFolder(Profile* profile, const base::FilePath& full_path) {
+   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
++  if (profile) {
++    // There is usually no file manager, so the browser lists the folder itself.
++    NavigateParams params(profile, net::FilePathToFileURL(full_path.DirName()),
++                          ui::PAGE_TRANSITION_LINK);
++    params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++    Navigate(&params);
++    return;
++  }
+   OpenItem(profile, full_path.DirName(), OPEN_FOLDER, OpenOperationCallback());
+ }
+ 

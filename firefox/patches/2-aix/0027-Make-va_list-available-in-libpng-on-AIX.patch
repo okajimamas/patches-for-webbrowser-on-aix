@@ -1,0 +1,30 @@
+From fc065c3b1d2795708300435e4e578a1e686b8e02 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:43 -0600
+Subject: [PATCH] Make va_list available in libpng on AIX
+
+---
+ media/libpng/pngpriv.h | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/media/libpng/pngpriv.h b/media/libpng/pngpriv.h
+index 0c3ece1e9e..5c61e995b2 100644
+--- a/media/libpng/pngpriv.h
++++ b/media/libpng/pngpriv.h
+@@ -46,6 +46,13 @@
+  * Windows/Visual Studio) there is no effect; the OS specific tests below are
+  * still required (as of 2011-05-02.)
+  */
++#ifdef _AIX
++/* With _POSIX_SOURCE, the AIX <stdio.h> keeps <stdarg.h> from defining va_list,
++ * unless that is included first.
++ */
++#  include <stdarg.h>
++#endif
++
+ #ifndef _POSIX_SOURCE
+ #  define _POSIX_SOURCE 1 /* Just the POSIX 1003.1 and C89 APIs */
+ #endif
+-- 
+2.51.2
+

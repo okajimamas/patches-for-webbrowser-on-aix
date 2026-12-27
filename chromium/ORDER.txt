@@ -1,0 +1,425 @@
+# directory of the source tree <tab> origin <tab> patch <tab> needs (for our patches) or subject (for chromium_be)
+# Apply in this order within each directory. See README.md.
+base	ours	base/0001-PartitionAlloc-ppc64-has-64-bit-pointers.patch	-
+base	ours	base/0002-AIX-Rust-bindings-of-log-severity.h-without-bindgen.patch	-
+base	ours	base/0003-AIX-message-pump-on-poll.patch	-
+base	ours	base/0004-AIX-process-information-metrics-and-launching.patch	-
+base	ours	base/0005-AIX-system-information.patch	-
+base	ours	base/0006-AIX-threads.patch	-
+base	ours	base/0007-AIX-find-the-executable-with-getargs.patch	-
+base	ours	base/0008-AIX-stack-traces-with-the-unwinder-and-traceback-tab.patch	-
+base	ours	base/0009-AIX-file-watching-by-polling-callers-only-shared-mem.patch	-
+base	ours	base/0010-Byte-conversions-for-big-endian-machines.patch	-
+base	ours	base/0011-Include-sys-syscall.h-only-where-system-calls-are-us.patch	-
+base	ours	base/0012-AIX-add-the-new-files-to-the-build.patch	-
+base	ours	base/0013-AIX-UI-message-pump.patch	-
+base	ours	base/0014-AIX-local-sockets.patch	-
+base	ours	base/0015-AIX-file-lengths-times-and-locks.patch	-
+base	ours	base/0016-AIX-clocks-and-a-timegm-without-TZ.patch	-
+base	ours	base/0017-AIX-no-memory-that-the-system-can-discard.patch	-
+base	ours	base/0018-AIX-leave-out-the-sampling-profiler-and-process-titl.patch	-
+base	ours	base/0019-PartitionAlloc-compile-its-shared-parts-on-AIX.patch	-
+base	ours	base/0020-Byte-conversion-tests-for-big-endian-machines.patch	-
+base	ours	base/0021-AIX-match-the-file-lists-to-the-changes-above.patch	-
+base	ours	base/0022-raw-ptr-no-compile-test-expect-the-message-of-builds.patch	-
+base	ours	base/0023-raw-ptr-allow-the-counting-implementation-without-Pa.patch	-
+base	ours	base/0024-AIX-adapt-unit-tests.patch	-
+base	ours	base/0025-Build-the-dangling-pointer-test-helper-without-Parti.patch	-
+base	ours	base/0026-AIX-check-read-only-mappings-in-the-shared-memory-te.patch	-
+base	ours	base/0027-ICU-load-the-big-endian-data-file-on-big-endian-mach.patch	-
+base	ours	base/0028-Pickle-read-bools-correctly-on-big-endian-machines.patch	-
+base	ours	base/0029-UnguessableToken-values-use-little-endian-order-on-a.patch	-
+base	ours	base/0030-AIX-use-fstatat-to-get-full-file-times.patch	-
+base	ours	base/0031-AIX-set-close-on-exec-in-OpenFile.patch	-
+base	ours	base/0032-AIX-return-unknown-drive-information-instead-of-cras.patch	-
+base	ours	base/0033-Unit-tests-support-big-endian-machines.patch	-
+base	ours	base/0034-AIX-adapt-more-unit-tests.patch	-
+base	ours	base/0035-AIX-treat-file-names-as-UTF-8.patch	-
+base	ours	base/0036-PartitionAlloc-use-4-KB-pages-on-AIX.patch	-
+base	ours	base/0037-AIX-catch-use-after-move-of-raw-ref-without-Partitio.patch	-
+base	ours	base/0038-AIX-count-the-last-page-in-CountResidentBytes.patch	-
+base	ours	base/0039-PartitionAlloc-use-16-KB-partition-pages-on-AIX.patch	-
+base	ours	base/0040-AIX-compare-file-names-by-byte-value-in-CompareIgnor.patch	-
+base	ours	base/0041-Work-without-PartitionAlloc-on-AIX.patch	-
+base	ours	base/0042-Use-current-os-for-AIX-in-BUILD.gn.patch	-
+base	ours	base/0043-Reap-child-processes-on-AIX-like-on-Linux.patch	-
+base	ours	base/0044-Provide-flock-on-AIX-with-record-locks.patch	-
+base	ours	base/0045-Report-AIX-as-the-operating-system-in-version-info.patch	-
+base	ours	base/0046-AIX-use-poll-for-the-default-message-pump.patch	-
+base	ours	base/0047-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+build	ours	build/0001-AIX-build-with-clang-22.patch	-
+build	ours	build/0002-Keep-Chromium-s-own-gclient-args.gni.patch	-
+build	ours	build/0003-AIX-add-the-Rust-target.patch	-
+build	ours	build/0004-AIX-find-the-clang-runtime-libraries.patch	-
+build	ours	build/0005-AIX-build-Rust-code-with-the-system-s-stable-rustc.patch	-
+build	ours	build/0006-AIX-remove-the-system-s-hz-macro-for-C-files.patch	-
+build	ours	build/0007-AIX-turn-on-libc-hardening-and-array-bounds-checks.patch	-
+build	ours	build/0008-AIX-Aura-views-and-Ozone-are-the-defaults-as-on-othe.patch	-
+build	ours	build/0009-AIX-keep-all-members-of-Rust-test-libraries.patch	-
+build	ours	build/0010-AIX-look-for-libraries-in-opt-freeware-lib-before-us.patch	-
+build	ours	build/0011-AIX-a-path-for-the-X11-libraries.patch	-
+build	ours	build/0012-Pass-the-inputs-of-a-link-in-a-list-file-on-AIX.patch	-
+build_overrides	ours	build_overrides/0001-AIX-no-Vulkan-with-X11.patch	-
+cc	chromium_be	chromium.patch#30	cc: Fix size I/O
+cc	chromium_be	chromium.patch#46	cc: Add missing WriteEnum to PaintOpWriter
+chrome	ours	chrome/0001-AIX-the-desktop-build-conditions-of-Linux.patch	-
+chrome	ours	chrome/0002-AIX-the-desktop-code-of-Linux-in-C.patch	-
+chrome	ours	chrome/0003-AIX-don-t-offer-to-save-passwords.patch	-
+chrome	ours	chrome/0004-AIX-protect-system-folders-from-web-pages.patch	-
+chrome	ours	chrome/0005-AIX-leave-out-what-needs-Linux-system-interfaces.patch	-
+chrome	ours	chrome/0006-AIX-no-crash-reporter-in-metrics-crash-keys-and-ente.patch	-
+chrome	ours	chrome/0007-AIX-network-list-for-media-devices.patch	-
+chrome	ours	chrome/0008-AIX-theme-cache-in-the-byte-order-of-the-machine.patch	-
+chrome	ours	chrome/0009-AIX-updater-tag-on-big-endian.patch	-
+chrome	ours	chrome/0010-AIX-import-from-Firefox-without-passwords-as-on-macO.patch	-
+chrome	ours	chrome/0011-AIX-web-apps-like-Linux.patch	-
+chrome	ours	chrome/0012-AIX-mojom-features-of-the-certificate-and-infobar-pa.patch	-
+chrome	ours	chrome/0013-AIX-leave-out-process-sandbox-memory-and-audio-parts.patch	-
+chrome	ours	chrome/0014-Add-the-platform-utilities-and-notification-bridge-f.patch	-
+chrome	ours	chrome/0015-Use-the-symbol-version-script-only-on-Linux.patch	-
+chrome	ours	chrome/0016-Do-not-use-NSS-certificate-and-D-Bus-code-on-AIX.patch	-
+chrome	ours	chrome/0017-Do-not-start-Bluetooth-on-AIX.patch	-
+chrome	ours	chrome/0018-Look-up-MIME-types-without-the-xdg-database-on-AIX.patch	-
+chrome	ours	chrome/0019-Build-the-metrics-and-crash-reporter-clients-on-AIX.patch	-
+chrome	ours	chrome/0020-Guard-the-device-bound-session-code-with-its-build-f.patch	-
+chrome	ours	chrome/0021-Accept-header-test-AVIF-has-its-own-setting.patch	-
+chrome	ours	chrome/0022-Show-the-folder-of-a-download-in-a-tab-on-AIX.patch	-
+chrome	ours	chrome/0023-Add-a-file-dialog-drawn-with-Views-for-AIX.patch	-
+chrome	ours	chrome/0024-Do-not-look-up-translated-titles-for-the-file-list.patch	-
+chrome	ours	chrome/0025-Fix-the-focus-and-the-overwrite-question-of-the-file.patch	-
+chrome	ours	chrome/0026-Add-Japanese-input-with-Mozc-on-AIX.patch	-
+chrome	ours	chrome/0027-Keep-the-keys-of-passwords-away-from-Mozc-after-a-ch.patch	-
+chrome	ours	chrome/0028-Keep-the-order-of-waiting-keys-and-clicks-for-Mozc.patch	-
+chrome	ours	chrome/0029-Keep-the-words-of-private-windows-out-of-Mozc-s-memo.patch	-
+chrome	ours	chrome/0030-Choose-Mozc-s-candidates-with-the-mouse.patch	-
+chrome	ours	chrome/0031-Notice-a-change-of-the-focus-in-the-middle-of-a-word.patch	-
+chrome	ours	chrome/0032-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+components	ours	components/0001-AIX-sign-in-features-as-on-other-desktops.patch	-
+components	chromium_be	chromium.patch#7	V4Rice: Fix LE dependency
+components	ours	components/0002-AIX-use-the-field-trials-of-Linux.patch	-
+components	ours	components/0003-AIX-count-as-Linux-in-field-trials.patch	-
+components	ours	components/0004-AIX-names-of-the-platform-as-on-Linux.patch	-
+components	ours	components/0005-AIX-the-enterprise-policies-and-download-file-types.patch	-
+components	ours	components/0006-AIX-the-download-file-types-of-Linux-chosen-in-BUILD.patch	-
+components	ours	components/0007-feature-engagement-the-desktop-features-on-AIX.patch	-
+components	ours	components/0008-AIX-don-t-link-xshmfence.patch	-
+components	ours	components/0009-AIX-the-desktop-build-conditions-of-Linux.patch	-
+components	ours	components/0010-AIX-the-desktop-code-of-Linux-in-C.patch	-
+components	ours	components/0011-AIX-no-crash-reporter-in-the-crash-library.patch	-
+components	ours	components/0012-AIX-leave-out-what-needs-Linux-system-interfaces.patch	-
+components	ours	components/0013-AIX-leave-out-memory-figures-audio-capture-and-proce.patch	-
+components	ours	components/0014-Include-what-the-private-key-factory-uses.patch	-
+components	ours	components/0015-AIX-report-ppc64-as-the-CPU-in-the-user-agent-data.patch	-
+components	ours	components/0016-AIX-name-the-real-system-to-web-pages.patch	-
+components	ours	components/0017-Do-not-expect-sandbox-support-for-printing-on-AIX.patch	-
+components	ours	components/0018-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+content	ours	content/0001-AIX-no-breakpad-tools-and-define-the-list-of-test-da.patch	-
+content	ours	content/0002-AIX-leave-out-the-DevTools-front-end-for-now.patch	-
+content	ours	content/0003-AIX-start-child-processes-directly.patch	-
+content	ours	content/0004-AIX-no-swap-metrics-and-no-speech-output.patch	-
+content	ours	content/0005-AIX-folder-of-the-profile-and-font-of-the-system-as.patch	-
+content	ours	content/0006-No-PartitionAlloc-memory-to-reclaim-where-it-isn-t-b.patch	-
+content	ours	content/0007-content-shell-no-crash-reporter-on-AIX.patch	-
+content	ours	content/0008-AIX-a-value-for-NAME-MAX-when-saving-pages.patch	-
+content	ours	content/0009-AIX-build-the-screen-capture-code.patch	-
+content	ours	content/0010-AIX-clone-std-vector-bool-in-the-document-metadata.patch	-
+content	ours	content/0011-AIX-fontconfig-for-the-list-of-fonts.patch	-
+content	ours	content/0012-AIX-watch-the-platform-s-events-as-on-Linux.patch	-
+content	ours	content/0013-AIX-no-DevTools-front-end.patch	-
+content	ours	content/0014-AIX-content-shell-opens-a-debugging-port-only-if-ask.patch	-
+content	ours	content/0015-DevTools-front-end-as-a-build-argument.patch	-
+content	ours	content/0016-AIX-input-method-and-compositor-code-of-Linux.patch	-
+content	ours	content/0017-Announce-AVIF-only-when-it-is-built.patch	-
+content	ours	content/0018-AIX-little-endian-buffers-and-16-threads-for-Mesa-in.patch	-
+content	ours	content/0019-Ask-for-the-visual-state-after-the-input-on-AIX.patch	-
+content	ours	content/0020-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+device	ours	device/0001-AIX-packed-bit-fields-in-the-CBOR-reader.patch	-
+device	ours	device/0002-gamepad-pack-the-DualShock-4-touch-data.patch	-
+device	ours	device/0003-Enable-the-FIDO-features-used-on-Linux-on-AIX.patch	-
+extensions	ours	extensions/0001-AIX-the-desktop-build-conditions-of-Linux.patch	-
+extensions	ours	extensions/0002-AIX-the-desktop-code-of-Linux-in-C.patch	-
+extensions	ours	extensions/0003-AIX-no-Bluetooth-transport-type-and-advertising-rese.patch	-
+extensions	ours	extensions/0004-AIX-undefine-ALLOW-ALL-from-the-system-headers.patch	-
+extensions	ours	extensions/0005-AIX-no-network-settings-delegate-which-needs-D-Bus.patch	-
+gin	ours	gin/0001-ArrayBufferAllocator-use-malloc-where-PartitionAlloc.patch	-
+gpu	ours	gpu/0001-AIX-count-as-Linux-in-test-configurations.patch	-
+gpu	ours	gpu/0002-AIX-collect-GPU-information-as-on-Linux.patch	-
+gpu	ours	gpu/0003-AIX-image-transport-surface-as-on-Linux.patch	-
+gpu	ours	gpu/0004-Ozone-image-backing-build-without-Vulkan.patch	-
+gpu	ours	gpu/0005-AIX-allow-software-WebGL.patch	-
+headless	ours	headless/0001-AIX-the-desktop-code-of-Linux-in-C.patch	-
+ipc	ours	ipc/0001-AIX-int64-t-is-long.patch	-
+media	chromium_be	chromium.patch#19	media/renderers: Fix component order test to check bytes instead of shifts
+media	chromium_be	chromium.patch#20	media/ffmpeg: Remove #error on endianness
+media	chromium_be	chromium.patch#21	media/formats/mp4: Fix endian dependent code in OpusSpecificBox::Parse
+media	chromium_be	chromium.patch#33	audio: Disable endian check in AudioDebugFileWriter::DoWrite
+media	ours	media/0001-AIX-gain-control-and-fake-cameras-as-on-Linux.patch	-
+media	ours	media/0002-AIX-silent-audio-output.patch	-
+media	ours	media/0003-AIX-build-the-GPU-channel-of-video-capture-as-on-Lin.patch	-
+media	ours	media/0004-Use-current-os-for-AIX-in-media-options.gni.patch	-
+media	ours	media/0005-Read-FFmpeg-s-skip-samples-as-little-endian.patch	-
+media	ours	media/0006-IvfParser-convert-the-headers-from-little-endian.patch	-
+media	ours	media/0007-Write-the-BlockAddID-of-WebM-side-data-in-big-endian.patch	-
+media	ours	media/0008-Write-the-Opus-header-in-little-endian.patch	-
+media	ours	media/0009-Convert-the-samples-of-WAV-files-from-and-to-little.patch	chromium_be
+media	ours	media/0010-Use-the-desktop-audio-settings-on-AIX.patch	-
+media	ours	media/0011-Separate-AVIF-pictures-from-AV1-video.patch	-
+media	ours	media/0012-Read-the-samples-as-little-endian-in-the-audio-debug.patch	-
+media	ours	media/0013-Fix-swapped-red-and-blue-in-video-with-software-comp.patch	-
+media	ours	media/0014-Convert-16-bit-grey-video-to-pixels-in-memory-order.patch	-
+media	ours	media/0015-Media-tests-support-big-endian-machines.patch	-
+media	ours	media/0016-AIX-provide-an-empty-video-capture-device-factory.patch	-
+media	ours	media/0017-Show-AVIF-images-on-AIX.patch	-
+mojo	chromium_be	chromium.patch#29	mojo: Make convenience pipe names little endian ints as documented
+mojo	ours	mojo/0001-AIX-check-the-peer-and-read-without-waiting.patch	-
+mojo	ours	mojo/0002-ipcz-driver-read-integer-invitation-names-in-native.patch	-
+mojo	ours	mojo/0003-AIX-send-at-most-48-file-descriptors-with-one-sendms.patch	-
+mojo	ours	mojo/0004-Invitation-tests-names-are-little-endian-integers.patch	-
+mojo	ours	mojo/0005-AIX-at-most-4-processes-in-the-mojom-parser.patch	-
+mojo	ours	mojo/0006-Fix-bools-and-request-numbers-in-the-lite-JavaScript.patch	-
+mojo	ours	mojo/0007-Keep-messages-of-JavaScript-bindings-in-host-byte-or.patch	-
+net	chromium_be	chromium.patch#9	CRLSet: Fix LE dependency
+net	chromium_be	chromium.patch#28	disc_cache: Fix inconsistency in access of allocation_map
+net	chromium_be	quiche.patch#1	quiche_endian: Handle big endian hosts correctly
+net	chromium_be	quiche.patch#2	QuicInlinedStringView: Handle big endian
+net	ours	net/0001-AIX-UDP-socket-options.patch	-
+net	ours	net/0002-AIX-use-the-root-certificates-of-Chromium.patch	-
+net	ours	net/0003-Parse-cookie-lines-with-iterators-of-string-view.patch	-
+net	ours	net/0004-AIX-include-what-ifaddrs.h-needs.patch	-
+net	ours	net/0005-AIX-no-system-database-of-MIME-types.patch	-
+net	ours	net/0006-AIX-certificates-and-network-interfaces.patch	-
+net	ours	net/0007-AIX-use-IPv6-only-if-there-is-a-global-address.patch	-
+net	ours	net/0008-QUIC-read-the-ChaCha20-counter-as-little-endian.patch	-
+net	ours	net/0009-QUIC-tags-and-version-names-on-big-endian.patch	-
+pdf	chromium_be	chromium.patch#27	pdf: Byteswap UTF-16LE strings from PDFium into native
+pdf	chromium_be	chromium.patch#31	pdf: Ask for the correct component order from PDFium
+pdf	ours	pdf/0001-Use-the-Linux-font-code-of-the-PDF-viewer-on-AIX.patch	-
+pdf	ours	pdf/0002-Fix-the-highlight-colour-in-PDF-files-on-big-endian.patch	-
+pdf	ours	pdf/0003-Draw-the-page-shadow-in-the-native-byte-order.patch	-
+printing	ours	printing/0001-AIX-the-desktop-code-of-Linux-in-C.patch	-
+printing	ours	printing/0002-AIX-print-dialogs-like-Linux-printing-in-the-browser.patch	-
+printing	ours	printing/0003-Build-the-Linux-printing-dialog-code-on-AIX.patch	-
+services	ours	services/0001-AIX-the-time-zone-can-t-change-while-running.patch	-
+services	ours	services/0002-AIX-memory-use-of-processes.patch	-
+services	ours	services/0003-AIX-memory-footprint-from-the-resident-data-pages.patch	-
+services	ours	services/0004-AIX-no-thread-delegate-for-the-tracing-profiler.patch	-
+services	ours	services/0005-AIX-the-desktop-build-conditions-of-Linux.patch	-
+services	ours	services/0006-AIX-the-screen-reader-service-without-its-sandbox-ty.patch	-
+services	ours	services/0007-AIX-X11-parts-of-the-compositor-interface.patch	-
+services	ours	services/0008-Battery-status-answer-later-consumers-after-a-failed.patch	-
+services	ours	services/0009-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+skia	chromium_be	chromium.patch#16	skia: Fix testcases to use SkPMColor rather than SkColor for internal access
+skia	chromium_be	chromium.patch#22	skia: Select RGBA component order on big endian
+skia	ours	skia/0001-AIX-fonts-from-fontconfig-gamma-as-on-Linux.patch	-
+third_party/angle	ours	third_party-angle/0001-AIX-is-a-POSIX-platform.patch	-
+third_party/angle	ours	third_party-angle/0002-AIX-no-OpenGL.patch	-
+third_party/angle	ours	third_party-angle/0003-AIX-packed-bit-fields-no-WebGPU-backend.patch	-
+third_party/angle	ours	third_party-angle/0004-AIX-no-GPU-information.patch	-
+third_party/angle	ours	third_party-angle/0005-AIX-system-functions.patch	-
+third_party/angle	ours	third_party-angle/0006-AIX-OpenGL-ES-back-end-over-surfaceless-EGL.patch	-
+third_party/angle	ours	third_party-angle/0007-Support-buffers-with-little-endian-contents-on-big-e.patch	-
+third_party/angle	ours	third_party-angle/0008-Swap-the-bytes-of-images-that-are-converted-for-the.patch	-
+third_party/angle	ours	third_party-angle/0009-Read-16-bit-images-from-Mesa-without-the-workaround.patch	-
+third_party/angle	ours	third_party-angle/0010-Offer-WebGL-textures-up-to-8192-with-Mesa-on-AIX.patch	-
+third_party/angle	ours	third_party-angle/0011-Lay-out-the-bit-fields-of-packed-pixels-from-the-low.patch	-
+third_party/angle	ours	third_party-angle/0012-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+third_party/blink	chromium_be	chromium.patch#3	blink: Update variable names in BE part of graphics code
+third_party/blink	chromium_be	chromium.patch#11	blink: handle pixel format selection independent of byteorder
+third_party/blink	chromium_be	chromium.patch#12	blink: Fix BMP pixel parsing on big endian
+third_party/blink	chromium_be	chromium.patch#13	blink: Fix alpha check in GC tests
+third_party/blink	chromium_be	chromium.patch#14	blink: Fix bizarre endianness dependency in TensorFlow output
+third_party/blink	chromium_be	chromium.patch#26	blink: Remove bogus error in avif_image_decoder
+third_party/blink	chromium_be	chromium.patch#34	blink: Update RGB format selection in avif_image_decoder for BE
+third_party/blink	chromium_be	chromium.patch#35	blink: Fix converting hash readers
+third_party/blink	chromium_be	chromium.patch#47	blink: Fix parsing of binary hyphenation files
+third_party/blink	ours	third_party-blink/0001-AIX-keep-CharacterProperty-at-two-bytes.patch	-
+third_party/blink	ours	third_party-blink/0002-AIX-limits-of-the-stack.patch	-
+third_party/blink	ours	third_party-blink/0003-AIX-the-main-thread-has-no-more-stack-than-its-limit.patch	-
+third_party/blink	ours	third_party-blink/0004-AIX-fonts-from-fontconfig.patch	-
+third_party/blink	ours	third_party-blink/0005-AIX-layout-theme-as-on-Linux.patch	-
+third_party/blink	ours	third_party-blink/0006-inspector-read-16-bit-strings-with-the-low-byte-firs.patch	-
+third_party/blink	ours	third_party-blink/0007-Partitions-use-malloc-where-PartitionAlloc-isn-t-bui.patch	-
+third_party/blink	ours	third_party-blink/0008-bindings-don-t-format-generated-code-on-AIX.patch	-
+third_party/blink	ours	third_party-blink/0009-bindings-at-most-4-worker-processes-on-AIX.patch	-
+third_party/blink	ours	third_party-blink/0010-No-PartitionAlloc-memory-dump-without-PartitionAlloc.patch	-
+third_party/blink	ours	third_party-blink/0011-Partitions-OnNoMemory-where-PartitionAlloc-isn-t-bui.patch	-
+third_party/blink	ours	third_party-blink/0012-Allow-static-strings-with-the-same-hash.patch	-
+third_party/blink	ours	third_party-blink/0013-Use-enable-avif-decoder-for-AVIF-pictures.patch	-
+third_party/blink	ours	third_party-blink/0014-Convert-the-contents-of-typed-arrays-when-they-are-l.patch	-
+third_party/blink	ours	third_party-blink/0015-Read-the-number-of-required-interfaces-of-a-message.patch	-
+third_party/blink	ours	third_party-blink/0016-Read-values-of-OpenType-tables-in-the-right-order-on.patch	-
+third_party/blink	ours	third_party-blink/0017-AIX-refuse-array-buffers-of-2-GiB-and-more.patch	-
+third_party/blink	ours	third_party-blink/0018-WebGL-convert-pixels-between-the-host-s-and-the-page.patch	-
+third_party/blink	ours	third_party-blink/0019-AIX-name-the-real-system-to-web-pages.patch	-
+third_party/boringssl	ours	third_party-boringssl/0001-AIX-let-the-code-compile.patch	-
+third_party/boringssl	ours	third_party-boringssl/0002-AIX-random-numbers-from-dev-urandom-and-fork-detecti.patch	-
+third_party/boringssl	ours	third_party-boringssl/0003-Convert-byte-order-in-the-load-and-store-helpers.patch	-
+third_party/boringssl	chromium_be	boringssl.patch#4	bn: Fix I/O on big endian
+third_party/boringssl	chromium_be	boringssl.patch#5	Fix curve25519 on big endian
+third_party/boringssl	chromium_be	boringssl.patch#6	Fix scrypt on big endian
+third_party/boringssl	chromium_be	boringssl.patch#7	Fix chacha20 on big endian
+third_party/boringssl	chromium_be	boringssl.patch#8	Fixed last failing test on big-endian :-)
+third_party/boringssl	chromium_be	boringssl.patch#9	Fix ec on big endian
+third_party/boringssl	chromium_be	boringssl.patch#10	Fix bytestring on big endian
+third_party/boringssl	chromium_be	boringssl.patch#11	Fix AES on big endian
+third_party/boringssl	chromium_be	boringssl.patch#12	Fix siphash on big endian
+third_party/boringssl	chromium_be	boringssl.patch#13	Fix blake2 on big endian
+third_party/boringssl	chromium_be	boringssl.patch#14	Fix Kyber on big endian
+third_party/boringssl	ours	third_party-boringssl/0004-AIX-turn-on-the-big-endian-code.patch	-
+third_party/boringssl	ours	third_party-boringssl/0005-BN-bn2le-padded-don-t-write-past-the-buffer-on-big-e.patch	chromium_be
+third_party/boringssl	ours	third_party-boringssl/0006-SPAKE2-use-the-adjusted-password-scalar-on-big-endia.patch	chromium_be
+third_party/boringssl	ours	third_party-boringssl/0007-siphash-test-name-the-namespace-of-CRYPTO-bswap8.patch	chromium_be
+third_party/content_analysis_sdk	ours	third_party-content_analysis_sdk/0001-Build-the-POSIX-part-on-AIX.patch	-
+third_party/crabbyavif	ours	third_party-crabbyavif/0001-Rust-bindings-of-dav1d-and-libyuv-without-bindgen-fo.patch	-
+third_party/crabbyavif	ours	third_party-crabbyavif/0002-Name-the-C-headers-that-the-Rust-bindings-follow.patch	-
+third_party/crc32c	chromium_be	chromium.patch#10	crc32c: Fix definition of BYTE_ORDER_BIG_ENDIAN
+third_party/dav1d	ours	third_party-dav1d/0001-Set-the-byte-order-from-the-compiler-AIX-has-no-thre.patch	-
+third_party/dawn	ours	third_party-dawn/0001-AIX-define-the-targets-that-other-build-files-refer.patch	-
+third_party/dawn	ours	third_party-dawn/0002-AIX-a-POSIX-platform-with-64-bit-PowerPC.patch	-
+third_party/dawn	ours	third_party-dawn/0003-AIX-names-of-the-Vulkan-libraries-RenderDoc-header.patch	-
+third_party/dawn	ours	third_party-dawn/0004-AIX-no-software-Vulkan-library.patch	-
+third_party/dawn	ours	third_party-dawn/0005-AIX-no-X11-in-Dawn.patch	-
+third_party/devtools-frontend/src	ours	third_party-devtools-frontend-src/0001-AIX-bundle-with-the-wasm-build-of-rollup.patch	-
+third_party/devtools-frontend/src	ours	third_party-devtools-frontend-src/0002-AIX-run-the-WebAssembly-build-of-rollup.patch	-
+third_party/devtools-frontend/src	ours	third_party-devtools-frontend-src/0003-Bundle-DevTools-with-rollup-and-terser-on-AIX.patch	-
+third_party/expat	ours	third_party-expat/0001-Set-the-byte-order-from-the-compiler.patch	-
+third_party/ffmpeg	ours	third_party-ffmpeg/0001-Add-a-configuration-for-AIX-ppc64-big-endian.patch	-
+third_party/ffmpeg	ours	third_party-ffmpeg/0002-Don-t-inline-imdct36-on-AIX.patch	-
+third_party/flatbuffers	chromium_be	flatbuffers.patch#1	EndianSwap: Use a copy constructor rather than assignment to init the union
+third_party/flatbuffers	ours	third_party-flatbuffers/0001-AIX-keep-TypeCode-at-two-bytes.patch	-
+third_party/fontconfig	ours	third_party-fontconfig/0001-AIX-use-the-system-s-fontconfig.patch	-
+third_party/fuzztest	ours	third_party-fuzztest/0001-Work-without-GLOB-TILDE.patch	-
+third_party/grpc	ours	third_party-grpc/0001-AIX-no-hidden-visibility-to-remove.patch	-
+third_party/inspector_protocol	ours	third_party-inspector_protocol/0001-Read-16-bit-strings-of-DevTools-messages-correctly-o.patch	-
+third_party/ipcz	ours	third_party-ipcz/0001-AIX-random-numbers-from-dev-urandom.patch	-
+third_party/ipcz	ours	third_party-ipcz/0002-AIX-has-no-sys-syscall.h.patch	-
+third_party/ipcz	ours	third_party-ipcz/0003-message-test-golden-messages-in-the-byte-order-of-th.patch	-
+third_party/leveldatabase	ours	third_party-leveldatabase/0001-AIX-don-t-sync-directories-in-LevelDB.patch	-
+third_party/libaom	ours	third_party-libaom/0001-Set-the-byte-order-from-the-compiler.patch	-
+third_party/libaom	ours	third_party-libaom/0002-Use-the-generic-configuration-on-ppc64.patch	-
+third_party/libaom	ours	third_party-libaom/0003-Rename-sync-which-unistd.h-may-declare.patch	-
+third_party/libvpx	ours	third_party-libvpx/0001-Set-the-byte-order-from-the-compiler-build-on-AIX.patch	-
+third_party/libvpx	ours	third_party-libvpx/0002-AIX-use-the-generic-C-code.patch	-
+third_party/libvpx	ours	third_party-libvpx/0003-vp9-clear-the-contexts-beyond-the-frame-edge-on-big.patch	-
+third_party/libxml	ours	third_party-libxml/0001-AIX-use-the-Linux-configuration.patch	-
+third_party/libxslt	ours	third_party-libxslt/0001-AIX-use-the-Linux-configuration.patch	-
+third_party/libyuv	ours	third_party-libyuv/0001-ARGBSetRow-C-store-the-color-as-a-little-endian-word.patch	-
+third_party/modp_b64	ours	third_party-modp_b64/0001-Decode-base64-correctly-on-big-endian-machines.patch	-
+third_party/node	ours	third_party-node/0001-AIX-use-the-installed-Node.js.patch	-
+third_party/node	chromium_be	rollup.patch#1	Make sure astBuffer is parsed as LE since it comes from wasm
+third_party/pdfium	chromium_be	pdfium.patch#1	Fix rendering on big endian
+third_party/pdfium	ours	third_party-pdfium/0001-Use-the-Linux-font-mapper-on-AIX.patch	-
+third_party/pdfium	ours	third_party-pdfium/0002-Name-the-byte-order-of-PDF-bitmaps-on-big-endian.patch	chromium_be
+third_party/perfetto	ours	third_party-perfetto/0001-Support-AIX.patch	-
+third_party/perfetto	ours	third_party-perfetto/0002-AIX-use-Perfetto-s-own-getopt-long.patch	-
+third_party/perfetto	ours	third_party-perfetto/0003-AIX-sockets-shared-memory-and-clocks.patch	-
+third_party/perfetto	ours	third_party-perfetto/0004-AIX-include-the-header-with-the-packing-macro.patch	-
+third_party/perfetto	ours	third_party-perfetto/0005-AIX-use-the-POSIX-tracing-platform.patch	-
+third_party/perfetto	chromium_be	perfetto.patch#1	protozero: Implement byte swap macros
+third_party/perfetto	chromium_be	perfetto.patch#2	protozero: Swap "fixed" types
+third_party/perfetto	chromium_be	perfetto.patch#3	Prevent AssumeLittleEndian template from asserting when not instantiated
+third_party/perfetto	chromium_be	perfetto.patch#4	BufferedFrameDeserializer: Fix endianness handling
+third_party/perfetto	ours	third_party-perfetto/0006-Support-big-endian-machines-in-the-remaining-places.patch	-
+third_party/perfetto	ours	third_party-perfetto/0007-AlignedAlloc-never-ask-for-0-bytes.patch	-
+third_party/perfetto	ours	third_party-perfetto/0008-MurmurHash-same-hashes-on-big-endian-machines.patch	-
+third_party/perfetto	ours	third_party-perfetto/0009-FnvHasher-same-hashes-of-numbers-on-big-endian-machi.patch	-
+third_party/protobuf	ours	third_party-protobuf/0001-AIX-keep-the-map-entries-of-the-parse-table-small.patch	-
+third_party/protobuf	chromium_be	protobuf.patch#1	Fix an endian problem in upb that caused protoc plugins to crash on big endian platforms
+third_party/protobuf	chromium_be	protobuf.patch#2	Fix an endian problem when memcpying in _upb_Decoder_DecodeEnumPacked
+third_party/rust/chromium_crates_io/vendor/byteorder-v1	ours	third_party-rust-chromium_crates_io-vendor-byteorder-v1/0001-Don-t-treat-f64-slices-as-u64-slices.patch	-
+third_party/rust/chromium_crates_io/vendor/byteorder-v1	ours	third_party-rust-chromium_crates_io-vendor-byteorder-v1/0002-Write-and-swap-f64-slices-without-u64-pointers-as-we.patch	-
+third_party/rust/chromium_crates_io/vendor/resb-v0_1	ours	third_party-rust-chromium_crates_io-vendor-resb-v0_1/0001-Read-resource-bundles-in-the-machine-s-byte-order.patch	-
+third_party/rust/chromium_crates_io/vendor/temporal_capi-v0_1	ours	third_party-rust-chromium_crates_io-vendor-temporal_capi-v0_1/0001-AIX-lay-out-optional-doubles-as-Rust-does.patch	-
+third_party/sentencepiece	ours	third_party-sentencepiece/0001-AIX-byte-order-without-endian.h.patch	-
+third_party/skia	chromium_be	skia.patch#2	SkJSON: Fix tagged value implementation for big endian
+third_party/skia	chromium_be	skia.patch#3	SkCodevPriv: Add missing include of SkEndian.h
+third_party/skia	chromium_be	skia.patch#4	skcms: skip swap in read_big_u{16,32} on BE
+third_party/skia	chromium_be	skia.patch#5	skcms: Handle endianness in transform code
+third_party/skia	chromium_be	skia.patch#6	SkRasterPipeline_opts: Handle endianness in 32-bit pixel load/store
+third_party/skia	chromium_be	skia.patch#7	SkPixmap: Fix getColor on pixmaps with non-premul alpha
+third_party/skia	chromium_be	skia.patch#8	skcms: skip swap in eval_curve on BE
+third_party/skia	chromium_be	skia.patch#9	SkColor: Fix conversion between SkColor4f and SkColor
+third_party/skia	chromium_be	skia.patch#10	Remove some endianness asserts
+third_party/skia	chromium_be	skia.patch#11	Fix RGBA and BGRA shifts on big endian
+third_party/skia	chromium_be	skia.patch#12	Avoid redefining SK_G32_SHIFT and SK_A32_SHIFT
+third_party/skia	chromium_be	skia.patch#13	SkRasterPipelineBlitter: Fix fMemsetColor handling on big endian
+third_party/skia	chromium_be	skia.patch#14	Add kARGB_8888_SkColorType and kABGR_8888_SkColorType
+third_party/skia	chromium_be	skia.patch#15	SkSwizzler_opts.h: Fix portable swizzle functions
+third_party/skia	chromium_be	skia.patch#16	SkFlattenable: Fix string check on big endian
+third_party/skia	ours	third_party-skia/0001-AIX-include-cstdlib-before-a-member-called-realloc.patch	-
+third_party/skia	ours	third_party-skia/0002-SkPixmap-read-colors-correctly-on-big-endian.patch	-
+third_party/skia	ours	third_party-skia/0003-SkPixmap-fill-with-a-color-and-read-16-bit-and-float.patch	chromium_be
+third_party/skia	ours	third_party-skia/0004-SkRasterPipeline-load-four-16-bit-channels-in-memory.patch	-
+third_party/skia	ours	third_party-skia/0005-Read-the-alpha-of-colors-with-four-16-bit-channels-o.patch	-
+third_party/skia	ours	third_party-skia/0006-Fix-the-order-of-the-packed-text-blob-flags-on-big-e.patch	-
+third_party/sqlite	ours	third_party-sqlite/0001-AIX-use-the-compiler-s-alloca.patch	-
+third_party/swiftshader	ours	third_party-swiftshader/0001-AIX-no-LLVM-reactor.patch	-
+third_party/swiftshader	ours	third_party-swiftshader/0002-AIX-marl-s-fibers-pages-and-threads.patch	-
+third_party/updater	ours	third_party-updater/0001-AIX-the-desktop-build-conditions-of-Linux.patch	-
+third_party/webrtc	chromium_be	webrtc.patch#1	wav: Swap header fields as needed
+third_party/webrtc	chromium_be	webrtc.patch#2	wav: Implement sample swapping
+third_party/webrtc	ours	third_party-webrtc/0001-AIX-byte-order-functions-and-thread-IDs.patch	-
+third_party/webrtc	ours	third_party-webrtc/0002-AIX-write-IPv6-prefixes-as-32-bit-words.patch	-
+third_party/webrtc	ours	third_party-webrtc/0003-AIX-socket-options-and-interface-list.patch	-
+tools	ours	tools/0001-AIX-use-the-resources-of-Linux-and-leave-out-Chrome.patch	-
+tools	ours	tools/0002-AIX-load-archive-members-in-generated-library-loader.patch	-
+ui	ours	ui/0001-AIX-allow-menus.patch	-
+ui	chromium_be	chromium.patch#1	datapack: Byteswap metadata on big endian
+ui	chromium_be	chromium.patch#15	gfx: Use correct function to create a SkPMColor rather than a SkColor
+ui	chromium_be	chromium.patch#17	gfx: select JPEG color space in an endian-neutral manner
+ui	chromium_be	chromium.patch#18	gfx: Fix color analysis on big endian
+ui	chromium_be	chromium.patch#24	ui/gtk: After rendering, convert CAIRO_FORMAT_ARGB32 to SkPMColor if needed
+ui	chromium_be	chromium.patch#25	ui/base/x: Fix ColorTypeForVisual on big endian
+ui	ours	ui/0002-AIX-key-codes-as-on-Linux.patch	-
+ui	ours	ui/0003-AIX-define-the-few-evdev-codes-that-are-used.patch	-
+ui	ours	ui/0004-AIX-native-pixmap-handles-hold-a-file-descriptor.patch	-
+ui	ours	ui/0005-AIX-fonts-from-fontconfig-drag-and-drop-data-resourc.patch	-
+ui	ours	ui/0006-AIX-no-Vulkan-loader.patch	-
+ui	ours	ui/0007-AIX-desktop-windows-menus-keyboard-events-idle-time.patch	-
+ui	ours	ui/0008-clipboard-use-the-Linux-text-type-names-on-AIX.patch	-
+ui	ours	ui/0009-Mouse-wheel-step-and-selection-clipboard-on-AIX-as-o.patch	-
+ui	ours	ui/0010-AIX-animations-are-always-enabled.patch	-
+ui	ours	ui/0011-AIX-X11-events-that-XCB-has-already-read.patch	-
+ui	ours	ui/0012-AIX-shared-memory-images-for-X11.patch	-
+ui	ours	ui/0013-AIX-find-XCB-and-the-X11-libraries.patch	-
+ui	ours	ui/0014-AIX-Ozone-X11-without-DRM-GBM-and-dma-buf.patch	-
+ui	ours	ui/0015-AIX-the-X11-switches-cursors-and-window-properties-o.patch	-
+ui	ours	ui/0016-AIX-the-desktop-build-conditions-of-Linux.patch	-
+ui	ours	ui/0017-AIX-the-desktop-code-of-Linux-in-C.patch	-
+ui	ours	ui/0018-AIX-mouse-movement-and-key-flags-of-X11-events.patch	-
+ui	ours	ui/0019-AIX-X11-clipboard-and-drag-and-drop-without-the-D-Bu.patch	-
+ui	ours	ui/0020-AIX-xkbcommon-is-not-used.patch	-
+ui	ours	ui/0021-AIX-speech-feature-of-the-reading-mode.patch	-
+ui	ours	ui/0022-AIX-windows-screens-and-the-desktop-toolkit-interfac.patch	-
+ui	ours	ui/0023-Declare-ForceUseScreenCoordinatesOnce-on-AIX.patch	-
+ui	ours	ui/0024-AIX-software-WebGL-with-ANGLE-s-OpenGL-ES-back-end.patch	-
+ui	ours	ui/0025-Do-not-build-the-Fuchsia-stubs-on-AIX.patch	-
+ui	ours	ui/0026-Send-XInput-event-masks-as-bytes.patch	-
+ui	ours	ui/0027-Send-window-titles-in-a-form-that-the-Motif-window-m.patch	-
+ui	ours	ui/0028-Keep-dialogs-above-the-window-they-belong-to-on-AIX.patch	-
+ui	ours	ui/0029-Use-the-input-method-of-the-Linux-desktop-on-AIX.patch	-
+ui	ours	ui/0030-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+url	chromium_be	chromium.patch#8	url::Canonicalize: Remove unportable reinterpret_cast
+v8	ours	v8/0001-AIX-build-with-clang-22.patch	-
+v8	ours	v8/0002-Use-pack-push-4-for-V8-object-layouts.patch	-
+v8	ours	v8/0003-AIX-detect-Power11.patch	-
+v8	ours	v8/0004-Test-runner-know-Power11-on-AIX.patch	-
+v8	ours	v8/0005-AIX-do-not-rely-on-exception-flags-in-Modulo.patch	-
+v8	ours	v8/0006-ppc64-patch-the-target-of-the-wasm-far-jump-table-sl.patch	-
+v8	ours	v8/0007-AIX-start-d8-again-with-XPG-SUS-ENV-ON.patch	-
+v8	ours	v8/0008-inspector-pass-16-bit-strings-as-bytes-low-byte-firs.patch	-
+v8	ours	v8/0009-maglev-ppc-Test-the-map-s-bit-field-with-a-byte-loa.patch	-
+v8	ours	v8/0010-maglev-ppc-Load-the-state-of-a-context-cell-with-32.patch	-
+v8	ours	v8/0011-maglev-ppc-Round-before-storing-a-float32.patch	-
+v8	ours	v8/0012-maglev-ppc-Clamp-negative-numbers-to-0-for-Uint8Cla.patch	-
+v8	ours	v8/0013-maglev-ppc-Compare-DataView-offsets-unsigned.patch	-
+v8	ours	v8/0014-maglev-ppc-Compare-the-remainder-check-of-a-divisio.patch	-
+v8	ours	v8/0015-maglev-ppc-Float64Modulus-is-a-call.patch	-
+v8	ours	v8/0016-maglev-Load-the-instance-type-for-ConsStringMap-wit.patch	-
+v8	ours	v8/0017-maglev-Load-the-feedback-vector-flags-for-OSR-with.patch	-
+v8	ours	v8/0018-maglev-Add-a-test-for-value-widths-byte-order-and-r.patch	-
+v8	ours	v8/0019-Add-an-option-for-little-endian-typed-arrays-on-big.patch	-
+v8	ours	v8/0020-asm.js-Use-the-byte-order-of-typed-arrays-for-the-m.patch	-
+v8	ours	v8/0021-Test-the-byte-order-of-typed-arrays.patch	-
+v8	ours	v8/0022-AIX-refuse-array-buffers-that-the-machine-has-no-mem.patch	-
+v8	ours	v8/0023-PPC-make-NaNs-quiet-when-a-float-is-widened-to-a-dou.patch	-

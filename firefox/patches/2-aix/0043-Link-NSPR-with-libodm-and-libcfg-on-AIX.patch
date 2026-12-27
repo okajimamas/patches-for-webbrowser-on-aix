@@ -1,0 +1,25 @@
+From 037e39f2092ba667db29ebb26a99791a210e48c3 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:53:52 -0600
+Subject: [PATCH] Link NSPR with libodm and libcfg on AIX
+
+---
+ config/external/nspr/pr/moz.build | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/config/external/nspr/pr/moz.build b/config/external/nspr/pr/moz.build
+index f2cd779632..d16e5a8db5 100644
+--- a/config/external/nspr/pr/moz.build
++++ b/config/external/nspr/pr/moz.build
+@@ -90,6 +90,8 @@ elif CONFIG["OS_TARGET"] == "AIX":
+     DEFINES["_PR_HAVE_OFF64_T"] = True
+     DEFINES["_PR_INET6"] = True
+     SOURCES += ["/nsprpub/pr/src/md/unix/aix.c"]
++    # For the number of processors, as in nsprpub/configure.in.
++    OS_LIBS += ["-lodm", "-lcfg"]
+ elif CONFIG["OS_TARGET"] == "WINNT":
+     OS_LIBS += [
+         "advapi32",
+-- 
+2.51.2
+

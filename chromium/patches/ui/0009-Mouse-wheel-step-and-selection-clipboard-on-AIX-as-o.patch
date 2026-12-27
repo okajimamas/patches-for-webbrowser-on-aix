@@ -1,0 +1,38 @@
+From 1bfd38df163dac7dcfdcc00903730855cc668d22 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:42:52 -0600
+Subject: [PATCH] Mouse wheel step and selection clipboard on AIX as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/clipboard/clipboard_non_backed.cc | 2 +-
+ events/event.cc                        | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/base/clipboard/clipboard_non_backed.cc b/base/clipboard/clipboard_non_backed.cc
+index 56f76ae..014980d 100644
+--- a/base/clipboard/clipboard_non_backed.cc
++++ b/base/clipboard/clipboard_non_backed.cc
+@@ -460,7 +460,7 @@ ClipboardNonBacked::ClipboardNonBacked() {
+   // so create internal clipboards for platform supported clipboard buffers.
+   constexpr ClipboardBuffer kClipboardBuffers[] = {
+     ClipboardBuffer::kCopyPaste,
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_AIX)
+     ClipboardBuffer::kSelection,
+ #endif
+ #if BUILDFLAG(IS_MAC)
+diff --git a/events/event.cc b/events/event.cc
+index c909948..68792a2 100644
+--- a/events/event.cc
++++ b/events/event.cc
+@@ -630,7 +630,8 @@ std::unique_ptr<Event> MouseWheelEvent::Clone() const {
+   return std::make_unique<MouseWheelEvent>(*this);
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX)
+ // This value matches Windows, Fuchsia WHEEL_DELTA, and (roughly) Firefox on
+ // Linux.
+ // static

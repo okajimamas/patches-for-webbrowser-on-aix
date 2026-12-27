@@ -1,0 +1,522 @@
+From 756e312cc91db296379f9d3d037914badb4ae767 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:16:21 -0600
+Subject: [PATCH] AIX: the desktop build conditions of Linux
+
+Made with aixify.py: is_linux becomes (is_linux || current_os == "aix"). GN accepts the chrome target now; it isn't compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/BUILD.gn                                 | 31 +++++++------------
+ .../global_accelerator_listener/BUILD.gn      |  2 +-
+ base/clipboard/BUILD.gn                       |  8 ++---
+ base/idle/BUILD.gn                            |  2 +-
+ base/ime/init/BUILD.gn                        |  2 +-
+ base/ime/linux/BUILD.gn                       |  2 +-
+ base/ui_features.gni                          |  4 +--
+ base/unowned_user_data/BUILD.gn               |  2 +-
+ base/x/BUILD.gn                               |  2 +-
+ gfx/animation/BUILD.gn                        |  4 +--
+ linux/BUILD.gn                                |  2 +-
+ shell_dialogs/BUILD.gn                        |  4 +--
+ views/BUILD.gn                                | 22 ++++++-------
+ views/examples/BUILD.gn                       |  2 +-
+ webui/resources/BUILD.gn                      |  2 +-
+ webui/resources/css/BUILD.gn                  |  2 +-
+ webui/resources/mojo/BUILD.gn                 |  2 +-
+ webui/webui_features.gni                      |  6 ++--
+ 18 files changed, 47 insertions(+), 54 deletions(-)
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index c51a7af..c4c02d6 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -398,7 +398,7 @@ component("base") {
+       ]
+     }
+ 
+-    if (is_linux || is_chromeos) {
++    if ((is_linux || current_os == "aix") || is_chromeos) {
+       sources += [
+         "accelerators/menu_label_accelerator_util_linux.cc",
+         "accelerators/menu_label_accelerator_util_linux.h",
+@@ -407,13 +407,6 @@ component("base") {
+       ]
+     }
+ 
+-    if (current_os == "aix") {
+-      sources += [
+-        "linux/linux_desktop.cc",
+-        "linux/linux_desktop.h",
+-      ]
+-    }
+-
+     if (is_chromeos) {
+       sources += [
+         "accelerators/ash/quick_insert_event_property.cc",
+@@ -700,7 +693,7 @@ component("features") {
+   ]
+ }
+ 
+-if (is_win || is_mac || is_linux || is_chromeos) {
++if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+   static_library("pixel_diff_test_support") {
+     testonly = true
+     sources = [
+@@ -1071,7 +1064,7 @@ test("ui_base_unittests") {
+     "//url",
+   ]
+ 
+-  if (is_mac || is_win || is_linux || is_chromeos) {
++  if (is_mac || is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "accelerators/global_accelerator_listener/global_accelerator_listener_unittest.cc" ]
+     deps += [
+       "//ui/base/accelerators/global_accelerator_listener",
+@@ -1079,7 +1072,7 @@ test("ui_base_unittests") {
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos || is_android) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_android) {
+     deps += [ "//ui/base/unowned_user_data:unit_tests" ]
+   }
+ 
+@@ -1141,12 +1134,12 @@ test("ui_base_unittests") {
+     ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "accelerators/menu_label_accelerator_util_linux_unittest.cc" ]
+   }
+ 
+   # TODO(crbug.com/40134424): Support CrOS.
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "test/skia_gold_matching_algorithm_unittest.cc",
+       "test/skia_gold_pixel_diff_unittest.cc",
+@@ -1195,7 +1188,7 @@ test("ui_base_unittests") {
+         "//ui/base/ime/ash:typing_session_manager",
+       ]
+     }
+-    if (is_linux && use_aura) {
++    if ((is_linux || current_os == "aix") && use_aura) {
+       sources += [
+         "dragdrop/os_exchange_data_provider_non_backed_unittest.cc",
+         "ime/input_method_minimal_unittest.cc",
+@@ -1206,7 +1199,7 @@ test("ui_base_unittests") {
+         "//ui/base/ime/linux",
+       ]
+     }
+-    if (is_linux && !is_castos) {
++    if ((is_linux || current_os == "aix") && !is_castos) {
+       sources += [ "ime/linux/composition_text_util_pango_unittest.cc" ]
+     }
+     if (is_chromeos || use_ozone) {
+@@ -1275,7 +1268,7 @@ test("ui_base_unittests") {
+     deps += [ "//ui/events:dom_keycode_converter" ]
+   }
+ 
+-  if (is_android || is_linux || is_chromeos || is_mac || is_win || is_fuchsia) {
++  if (is_android || (is_linux || current_os == "aix") || is_chromeos || is_mac || is_win || is_fuchsia) {
+     # TODO(brettw): We should be able to depend on //ui/resources:ui_test_pak
+     # instead of depending directly on the non-test .pak files, but depending
+     # on ui_test_pak seems to have no effect.
+@@ -1288,7 +1281,7 @@ test("ui_base_unittests") {
+       "//ui/resources:ui_test_pak",  # TODO(brettw): this does nothing.
+     ]
+   }
+-  if (is_linux || is_chromeos || is_win || is_fuchsia) {
++  if ((is_linux || current_os == "aix") || is_chromeos || is_win || is_fuchsia) {
+     data += [
+       # TODO(brettw): Remove these two lines.
+       "$root_out_dir/ui/en-US.pak",
+@@ -1319,7 +1312,7 @@ test("ui_base_unittests") {
+     deps += [ "//ui/base/glib" ]
+   }
+ 
+-  if (is_linux && use_dbus) {
++  if ((is_linux || current_os == "aix") && use_dbus) {
+     sources += [ "accelerators/global_accelerator_listener/global_accelerator_listener_linux_unittest.cc" ]
+     deps += [
+       "//components/dbus",
+@@ -1359,7 +1352,7 @@ if (is_win) {
+   }
+ }
+ 
+-if (is_linux || is_chromeos) {
++if ((is_linux || current_os == "aix") || is_chromeos) {
+   # This source set defines linux wm role names and must not have any external
+   # dependencies and be kept as minimal as possible.
+   source_set("wm_role_names") {
+diff --git a/base/accelerators/global_accelerator_listener/BUILD.gn b/base/accelerators/global_accelerator_listener/BUILD.gn
+index 2a945f7..021d296 100644
+--- a/base/accelerators/global_accelerator_listener/BUILD.gn
++++ b/base/accelerators/global_accelerator_listener/BUILD.gn
+@@ -56,7 +56,7 @@ source_set("global_accelerator_listener") {
+     ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     if (use_dbus) {
+       sources += [
+         "global_accelerator_listener_linux.cc",
+diff --git a/base/clipboard/BUILD.gn b/base/clipboard/BUILD.gn
+index 954004a..7b69d99 100644
+--- a/base/clipboard/BUILD.gn
++++ b/base/clipboard/BUILD.gn
+@@ -65,7 +65,7 @@ component("clipboard_types") {
+   }
+ }
+ 
+-if (is_linux && use_dbus) {
++if ((is_linux || current_os == "aix") && use_dbus) {
+   source_set("clipboard_util_linux") {
+     sources = [
+       "clipboard_util_linux.cc",
+@@ -209,7 +209,7 @@ component("clipboard") {
+     deps += [ "//ui/base:clipboard_jni_headers" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     deps += [ "//ui/linux:linux_ui" ]
+   }
+ 
+@@ -280,7 +280,7 @@ source_set("clipboard_test") {
+     ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "clipboard_util_linux_unittest.cc" ]
+   }
+ 
+@@ -308,7 +308,7 @@ source_set("clipboard_test") {
+     "//url",
+   ]
+ 
+-  if (is_linux && use_dbus) {
++  if ((is_linux || current_os == "aix") && use_dbus) {
+     deps += [ ":clipboard_util_linux" ]
+   }
+ 
+diff --git a/base/idle/BUILD.gn b/base/idle/BUILD.gn
+index 8a528d0..be82897 100644
+--- a/base/idle/BUILD.gn
++++ b/base/idle/BUILD.gn
+@@ -65,7 +65,7 @@ component("idle") {
+     sources += [ "idle_fuchsia.cc" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "idle_linux.cc" ]
+     deps += [ "//ui/display" ]
+     if (use_dbus) {
+diff --git a/base/ime/init/BUILD.gn b/base/ime/init/BUILD.gn
+index 7831192..ba4bfba 100644
+--- a/base/ime/init/BUILD.gn
++++ b/base/ime/init/BUILD.gn
+@@ -33,7 +33,7 @@ component("init") {
+   if (is_chromeos) {
+     deps += [ "//ui/base/ime/ash" ]
+   }
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     deps += [ "//ui/base/ime/linux" ]
+   }
+   if (use_ozone) {
+diff --git a/base/ime/linux/BUILD.gn b/base/ime/linux/BUILD.gn
+index aa6e9f2..041578f 100644
+--- a/base/ime/linux/BUILD.gn
++++ b/base/ime/linux/BUILD.gn
+@@ -4,7 +4,7 @@
+ 
+ import("//build/config/linux/pangocairo/pangocairo.gni")
+ 
+-assert(is_linux)
++assert((is_linux || current_os == "aix"))
+ 
+ component("linux") {
+   output_name = "ui_base_ime_linux"
+diff --git a/base/ui_features.gni b/base/ui_features.gni
+index ba1d395..122a677 100644
+--- a/base/ui_features.gni
++++ b/base/ui_features.gni
+@@ -8,7 +8,7 @@ import("//build/config/ui.gni")
+ declare_args() {
+   # Optional system library.
+   use_xkbcommon =
+-      use_ozone && (is_linux || is_chromeos) && !is_castos &&
++      use_ozone && ((is_linux || current_os == "aix") || is_chromeos) && !is_castos &&
+       # Avoid needing the 32-bit version of this library when Android is
+       # building things via secondary toolchains.
+       target_os != "android"
+@@ -29,7 +29,7 @@ declare_args() {
+ 
+   # Whether the message center should be included for displaying notifications.
+   enable_message_center =
+-      is_win || is_mac || is_linux || is_chromeos || is_fuchsia
++      is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_fuchsia
+ 
+   enable_hidpi = true
+ }
+diff --git a/base/unowned_user_data/BUILD.gn b/base/unowned_user_data/BUILD.gn
+index 83e6df8..3274335 100644
+--- a/base/unowned_user_data/BUILD.gn
++++ b/base/unowned_user_data/BUILD.gn
+@@ -5,7 +5,7 @@
+ # Technically, this could be supported on more platforms, but these are the only
+ # ones where it's needed today.
+ 
+-assert(is_win || is_mac || is_linux || is_chromeos || is_android)
++assert(is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_android)
+ 
+ component("unowned_user_data") {
+   defines = [ "IS_UNOWNED_USER_DATA_IMPL" ]
+diff --git a/base/x/BUILD.gn b/base/x/BUILD.gn
+index 355767a..19849c8 100644
+--- a/base/x/BUILD.gn
++++ b/base/x/BUILD.gn
+@@ -92,7 +92,7 @@ component("x") {
+     "//ui/strings:ui_strings_grit",
+   ]
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     public_deps += [ "//ui/linux:linux_ui" ]
+ 
+     if (use_dbus) {
+diff --git a/gfx/animation/BUILD.gn b/gfx/animation/BUILD.gn
+index f04eaac..d09d5d0 100644
+--- a/gfx/animation/BUILD.gn
++++ b/gfx/animation/BUILD.gn
+@@ -52,7 +52,7 @@ component("animation") {
+     sources += [ "animation_win.cc" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "animation_linux.cc" ]
+   }
+ 
+@@ -87,7 +87,7 @@ component("animation") {
+     deps += [ "//ui/accessibility:ax_base_android" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     deps += [ "//ui/linux:linux_ui" ]
+   }
+ 
+diff --git a/linux/BUILD.gn b/linux/BUILD.gn
+index 267de0a..4f39a70 100644
+--- a/linux/BUILD.gn
++++ b/linux/BUILD.gn
+@@ -5,7 +5,7 @@
+ import("//build/config/linux/gtk/gtk.gni")
+ import("//ui/qt/qt.gni")
+ 
+-assert(is_linux)
++assert((is_linux || current_os == "aix"))
+ 
+ component("linux_ui") {
+   defines = [ "IS_LINUX_UI_IMPL" ]
+diff --git a/shell_dialogs/BUILD.gn b/shell_dialogs/BUILD.gn
+index 663d44f..e9227fc 100644
+--- a/shell_dialogs/BUILD.gn
++++ b/shell_dialogs/BUILD.gn
+@@ -52,7 +52,7 @@ component("shell_dialogs") {
+     sources += [ "shell_dialog_stub.cc" ]
+   }
+ 
+-  if (is_linux && !is_castos) {
++  if ((is_linux || current_os == "aix") && !is_castos) {
+     sources += [
+       "select_file_dialog_linux.cc",
+       "select_file_dialog_linux.h",
+@@ -173,7 +173,7 @@ test("shell_dialogs_unittests") {
+     "//ui/strings",
+   ]
+ 
+-  if (is_linux && !is_castos && use_dbus) {
++  if ((is_linux || current_os == "aix") && !is_castos && use_dbus) {
+     sources += [ "select_file_dialog_linux_portal_unittest.cc" ]
+     deps += [
+       "//components/dbus",
+diff --git a/views/BUILD.gn b/views/BUILD.gn
+index 782995f..16556f4 100644
+--- a/views/BUILD.gn
++++ b/views/BUILD.gn
+@@ -648,7 +648,7 @@ component("views") {
+     ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     public_deps += [ "//ui/linux:linux_ui" ]
+     deps += [ "//ui/base/ime/linux" ]
+     sources += [ "controls/menu/menu_config_linux.cc" ]
+@@ -903,7 +903,7 @@ component("views") {
+         public += [ "widget/desktop_aura/desktop_screen_ozone.h" ]
+         sources += [ "widget/desktop_aura/desktop_screen_ozone.cc" ]
+       }
+-      if (is_linux) {
++      if ((is_linux || current_os == "aix")) {
+         public += [ "widget/desktop_aura/desktop_window_tree_host_linux.h" ]
+         sources += [
+           "widget/desktop_aura/desktop_window_tree_host_linux.cc",
+@@ -928,7 +928,7 @@ component("views") {
+         ]
+         public_deps += [ "//ui/base/dragdrop/mojom:mojom_shared" ]
+       }
+-      if (is_linux) {
++      if ((is_linux || current_os == "aix")) {
+         sources += [
+           "widget/desktop_aura/desktop_drag_drop_client_ozone_linux.cc",
+           "widget/desktop_aura/desktop_drag_drop_client_ozone_linux.h",
+@@ -981,7 +981,7 @@ component("views") {
+   }
+ }
+ 
+-if (is_win || is_mac || is_linux || is_chromeos) {
++if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+   static_library("view_pixel_diff_test_support") {
+     testonly = true
+     sources = [
+@@ -1439,7 +1439,7 @@ test("views_unittests") {
+     ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     deps += [
+       "//ui/base/ime/linux",
+       "//ui/linux:test_support",
+@@ -1543,15 +1543,15 @@ test("views_unittests") {
+         "widget/desktop_aura/desktop_native_widget_aura_unittest.cc",
+         "widget/desktop_widget_unittest.cc",
+       ]
+-      if (is_linux || is_chromeos || is_fuchsia) {
++      if ((is_linux || current_os == "aix") || is_chromeos || is_fuchsia) {
+         sources += [
+           "widget/desktop_aura/desktop_window_tree_host_platform_unittest.cc",
+         ]
+-        if (is_linux || is_chromeos) {
++        if ((is_linux || current_os == "aix") || is_chromeos) {
+           deps += [ "//ui/platform_window/stub" ]
+         }
+       }
+-      if (is_linux || is_chromeos) {
++      if ((is_linux || current_os == "aix") || is_chromeos) {
+         sources += [ "widget/desktop_aura/desktop_window_tree_host_platform_impl_unittest.cc" ]
+       }
+       if (use_ozone) {
+@@ -1562,7 +1562,7 @@ test("views_unittests") {
+     }
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     data_deps +=
+         [ "//testing/buildbot/filters:linux_ozone_views_unittests_filters" ]
+   }
+@@ -1580,7 +1580,7 @@ test("views_unittests") {
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "test/view_skia_gold_pixel_diff_unittest.cc" ]
+     deps += [ "//ui/views:view_pixel_diff_test_support" ]
+   }
+@@ -1663,7 +1663,7 @@ source_set("views_interactive_ui_tests") {
+       "//ui/wm/public",
+     ]
+ 
+-    if (is_linux) {
++    if ((is_linux || current_os == "aix")) {
+       sources += [ "widget/desktop_aura/desktop_window_tree_host_platform_impl_interactive_uitest.cc" ]
+     }
+ 
+diff --git a/views/examples/BUILD.gn b/views/examples/BUILD.gn
+index ca5edf4..639164f 100644
+--- a/views/examples/BUILD.gn
++++ b/views/examples/BUILD.gn
+@@ -188,7 +188,7 @@ source_set("views_examples_proc") {
+     "//ui/views:test_support",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "examples_skia_gold_pixel_diff.cc",
+       "examples_skia_gold_pixel_diff.h",
+diff --git a/webui/resources/BUILD.gn b/webui/resources/BUILD.gn
+index f03086a..742f899 100644
+--- a/webui/resources/BUILD.gn
++++ b/webui/resources/BUILD.gn
+@@ -18,7 +18,7 @@ generate_grd("build_grd") {
+   input_files = [ "test_loader.html" ]
+   input_files_base_dir = rebase_path(".", "//")
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     # Only need to include on Linux.
+     #  - Android: Roboto-Regular and Roboto-Light is already available on
+     #             Android, and Roboto-Medium is not used on Android.
+diff --git a/webui/resources/css/BUILD.gn b/webui/resources/css/BUILD.gn
+index 4564176..df20a85 100644
+--- a/webui/resources/css/BUILD.gn
++++ b/webui/resources/css/BUILD.gn
+@@ -31,7 +31,7 @@ preprocess_if_expr("preprocess") {
+     "widgets.css",
+   ]
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     in_files += [ "roboto.css" ]
+   }
+ 
+diff --git a/webui/resources/mojo/BUILD.gn b/webui/resources/mojo/BUILD.gn
+index 0f5a2f5..4c7b7b7 100644
+--- a/webui/resources/mojo/BUILD.gn
++++ b/webui/resources/mojo/BUILD.gn
+@@ -99,7 +99,7 @@ if (is_chromeos) {
+   ]
+ }
+ 
+-if (is_mac || is_win || is_linux || is_chromeos || is_android) {
++if (is_mac || is_win || (is_linux || current_os == "aix") || is_chromeos || is_android) {
+   mojo_ts_files += [ "mojo/public/mojom/base/version.mojom-webui.ts" ]
+ }
+ 
+diff --git a/webui/webui_features.gni b/webui/webui_features.gni
+index 19f1d7e..e50f93c 100644
+--- a/webui/webui_features.gni
++++ b/webui/webui_features.gni
+@@ -13,7 +13,7 @@ declare_args() {
+   optimize_webui = !is_debug
+ 
+   # Enable the WebUI version of the browser's tab strip.
+-  enable_webui_tab_strip = is_chromeos || is_linux || is_win
++  enable_webui_tab_strip = is_chromeos || (is_linux || current_os == "aix") || is_win
+ 
+   # Whether to inline source maps during build. Cannot be enabled when
+   # `optimize_webui=true`.
+@@ -42,10 +42,10 @@ declare_args() {
+ if (enable_webui_generate_code_cache) {
+   enable_webui_generate_code_cache =
+       optimize_webui && host_toolchain == current_toolchain && !is_msan &&
+-      (is_linux || is_win)
++      ((is_linux || current_os == "aix") || is_win)
+ }
+ 
+ if (load_webui_from_disk) {
+-  assert(is_linux || is_mac || is_win || is_chromeos,
++  assert((is_linux || current_os == "aix") || is_mac || is_win || is_chromeos,
+          "load_webui_from_disk not available")
+ }

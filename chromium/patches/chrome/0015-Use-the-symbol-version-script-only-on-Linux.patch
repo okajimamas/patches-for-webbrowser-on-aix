@@ -1,0 +1,25 @@
+From cd61faf795ed5c771a8142b1d06494c6f83a5d75 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:38 -0600
+Subject: [PATCH] Use the symbol version script only on Linux
+
+The AIX linker does not know it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 4df1329f3..01722cd5e 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -335,7 +335,7 @@ if (!is_android && !is_mac) {
+         ldflags += [ "-Wl,--long-plt" ]
+       }
+ 
+-      if ((is_linux || current_os == "aix") && !is_component_build && !using_sanitizer) {
++      if (is_linux && !is_component_build && !using_sanitizer) {
+         version_script = "//build/linux/chrome.map"
+         inputs = [ version_script ]
+         ldflags += [ "-Wl,--version-script=" +

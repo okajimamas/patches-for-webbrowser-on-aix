@@ -1,0 +1,32 @@
+From 8d4cbbe94ce4ad1cef18a3197acf0cfcc29c80e9 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:19:14 -0600
+Subject: [PATCH] FnvHasher: same hashes of numbers on big-endian machines
+
+Trace IDs with a scope are such hashes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/perfetto/ext/base/fnv_hash.h | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/include/perfetto/ext/base/fnv_hash.h b/include/perfetto/ext/base/fnv_hash.h
+index cc14b7e7..c91ad776 100644
+--- a/include/perfetto/ext/base/fnv_hash.h
++++ b/include/perfetto/ext/base/fnv_hash.h
+@@ -39,7 +39,14 @@ class FnvHasher {
+       typename T,
+       typename std::enable_if<std::is_arithmetic<T>::value, bool>::type = true>
+   void Update(T data) {
+-    Update(reinterpret_cast<const char*>(&data), sizeof(data));
++    const char* bytes = reinterpret_cast<const char*>(&data);
++#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++    Update(bytes, sizeof(data));
++#else
++    // Hashes are the same on all machines.
++    for (size_t i = sizeof(data); i > 0; --i)
++      Update(bytes[i - 1]);
++#endif
+   }
+ 
+   constexpr void Update(char c) { return Update(&c, 1); }

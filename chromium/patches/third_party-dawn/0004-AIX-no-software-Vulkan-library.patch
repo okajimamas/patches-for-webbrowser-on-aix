@@ -1,0 +1,25 @@
+From ce6c745bcfd77c78d16abe2d0398e0c652bf2d36 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 00:56:33 -0600
+Subject: [PATCH] AIX: no software Vulkan library
+
+SwiftShader has no code generator for big-endian POWER, so it can't be linked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/dawn/native/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/dawn/native/BUILD.gn b/src/dawn/native/BUILD.gn
+index d7c4d94..333dccc 100644
+--- a/src/dawn/native/BUILD.gn
++++ b/src/dawn/native/BUILD.gn
+@@ -976,7 +976,7 @@ source_set("sources") {
+     if (enable_vulkan_loader) {
+       data_deps += [ "${dawn_vulkan_loader_dir}:libvulkan" ]
+     }
+-    if (use_swiftshader) {
++    if (current_os != "aix" && use_swiftshader) {
+       data_deps +=
+           [ "${dawn_swiftshader_dir}/src/Vulkan:swiftshader_libvulkan" ]
+       defines += [ "DAWN_ENABLE_SWIFTSHADER" ]

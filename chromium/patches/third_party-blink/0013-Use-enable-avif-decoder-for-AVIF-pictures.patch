@@ -1,0 +1,302 @@
+From 80170da0b31bf4a4adf3bb89f10ec513c1fa996b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Use enable_avif_decoder for AVIF pictures
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ common/loader/network_utils.cc                       |  4 ++--
+ common/mime_util/mime_util.cc                        |  2 +-
+ common/mime_util/mime_util_unittest.cc               |  2 +-
+ .../core/inspector/inspector_emulation_agent_test.cc |  2 +-
+ .../modules/webcodecs/image_decoder_external_test.cc |  6 +++---
+ renderer/platform/graphics/bitmap_image_metrics.cc   |  8 ++++----
+ renderer/platform/graphics/bitmap_image_test.cc      | 12 ++++++------
+ renderer/platform/image-decoders/BUILD.gn            |  4 ++--
+ renderer/platform/image-decoders/image_decoder.cc    | 12 ++++++------
+ .../platform/image-decoders/image_decoder_test.cc    |  4 ++--
+ 10 files changed, 28 insertions(+), 28 deletions(-)
+
+diff --git a/common/loader/network_utils.cc b/common/loader/network_utils.cc
+index f4c8061d..e389956b 100644
+--- a/common/loader/network_utils.cc
++++ b/common/loader/network_utils.cc
+@@ -36,7 +36,7 @@ bool AlwaysAccessNetwork(
+ }
+ 
+ const char* ImageAcceptHeader() {
+-#if BUILDFLAG(ENABLE_JXL_DECODER) && BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_JXL_DECODER) && BUILDFLAG(ENABLE_AVIF_DECODER)
+   if (base::FeatureList::IsEnabled(features::kJXLImageFormat)) {
+     return "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/"
+            "*;q=0.8";
+@@ -47,7 +47,7 @@ const char* ImageAcceptHeader() {
+     return "image/jxl,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+   }
+   return "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+-#elif BUILDFLAG(ENABLE_AV1_DECODER)
++#elif BUILDFLAG(ENABLE_AVIF_DECODER)
+   return "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+ #else
+   return "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+diff --git a/common/mime_util/mime_util.cc b/common/mime_util/mime_util.cc
+index 746d6382..4773dbb6 100644
+--- a/common/mime_util/mime_util.cc
++++ b/common/mime_util/mime_util.cc
+@@ -42,7 +42,7 @@ constexpr auto kSupportedImageTypes = base::MakeFixedFlatSet<std::string_view>({
+     "image/x-icon",              // ico
+     "image/x-xbitmap",           // xbm
+     "image/x-png",
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     "image/avif",
+ #endif
+ });
+diff --git a/common/mime_util/mime_util_unittest.cc b/common/mime_util/mime_util_unittest.cc
+index d6f908d1..c82e6284 100644
+--- a/common/mime_util/mime_util_unittest.cc
++++ b/common/mime_util/mime_util_unittest.cc
+@@ -57,7 +57,7 @@ TEST(MimeUtilTest, LookupTypes) {
+   EXPECT_TRUE(IsSupportedImageMimeType("image/jpeg"));
+   EXPECT_TRUE(IsSupportedImageMimeType("Image/JPEG"));
+   EXPECT_EQ(IsSupportedImageMimeType("image/avif"),
+-            BUILDFLAG(ENABLE_AV1_DECODER));
++            BUILDFLAG(ENABLE_AVIF_DECODER));
+   EXPECT_FALSE(IsSupportedImageMimeType("image/lolcat"));
+   EXPECT_FALSE(IsSupportedImageMimeType("Image/LolCat"));
+   EXPECT_TRUE(IsSupportedNonImageMimeType("text/html"));
+diff --git a/renderer/core/inspector/inspector_emulation_agent_test.cc b/renderer/core/inspector/inspector_emulation_agent_test.cc
+index 9616e20d..73dc9010 100644
+--- a/renderer/core/inspector/inspector_emulation_agent_test.cc
++++ b/renderer/core/inspector/inspector_emulation_agent_test.cc
+@@ -22,7 +22,7 @@ String BuildExpectedAcceptHeader(bool include_webp, bool include_avif) {
+     sb.Append("image/jxl,");
+   }
+ #endif
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   if (include_avif) {
+     sb.Append("image/avif,");
+   }
+diff --git a/renderer/modules/webcodecs/image_decoder_external_test.cc b/renderer/modules/webcodecs/image_decoder_external_test.cc
+index 441f509f..598d010d 100644
+--- a/renderer/modules/webcodecs/image_decoder_external_test.cc
++++ b/renderer/modules/webcodecs/image_decoder_external_test.cc
+@@ -90,7 +90,7 @@ class ImageDecoderTest : public testing::Test {
+   }
+ 
+   static bool HasAv1Decoder() {
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     return true;
+ #else
+     return false;
+@@ -682,7 +682,7 @@ TEST_F(ImageDecoderTest, DecoderReadableStreamAvif) {
+ 
+   // Verify decode completes successfully.
+   decode_tester.WaitUntilSettled();
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   ASSERT_TRUE(decode_tester.IsFulfilled());
+   auto* result = ToImageDecodeResult(&v8_scope, decode_tester.Value());
+   EXPECT_TRUE(result->complete());
+@@ -756,7 +756,7 @@ TEST_F(ImageDecoderTest, ReadableStreamAvifStillYuvDecoding) {
+     auto promise = decoder->decode();
+     ScriptPromiseTester tester(v8_scope.GetScriptState(), promise);
+     tester.WaitUntilSettled();
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     ASSERT_TRUE(tester.IsFulfilled());
+     auto* result = ToImageDecodeResult(&v8_scope, tester.Value());
+     EXPECT_TRUE(result->complete());
+diff --git a/renderer/platform/graphics/bitmap_image_metrics.cc b/renderer/platform/graphics/bitmap_image_metrics.cc
+index 45410e76..3fb74f3e 100644
+--- a/renderer/platform/graphics/bitmap_image_metrics.cc
++++ b/renderer/platform/graphics/bitmap_image_metrics.cc
+@@ -37,7 +37,7 @@ BitmapImageMetrics::StringToDecodedImageType(const String& type) {
+     return BitmapImageMetrics::DecodedImageType::kICO;
+   if (type == "bmp")
+     return BitmapImageMetrics::DecodedImageType::kBMP;
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   if (type == "avif")
+     return BitmapImageMetrics::DecodedImageType::kAVIF;
+ #endif
+@@ -60,7 +60,7 @@ void BitmapImageMetrics::CountDecodedImageType(const String& type,
+   if (use_counter) {
+     if (type == "webp") {
+       use_counter->CountUse(WebFeature::kWebPImage);
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     } else if (type == "avif") {
+       use_counter->CountUse(WebFeature::kAVIFImage);
+ #endif
+@@ -101,7 +101,7 @@ void BitmapImageMetrics::CountDecodedImageDensity(const String& type,
+   DEFINE_THREAD_SAFE_STATIC_LOCAL(
+       CustomCountHistogram, webp_density_histogram,
+       ("Blink.DecodedImage.WebPDensity.KiBWeighted2", 1, 1000, 100));
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   DEFINE_THREAD_SAFE_STATIC_LOCAL(
+       CustomCountHistogram, avif_density_histogram,
+       ("Blink.DecodedImage.AvifDensity.KiBWeighted2", 1, 1000, 100));
+@@ -117,7 +117,7 @@ void BitmapImageMetrics::CountDecodedImageDensity(const String& type,
+     case BitmapImageMetrics::DecodedImageType::kWebP:
+       density_histogram = &webp_density_histogram;
+       break;
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     case BitmapImageMetrics::DecodedImageType::kAVIF:
+       density_histogram = &avif_density_histogram;
+       break;
+diff --git a/renderer/platform/graphics/bitmap_image_test.cc b/renderer/platform/graphics/bitmap_image_test.cc
+index f11670b1..fa396a24 100644
+--- a/renderer/platform/graphics/bitmap_image_test.cc
++++ b/renderer/platform/graphics/bitmap_image_test.cc
+@@ -859,11 +859,11 @@ TEST_F(BitmapHistogramTest, DecodedImageType) {
+                            BitmapImageMetrics::DecodedImageType::kICO);
+   ExpectImageRecordsSample("gracehopper.bmp", "Blink.DecodedImageType",
+                            BitmapImageMetrics::DecodedImageType::kBMP);
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   ExpectImageRecordsSample("red-full-ranged-8bpc.avif",
+                            "Blink.DecodedImageType",
+                            BitmapImageMetrics::DecodedImageType::kAVIF);
+-#endif  // BUILDFLAG(ENABLE_AV1_DECODER)
++#endif  // BUILDFLAG(ENABLE_AVIF_DECODER)
+ }
+ 
+ TEST_F(BitmapHistogramTest, DecodedImageDensityKiBWeighted) {
+@@ -873,7 +873,7 @@ TEST_F(BitmapHistogramTest, DecodedImageDensityKiBWeighted) {
+     LoadImage("rgb-jpeg-red.jpg");           // 64x64
+     // 500x500 but animation is not reported.
+     LoadBlinkWebTestsImage("webp-animated-large.webp");
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     LoadImage("red-full-ranged-8bpc.avif");  // 3x3
+     // 159x159 but animation is not reported.
+     LoadBlinkWebTestsImage("avif/star-animated-8bpc.avif");
+@@ -886,7 +886,7 @@ TEST_F(BitmapHistogramTest, DecodedImageDensityKiBWeighted) {
+         "Blink.DecodedImage.JpegDensity.KiBWeighted", 0);
+     histogram_tester.ExpectTotalCount(
+         "Blink.DecodedImage.WebPDensity.KiBWeighted2", 0);
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     histogram_tester.ExpectTotalCount(
+         "Blink.DecodedImage.AvifDensity.KiBWeighted2", 0);
+ #endif
+@@ -907,11 +907,11 @@ TEST_F(BitmapHistogramTest, DecodedImageDensityKiBWeighted) {
+                            "Blink.DecodedImage.WebPDensity.KiBWeighted2", 24,
+                            19);
+ 
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   // 840x1120, 18769 bytes --> 0.16, 18 KiB
+   ExpectImageRecordsSample(
+       "happy_dog.avif", "Blink.DecodedImage.AvifDensity.KiBWeighted2", 16, 18);
+-#endif  // BUILDFLAG(ENABLE_AV1_DECODER)
++#endif  // BUILDFLAG(ENABLE_AVIF_DECODER)
+ }
+ 
+ }  // namespace blink
+diff --git a/renderer/platform/image-decoders/BUILD.gn b/renderer/platform/image-decoders/BUILD.gn
+index ee15520e..d5c9b544 100644
+--- a/renderer/platform/image-decoders/BUILD.gn
++++ b/renderer/platform/image-decoders/BUILD.gn
+@@ -78,7 +78,7 @@ component("image_decoders") {
+     "//ui/gfx/geometry:geometry_skia",
+   ]
+ 
+-  if (enable_av1_decoder) {
++  if (enable_avif_decoder) {
+     sources += [
+       "avif/avif_image_decoder.cc",
+       "avif/avif_image_decoder.h",
+@@ -129,7 +129,7 @@ source_set("unit_tests") {
+     deps += [ "//ui/base:pixel_diff_test_support" ]
+   }
+ 
+-  if (enable_av1_decoder) {
++  if (enable_avif_decoder) {
+     sources += [ "avif/avif_image_decoder_test.cc" ]
+   }
+ 
+diff --git a/renderer/platform/image-decoders/image_decoder.cc b/renderer/platform/image-decoders/image_decoder.cc
+index 7926293e..02274fea 100644
+--- a/renderer/platform/image-decoders/image_decoder.cc
++++ b/renderer/platform/image-decoders/image_decoder.cc
+@@ -49,7 +49,7 @@
+ #include "ui/gfx/geometry/size.h"
+ #include "ui/gfx/geometry/size_conversions.h"
+ 
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+ #include "third_party/blink/renderer/platform/image-decoders/avif/avif_image_decoder.h"
+ #endif
+ 
+@@ -80,7 +80,7 @@ cc::ImageType FileExtensionToImageType(String image_extension) {
+   if (image_extension == "bmp") {
+     return cc::ImageType::kBMP;
+   }
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   if (image_extension == "avif") {
+     return cc::ImageType::kAVIF;
+   }
+@@ -215,7 +215,7 @@ String SniffMimeTypeInternal(scoped_refptr<SegmentReader> reader) {
+   if (MatchesBMPSignature(contents)) {
+     return "image/bmp";
+   }
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   if (AVIFImageDecoder::MatchesAVIFSignature(fast_reader)) {
+     return "image/avif";
+   }
+@@ -331,7 +331,7 @@ std::unique_ptr<ImageDecoder> ImageDecoder::CreateByMimeType(
+     decoder =
+         CreateBmpImageDecoder(alpha_option, high_bit_depth_decoding_option,
+                               color_behavior, max_decoded_bytes);
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   } else if (mime_type == "image/avif") {
+     decoder = std::make_unique<AVIFImageDecoder>(
+         alpha_option, high_bit_depth_decoding_option, color_behavior, aux_image,
+@@ -367,7 +367,7 @@ bool ImageDecoder::HasSufficientDataToSniffMimeType(const SharedBuffer& data) {
+     return false;
+   }
+ 
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   {
+     // Check for an ISO BMFF File Type Box. Assume that 'largesize' is not used.
+     // The first eight bytes would be a big-endian 32-bit unsigned integer
+@@ -460,7 +460,7 @@ ImageDecoder::CompressionFormat ImageDecoder::GetCompressionFormat(
+     }
+   }
+ 
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   // Attempt to sniff whether an AVIF image is using a lossy or lossless
+   // compression algorithm.
+   // TODO(wtc): Implement this. Figure out whether to return kUndefinedFormat or
+diff --git a/renderer/platform/image-decoders/image_decoder_test.cc b/renderer/platform/image-decoders/image_decoder_test.cc
+index b8165402..04b333c0 100644
+--- a/renderer/platform/image-decoders/image_decoder_test.cc
++++ b/renderer/platform/image-decoders/image_decoder_test.cc
+@@ -345,7 +345,7 @@ TEST(ImageDecoderTest, decodedSizeLimitIsIgnored) {
+ 
+ #endif  // BUILDFLAG(IS_FUCHSIA)
+ 
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+ TEST(ImageDecoderTest, hasSufficientDataToSniffMimeTypeAvif) {
+   // The first 36 bytes of the Netflix AVIF test image
+   // Chimera-AV1-10bit-1280x720-2380kbps-100.avif. Since the major_brand is
+@@ -376,6 +376,6 @@ TEST(ImageDecoderTest, hasSufficientDataToSniffMimeTypeAvif) {
+   EXPECT_TRUE(ImageDecoder::HasSufficientDataToSniffMimeType(*buffer));
+   EXPECT_EQ(ImageDecoder::SniffMimeType(buffer), "image/avif");
+ }
+-#endif  // BUILDFLAG(ENABLE_AV1_DECODER)
++#endif  // BUILDFLAG(ENABLE_AVIF_DECODER)
+ 
+ }  // namespace blink

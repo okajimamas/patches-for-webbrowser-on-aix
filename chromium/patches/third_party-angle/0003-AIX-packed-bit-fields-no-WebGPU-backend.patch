@@ -1,0 +1,92 @@
+From 533cfd01105b5f7a246e286f39b9b87b90a33876 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:38:41 -0600
+Subject: [PATCH] AIX: packed bit-fields; no WebGPU backend
+
+Structures with bit-fields take at least four bytes on AIX unless they are packed. The WebGPU backend is off, as on Linux without X11.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gni/angle.gni                                    | 1 +
+ src/common/platform.h                            | 7 +++++++
+ src/libANGLE/ProgramExecutable.h                 | 2 +-
+ src/libANGLE/Uniform.h                           | 2 +-
+ src/libANGLE/renderer/wgpu/wgpu_pipeline_state.h | 4 ++--
+ 5 files changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/gni/angle.gni b/gni/angle.gni
+index 7696da7..da18a12 100644
+--- a/gni/angle.gni
++++ b/gni/angle.gni
+@@ -231,6 +231,7 @@ declare_args() {
+   angle_enable_wgpu =
+       !is_official_build && !(is_android || is_fuchsia || angle_is_winuwp) &&
+       (!is_win || is_clang) && (!is_linux || angle_use_x11) &&
++      current_os != "aix" &&
+       defined(angle_dawn_dir) && checkout_angle_dawn_deps
+ }
+ 
+diff --git a/src/common/platform.h b/src/common/platform.h
+index 2fb35c8..1d887ed 100644
+--- a/src/common/platform.h
++++ b/src/common/platform.h
+@@ -192,4 +192,11 @@
+ #    define ANGLE_IS_32_BIT_CPU 1
+ #endif
+ 
++#if defined(_AIX)
++// Bit-fields take at least four bytes on AIX unless the structure is packed.
++#    define ANGLE_PACKED_BIT_FIELDS(alignment) __attribute__((packed, aligned(alignment)))
++#else
++#    define ANGLE_PACKED_BIT_FIELDS(alignment)
++#endif
++
+ #endif  // COMMON_PLATFORM_H_
+diff --git a/src/libANGLE/ProgramExecutable.h b/src/libANGLE/ProgramExecutable.h
+index 0cf400c..4e857f7 100644
+--- a/src/libANGLE/ProgramExecutable.h
++++ b/src/libANGLE/ProgramExecutable.h
+@@ -123,7 +123,7 @@ struct ProgramInput
+         uint8_t interpolation;  // sh::InterpolationType
+         union
+         {
+-            struct
++            struct ANGLE_PACKED_BIT_FIELDS(1)
+             {
+                 uint8_t active : 1;
+                 uint8_t isPatch : 1;
+diff --git a/src/libANGLE/Uniform.h b/src/libANGLE/Uniform.h
+index 32dab7e..6b3cc63 100644
+--- a/src/libANGLE/Uniform.h
++++ b/src/libANGLE/Uniform.h
+@@ -166,7 +166,7 @@ struct LinkedUniform
+         uint16_t parentArrayIndex;
+         union
+         {
+-            struct
++            struct ANGLE_PACKED_BIT_FIELDS(1)
+             {
+                 uint8_t isFragmentInOut : 1;
+                 uint8_t texelFetchStaticUse : 1;
+diff --git a/src/libANGLE/renderer/wgpu/wgpu_pipeline_state.h b/src/libANGLE/renderer/wgpu/wgpu_pipeline_state.h
+index 5be1374..e945294 100644
+--- a/src/libANGLE/renderer/wgpu/wgpu_pipeline_state.h
++++ b/src/libANGLE/renderer/wgpu/wgpu_pipeline_state.h
+@@ -31,7 +31,7 @@ constexpr uint32_t kIndexFormatBitCount       = 1;
+ constexpr uint32_t kFrontFaceBitCount         = 1;
+ constexpr uint32_t kCullModeBitCount          = 2;
+ 
+-struct PackedPrimitiveState final
++struct ANGLE_PACKED_BIT_FIELDS(1) PackedPrimitiveState final
+ {
+     uint8_t topology : kPrimitiveTopologyBitCount;
+     uint8_t stripIndexFormat : kIndexFormatBitCount;
+@@ -110,7 +110,7 @@ constexpr uint32_t kAttributeOffsetMaxBits = 15;
+ // In WebGPU, the maxVertexBufferArrayStride will be at least 2048.
+ constexpr uint32_t kVertexAttributeStrideBits = 16;
+ 
+-struct PackedVertexAttribute final
++struct ANGLE_PACKED_BIT_FIELDS(2) PackedVertexAttribute final
+ {
+     PackedVertexAttribute();
+ 

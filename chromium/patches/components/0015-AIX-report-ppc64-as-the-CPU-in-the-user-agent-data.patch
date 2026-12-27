@@ -1,0 +1,26 @@
+From a19a60203970b37233e2f37cfc855417fb73dc60 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 14:26:02 -0600
+Subject: [PATCH] AIX: report ppc64 as the CPU in the user agent data
+
+uname() has the serial number of the machine in the machine field.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ embedder_support/user_agent_utils.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/embedder_support/user_agent_utils.cc b/embedder_support/user_agent_utils.cc
+index 290a8040..49ba28cf 100644
+--- a/embedder_support/user_agent_utils.cc
++++ b/embedder_support/user_agent_utils.cc
+@@ -356,6 +356,9 @@ std::string BuildCpuInfo() {
+       cpuinfo = "Win64; IA64";
+     }
+   }
++#elif BUILDFLAG(IS_AIX)
++  // uname() has the serial number of the machine in `machine`.
++  cpuinfo = "ppc64";
+ #elif BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC)
+   // Should work on any Posix system.
+   struct utsname unixinfo;

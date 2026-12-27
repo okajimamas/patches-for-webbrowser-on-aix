@@ -1,0 +1,179 @@
+From 36ea24b67dee56c5c95fb72d301512c8a64d3fbd Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:27 -0600
+Subject: [PATCH] AIX: sockets, shared memory and clocks
+
+Bit-fields take 4 bytes on AIX unless the struct is packed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../ext/tracing/core/shared_memory_abi.h       | 11 ++++++++++-
+ src/base/clock_snapshots.cc                    |  1 +
+ src/base/test/vm_test_utils.cc                 |  5 ++++-
+ src/base/unix_socket.cc                        | 18 +++++++++++++++++-
+ .../importers/proto/system_probes_parser.cc    |  1 +
+ src/tracing/ipc/posix_shared_memory.cc         |  1 +
+ src/tracing/ipc/posix_shared_memory.h          |  1 +
+ src/tracing/service/trace_buffer_v1.h          |  2 +-
+ 8 files changed, 36 insertions(+), 4 deletions(-)
+
+diff --git a/include/perfetto/ext/tracing/core/shared_memory_abi.h b/include/perfetto/ext/tracing/core/shared_memory_abi.h
+index d1e18436..9583fbaa 100644
+--- a/include/perfetto/ext/tracing/core/shared_memory_abi.h
++++ b/include/perfetto/ext/tracing/core/shared_memory_abi.h
+@@ -27,9 +27,17 @@
+ #include <type_traits>
+ #include <utility>
+ 
++#include "perfetto/base/build_config.h"
+ #include "perfetto/base/logging.h"
+ #include "perfetto/protozero/proto_utils.h"
+ 
++#if PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++#define PERFETTO_PACKED_ON_AIX(alignment) \
++  __attribute__((packed, aligned(alignment)))
++#else
++#define PERFETTO_PACKED_ON_AIX(alignment)
++#endif
++
+ namespace perfetto {
+ 
+ // This file defines the binary interface of the memory buffers shared between
+@@ -326,7 +334,8 @@ class SharedMemoryABI {
+       kChunkNeedsPatching = 1 << 2,
+     };
+ 
+-    struct Packets {
++    // AIX gives bit-fields 4 bytes unless the struct is packed.
++    struct PERFETTO_PACKED_ON_AIX(2) Packets {
+       // Number of valid TracePacket protobuf messages contained in the chunk.
+       // Each TracePacket is prefixed by its own size. This field is
+       // monotonically updated by the Producer with release store semantic when
+diff --git a/src/base/clock_snapshots.cc b/src/base/clock_snapshots.cc
+index 937e7e6f..3766d57e 100644
+--- a/src/base/clock_snapshots.cc
++++ b/src/base/clock_snapshots.cc
+@@ -25,6 +25,7 @@ namespace perfetto::base {
+ ClockSnapshotVector CaptureClockSnapshots() {
+   ClockSnapshotVector snapshot_data;
+ #if !PERFETTO_BUILDFLAG(PERFETTO_OS_APPLE) &&   \
++    !PERFETTO_BUILDFLAG(PERFETTO_OS_AIX) &&     \
+     !PERFETTO_BUILDFLAG(PERFETTO_OS_WIN) &&     \
+     !PERFETTO_BUILDFLAG(PERFETTO_OS_FREEBSD) && \
+     !PERFETTO_BUILDFLAG(PERFETTO_OS_NACL) &&    \
+diff --git a/src/base/test/vm_test_utils.cc b/src/base/test/vm_test_utils.cc
+index 16ac2780..d39d4653 100644
+--- a/src/base/test/vm_test_utils.cc
++++ b/src/base/test/vm_test_utils.cc
+@@ -101,6 +101,9 @@ bool IsMapped(void* start, size_t size) {
+     PERFETTO_BUILDFLAG(PERFETTO_OS_FREEBSD)
+   using PageState = char;
+   static constexpr PageState kIncoreMask = MINCORE_INCORE;
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++  using PageState = char;
++  static constexpr PageState kIncoreMask = 1;
+ #else
+   using PageState = unsigned char;
+   static constexpr PageState kIncoreMask = 1;
+@@ -108,7 +111,7 @@ bool IsMapped(void* start, size_t size) {
+   const size_t num_pages = (size + page_size - 1) / page_size;
+   std::unique_ptr<PageState[]> page_states(new PageState[num_pages]);
+   memset(page_states.get(), 0, num_pages * sizeof(PageState));
+-  int res = mincore(start, size, page_states.get());
++  int res = mincore(static_cast<char*>(start), size, page_states.get());
+   // Linux returns ENOMEM when an unmapped memory range is passed.
+   // MacOS instead returns 0 but leaves the page_states empty.
+   if (res == -1 && errno == ENOMEM)
+diff --git a/src/base/unix_socket.cc b/src/base/unix_socket.cc
+index 81bea13d..b60dd869 100644
+--- a/src/base/unix_socket.cc
++++ b/src/base/unix_socket.cc
+@@ -651,7 +651,13 @@ ssize_t UnixSocketRaw::SendMsgAllPosix(struct msghdr* msg) {
+   // MSG_NOSIGNAL is not supported on Mac OS X, but in that case the socket is
+   // created with SO_NOSIGPIPE (See InitializeSocket()).
+   int send_flags = 0;
+-
++#endif
++#if PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++  // AIX has no MSG_DONTWAIT.
++  int send_flags = MSG_NOSIGNAL;
++#endif
++#if PERFETTO_BUILDFLAG(PERFETTO_OS_APPLE) || \
++    PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
+   if (is_blocking_with_timeout)
+     SetBlocking(false);
+ 
+@@ -843,7 +849,11 @@ std::string UnixSocketRaw::GetSockAddr() const {
+   socklen_t slen = sizeof(stg);
+   PERFETTO_CHECK(
+       getsockname(*fd_, reinterpret_cast<struct sockaddr*>(&stg), &slen) == 0);
++#if PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++  char addr[sizeof(sockaddr_un::sun_path)]{};
++#else
+   char addr[255]{};
++#endif
+ 
+   if (stg.ss_family == AF_UNIX) {
+     auto* saddr = reinterpret_cast<struct sockaddr_un*>(&stg);
+@@ -1069,6 +1079,12 @@ void UnixSocket::ReadPeerCredentialsPosix() {
+   int res = getpeereid(fd, &peer_uid_, nullptr);
+   PERFETTO_CHECK(res == 0);
+   // There is no pid when obtaining peer credentials for QNX
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++  struct peercred_struct user_cred;
++  socklen_t len = sizeof(user_cred);
++  int res = getsockopt(sock_raw_.fd(), SOL_SOCKET, SO_PEERID, &user_cred, &len);
++  PERFETTO_CHECK(res == 0);
++  peer_uid_ = user_cred.euid;
+ #elif PERFETTO_BUILDFLAG(PERFETTO_OS_LINUX) || \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_ANDROID)
+   struct ucred user_cred;
+diff --git a/src/trace_processor/importers/proto/system_probes_parser.cc b/src/trace_processor/importers/proto/system_probes_parser.cc
+index 0fc8c9bf..436b1965 100644
+--- a/src/trace_processor/importers/proto/system_probes_parser.cc
++++ b/src/trace_processor/importers/proto/system_probes_parser.cc
+@@ -265,6 +265,7 @@ void SystemProbesParser::ParseDiskStats(int64_t ts, ConstBytes blob) {
+ 
+   // /proc/diskstats always uses 512 byte sector sizes.
+   static constexpr double SECTORS_PER_MB = 2048.0;
++#undef MS_PER_SEC  // Also a macro in <sys/time.h> on AIX.
+   static constexpr double MS_PER_SEC = 1000.0;
+ 
+   static constexpr auto kBlueprint = tracks::CounterBlueprint(
+diff --git a/src/tracing/ipc/posix_shared_memory.cc b/src/tracing/ipc/posix_shared_memory.cc
+index e7176ba1..4612e1af 100644
+--- a/src/tracing/ipc/posix_shared_memory.cc
++++ b/src/tracing/ipc/posix_shared_memory.cc
+@@ -21,6 +21,7 @@
+     PERFETTO_BUILDFLAG(PERFETTO_OS_APPLE) ||   \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_FUCHSIA) || \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_FREEBSD) || \
++    PERFETTO_BUILDFLAG(PERFETTO_OS_AIX) ||     \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_WASM)
+ 
+ #include <fcntl.h>
+diff --git a/src/tracing/ipc/posix_shared_memory.h b/src/tracing/ipc/posix_shared_memory.h
+index 49ab7791..ca1fddac 100644
+--- a/src/tracing/ipc/posix_shared_memory.h
++++ b/src/tracing/ipc/posix_shared_memory.h
+@@ -24,6 +24,7 @@
+     PERFETTO_BUILDFLAG(PERFETTO_OS_APPLE) ||   \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_FUCHSIA) || \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_FREEBSD) || \
++    PERFETTO_BUILDFLAG(PERFETTO_OS_AIX) ||     \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_WASM)
+ 
+ #include <stddef.h>
+diff --git a/src/tracing/service/trace_buffer_v1.h b/src/tracing/service/trace_buffer_v1.h
+index 639c7cc2..1e536b9b 100644
+--- a/src/tracing/service/trace_buffer_v1.h
++++ b/src/tracing/service/trace_buffer_v1.h
+@@ -284,7 +284,7 @@ class TraceBufferV1 : public TraceBuffer {
+   // to move the full SHM page (see SPLICE_F_{GIFT,MOVE}) and overlay the
+   // ChunkRecord on top of the moved SMB's header (page + chunk header).
+   // This special requirement is covered by static_assert(s) in the .cc file.
+-  struct ChunkRecord {
++  struct PERFETTO_PACKED_ON_AIX(4) ChunkRecord {
+     explicit ChunkRecord(size_t sz) : flags{0}, is_padding{0} {
+       PERFETTO_DCHECK(sz >= sizeof(ChunkRecord) &&
+                       sz % sizeof(ChunkRecord) == 0 && sz <= kMaxSize);

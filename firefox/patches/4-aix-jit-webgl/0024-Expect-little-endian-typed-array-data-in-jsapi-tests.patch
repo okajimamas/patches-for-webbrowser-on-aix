@@ -1,0 +1,97 @@
+From 59dfbb424cbc84323f89838f29192a56429a0ce6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 11:13:03 -0600
+Subject: [PATCH] Expect little-endian typed array data in jsapi-tests
+
+Typed array data is little-endian on every host. Two tests read and wrote it
+in the byte order of the host. SwapTypedArrayElementsInPlace does nothing on
+little-endian hosts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/jsapi-tests/testArrayBuffer.cpp |  5 ++++-
+ js/src/jsapi-tests/testTypedArrays.cpp | 17 ++++++++++++-----
+ 2 files changed, 16 insertions(+), 6 deletions(-)
+
+diff --git a/js/src/jsapi-tests/testArrayBuffer.cpp b/js/src/jsapi-tests/testArrayBuffer.cpp
+index 61a3472902..55856f7efe 100644
+--- a/js/src/jsapi-tests/testArrayBuffer.cpp
++++ b/js/src/jsapi-tests/testArrayBuffer.cpp
+@@ -58,6 +58,7 @@ BEGIN_TEST(testArrayBuffer_bug720949_steal) {
+       uint8_t* data = JS::GetArrayBufferData(obj, &sharedDummy, nogc);
+       CHECK(data != nullptr);
+       *reinterpret_cast<uint32_t*>(data) = MAGIC_VALUE_2;
++      JS::SwapTypedArrayElementsInPlace(reinterpret_cast<uint32_t*>(data), 1);
+     }
+     CHECK(JS_GetElement(cx, view, 0, &v));
+     CHECK(v.isInt32(MAGIC_VALUE_2));
+@@ -88,7 +89,9 @@ BEGIN_TEST(testArrayBuffer_bug720949_steal) {
+       bool sharedDummy;
+       uint8_t* data = JS::GetArrayBufferData(dst, &sharedDummy, nogc);
+       CHECK(data != nullptr);
+-      CHECK_EQUAL(*reinterpret_cast<uint32_t*>(data), MAGIC_VALUE_2);
++      uint32_t value = *reinterpret_cast<uint32_t*>(data);
++      JS::SwapTypedArrayElementsInPlace(&value, 1);
++      CHECK_EQUAL(value, MAGIC_VALUE_2);
+     }
+     CHECK(JS_GetElement(cx, dstview, 0, &v));
+     CHECK(v.isInt32(MAGIC_VALUE_2));
+diff --git a/js/src/jsapi-tests/testTypedArrays.cpp b/js/src/jsapi-tests/testTypedArrays.cpp
+index ca1c614dd9..988513f691 100644
+--- a/js/src/jsapi-tests/testTypedArrays.cpp
++++ b/js/src/jsapi-tests/testTypedArrays.cpp
+@@ -192,6 +192,7 @@ bool TestPlainTypedArray(JSContext* cx) {
+     CHECK(data = GetData(array, &isShared, nogc));
+     CHECK(!isShared);  // Because ArrayBuffer
+     *data = 13;
++    JS::SwapTypedArrayElementsInPlace(data, 1);
+   }
+   RootedValue v(cx);
+   CHECK(JS_GetElement(cx, array, 0, &v));
+@@ -200,6 +201,14 @@ bool TestPlainTypedArray(JSContext* cx) {
+   return true;
+ }
+ 
++template <typename Element>
++static Element ReadElement(const Element* data) {
++  Element elem;
++  memcpy(&elem, data, sizeof(Element));
++  JS::SwapTypedArrayElementsInPlace(&elem, 1);
++  return elem;
++}
++
+ template <
+     JSObject* CreateWithBuffer(JSContext*, JS::HandleObject, size_t, int64_t),
+     JSObject* CreateFromArray(JSContext*, JS::HandleObject), typename Element,
+@@ -286,7 +295,7 @@ bool TestArrayFromBuffer(JSContext* cx) {
+     bool isShared;
+     CHECK(data = GetData(array, &isShared, nogc));
+     CHECK_EQUAL(Shared, isShared);
+-    CHECK_EQUAL(long(v.toInt32()), long(reinterpret_cast<Element*>(data)[0]));
++    CHECK_EQUAL(long(v.toInt32()), long(ReadElement(data + 0)));
+   }
+ 
+   v.setInt32(40);
+@@ -301,8 +310,7 @@ bool TestArrayFromBuffer(JSContext* cx) {
+     bool isShared;
+     CHECK(data = GetData(array, &isShared, nogc));
+     CHECK_EQUAL(Shared, isShared);
+-    CHECK_EQUAL(long(v.toInt32()),
+-                long(reinterpret_cast<Element*>(data)[elts / 2]));
++    CHECK_EQUAL(long(v.toInt32()), long(ReadElement(data + elts / 2)));
+   }
+ 
+   v.setInt32(41);
+@@ -317,8 +325,7 @@ bool TestArrayFromBuffer(JSContext* cx) {
+     bool isShared;
+     CHECK(data = GetData(array, &isShared, nogc));
+     CHECK_EQUAL(Shared, isShared);
+-    CHECK_EQUAL(long(v.toInt32()),
+-                long(reinterpret_cast<Element*>(data)[elts - 1]));
++    CHECK_EQUAL(long(v.toInt32()), long(ReadElement(data + elts - 1)));
+   }
+ 
+   JS::RootedObject copy(cx, CreateFromArray(cx, array));
+-- 
+2.51.2
+

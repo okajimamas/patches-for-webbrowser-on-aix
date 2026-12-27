@@ -1,0 +1,36 @@
+From 6407c83d8ada96908db6685b798532dceb3d2b9c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:42:20 -0600
+Subject: [PATCH] clipboard: use the Linux text type names on AIX
+
+clipboard_ozone.cc needs them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/clipboard/clipboard_constants.h | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/base/clipboard/clipboard_constants.h b/base/clipboard/clipboard_constants.h
+index b52692d..a601073 100644
+--- a/base/clipboard/clipboard_constants.h
++++ b/base/clipboard/clipboard_constants.h
+@@ -44,7 +44,8 @@ inline constexpr char kMimeTypeWindowDrag[] = "chromium/x-window-drag";
+ 
+ // ----- LINUX & CHROMEOS & FUCHSIA MIME TYPES -----
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
++    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_AIX)
+ inline constexpr char kMimeTypeLinuxUtf8String[] = "UTF8_STRING";
+ inline constexpr char kMimeTypeLinuxString[] = "STRING";
+ inline constexpr char kMimeTypeLinuxText[] = "TEXT";
+@@ -56,7 +57,8 @@ inline constexpr char kMimeTypePortalFiles[] = "application/vnd.portal.files";
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) ||
+         // BUILDFLAG(IS_FUCHSIA)
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
++    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_ANDROID)
+ inline constexpr char kMimeTypeSourceUrl[] = "chromium/x-source-url";
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) ||

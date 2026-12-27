@@ -1,0 +1,43 @@
+From b1b72afc894dde0669abe31e8b244fefac8f63cf Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:23 -0600
+Subject: [PATCH] AIX: print dialogs like Linux, printing in the browser
+ process
+
+The print backend service needs a sandbox type that AIX does not have.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ buildflags/buildflags.gni | 3 ++-
+ mojom/BUILD.gn            | 4 ++++
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/buildflags/buildflags.gni b/buildflags/buildflags.gni
+index 5cff035..2d6b00c 100644
+--- a/buildflags/buildflags.gni
++++ b/buildflags/buildflags.gni
+@@ -40,7 +40,8 @@ declare_args() {
+   # Enables out-of-process printing.  Do not have this definition just be
+   # based on `enable_print_preview`; this feature could still be appropriate
+   # for some build configurations which explicitly disable print preview.
+-  enable_oop_printing = enable_printing && !is_android
++  enable_oop_printing =
++      enable_printing && !is_android && current_os != "aix"
+ }
+ 
+ declare_args() {
+diff --git a/mojom/BUILD.gn b/mojom/BUILD.gn
+index fea61a5..5e06e13 100644
+--- a/mojom/BUILD.gn
++++ b/mojom/BUILD.gn
+@@ -40,6 +40,10 @@ if (enable_oop_printing) {
+     if (enable_oop_printing_no_oop_basic_print_dialog) {
+       enabled_features += [ "enable_oop_printing_no_oop_basic_print_dialog" ]
+     }
++    if (current_os == "aix") {
++      # The printing code of Linux is used, with its settings.
++      enabled_features += [ "is_linux" ]
++    }
+ 
+     cpp_typemaps = [
+       {

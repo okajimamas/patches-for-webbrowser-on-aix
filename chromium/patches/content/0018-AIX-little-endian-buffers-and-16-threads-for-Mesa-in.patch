@@ -1,0 +1,51 @@
+From c3d301a4ccbcac4845cf9ff7a39726f44ff59e3a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 19:10:31 -0600
+Subject: [PATCH] AIX: little-endian buffers and 16 threads for Mesa in the GPU
+ process
+
+Pages fill their buffers through typed arrays, which are little endian in this build.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/child_process_launcher_helper_aix.cc | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/browser/child_process_launcher_helper_aix.cc b/browser/child_process_launcher_helper_aix.cc
+index 4774c5b..e888801 100644
+--- a/browser/child_process_launcher_helper_aix.cc
++++ b/browser/child_process_launcher_helper_aix.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "content/browser/child_process_launcher_helper.h"
+ 
++#include <cstdlib>
++
+ #include "base/command_line.h"
+ #include "base/path_service.h"
+ #include "base/posix/global_descriptors.h"
+@@ -14,6 +16,7 @@
+ #include "content/public/browser/sandboxed_process_launcher_delegate.h"
+ #include "content/public/common/content_switches.h"
+ #include "content/public/common/result_codes.h"
++#include "v8/include/v8config.h"
+ 
+ // AIX has neither a zygote nor a sandbox: children are started directly.
+ 
+@@ -48,6 +51,16 @@ bool ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread(
+   options->fds_to_remap = files_to_register.GetMappingWithIDAdjustment(
+       base::GlobalDescriptors::kBaseDescriptor);
+   options->environment = delegate_->GetEnvironment();
++  if (GetProcessType() == switches::kGpuProcess) {
++#if defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
++    // Mesa's llvmpipe swaps the bytes of the values in buffers and textures,
++    // which web pages prepare with typed arrays.
++    options->environment.insert({"MESA_LITTLE_ENDIAN_DATA", "1"});
++#endif
++    if (!std::getenv("LP_NUM_THREADS")) {
++      options->environment.insert({"LP_NUM_THREADS", "16"});
++    }
++  }
+   return true;
+ }
+ 

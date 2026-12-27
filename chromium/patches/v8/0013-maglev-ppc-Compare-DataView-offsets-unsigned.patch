@@ -1,0 +1,27 @@
+From 16d001b5b8f9a285081ab4d0a432f24a023500e3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:46 -0600
+Subject: [PATCH] [maglev][ppc] Compare DataView offsets unsigned
+
+A negative offset passed the bounds check.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/ppc/maglev-ir-ppc.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/maglev/ppc/maglev-ir-ppc.cc b/src/maglev/ppc/maglev-ir-ppc.cc
+index 813acc7..cad6b19 100644
+--- a/src/maglev/ppc/maglev-ir-ppc.cc
++++ b/src/maglev/ppc/maglev-ir-ppc.cc
+@@ -922,7 +922,9 @@ void CheckJSDataViewBounds::GenerateCode(MaglevAssembler* masm,
+               SetRC);
+     __ EmitEagerDeoptIf(lt, DeoptimizeReason::kOutOfBounds, this);
+   }
+-  __ CmpS32(index, limit);
++  // Unsigned, so that a negative index is out of bounds too.
++  __ extsw(r0, index);
++  __ CmpU64(r0, limit);
+   __ EmitEagerDeoptIf(ge, DeoptimizeReason::kOutOfBounds, this);
+ }
+ 

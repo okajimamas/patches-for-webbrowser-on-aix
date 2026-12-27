@@ -1,0 +1,146 @@
+From 023d8d2b2959e42dc1769abf188b48a895a0c45d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:20:19 -0600
+Subject: [PATCH] Convert byte order in the load and store helpers
+
+They assumed a little-endian machine, which gave wrong MD5 and SHA results. Other parts of the library still assume it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/crypto/internal.h | 54 +++++++++++++++++++++++++++++++++----------
+ 1 file changed, 42 insertions(+), 12 deletions(-)
+
+diff --git a/src/crypto/internal.h b/src/crypto/internal.h
+index 5eab19f..28e88e4 100644
+--- a/src/crypto/internal.h
++++ b/src/crypto/internal.h
+@@ -875,76 +875,106 @@ inline void *OPENSSL_memset(void *dst, int c, size_t n) {
+ // endianness. They use |memcpy|, and so avoid alignment or strict aliasing
+ // requirements on the input and output pointers.
+ 
++// CRYPTO_leN and CRYPTO_beN convert between the byte order of the machine and
++// little-endian or big-endian.
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++inline uint16_t CRYPTO_le2(uint16_t v) { return CRYPTO_bswap2(v); }
++inline uint32_t CRYPTO_le4(uint32_t v) { return CRYPTO_bswap4(v); }
++inline uint64_t CRYPTO_le8(uint64_t v) { return CRYPTO_bswap8(v); }
++inline uint16_t CRYPTO_be2(uint16_t v) { return v; }
++inline uint32_t CRYPTO_be4(uint32_t v) { return v; }
++inline uint64_t CRYPTO_be8(uint64_t v) { return v; }
++#else
++inline uint16_t CRYPTO_le2(uint16_t v) { return v; }
++inline uint32_t CRYPTO_le4(uint32_t v) { return v; }
++inline uint64_t CRYPTO_le8(uint64_t v) { return v; }
++inline uint16_t CRYPTO_be2(uint16_t v) { return CRYPTO_bswap2(v); }
++inline uint32_t CRYPTO_be4(uint32_t v) { return CRYPTO_bswap4(v); }
++inline uint64_t CRYPTO_be8(uint64_t v) { return CRYPTO_bswap8(v); }
++#endif
++
++inline crypto_word_t CRYPTO_le_word(crypto_word_t v) {
++#if defined(OPENSSL_64_BIT)
++  return CRYPTO_le8(v);
++#else
++  return CRYPTO_le4(v);
++#endif
++}
++
+ inline uint16_t CRYPTO_load_u16_le(const void *in) {
+   uint16_t v;
+   OPENSSL_memcpy(&v, in, sizeof(v));
+-  return v;
++  return CRYPTO_le2(v);
+ }
+ 
+ inline void CRYPTO_store_u16_le(void *out, uint16_t v) {
++  v = CRYPTO_le2(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+ inline uint16_t CRYPTO_load_u16_be(const void *in) {
+   uint16_t v;
+   OPENSSL_memcpy(&v, in, sizeof(v));
+-  return CRYPTO_bswap2(v);
++  return CRYPTO_be2(v);
+ }
+ 
+ inline void CRYPTO_store_u16_be(void *out, uint16_t v) {
+-  v = CRYPTO_bswap2(v);
++  v = CRYPTO_be2(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+ inline uint32_t CRYPTO_load_u32_le(const void *in) {
+   uint32_t v;
+   OPENSSL_memcpy(&v, in, sizeof(v));
+-  return v;
++  return CRYPTO_le4(v);
+ }
+ 
+ inline void CRYPTO_store_u32_le(void *out, uint32_t v) {
++  v = CRYPTO_le4(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+ inline uint32_t CRYPTO_load_u32_be(const void *in) {
+   uint32_t v;
+   OPENSSL_memcpy(&v, in, sizeof(v));
+-  return CRYPTO_bswap4(v);
++  return CRYPTO_be4(v);
+ }
+ 
+ inline void CRYPTO_store_u32_be(void *out, uint32_t v) {
+-  v = CRYPTO_bswap4(v);
++  v = CRYPTO_be4(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+ inline uint64_t CRYPTO_load_u64_le(const void *in) {
+   uint64_t v;
+   OPENSSL_memcpy(&v, in, sizeof(v));
+-  return v;
++  return CRYPTO_le8(v);
+ }
+ 
+ inline void CRYPTO_store_u64_le(void *out, uint64_t v) {
++  v = CRYPTO_le8(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+ inline uint64_t CRYPTO_load_u64_be(const void *ptr) {
+   uint64_t ret;
+   OPENSSL_memcpy(&ret, ptr, sizeof(ret));
+-  return CRYPTO_bswap8(ret);
++  return CRYPTO_be8(ret);
+ }
+ 
+ inline void CRYPTO_store_u64_be(void *out, uint64_t v) {
+-  v = CRYPTO_bswap8(v);
++  v = CRYPTO_be8(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+ inline crypto_word_t CRYPTO_load_word_le(const void *in) {
+   crypto_word_t v;
+   OPENSSL_memcpy(&v, in, sizeof(v));
+-  return v;
++  return CRYPTO_le_word(v);
+ }
+ 
+ inline void CRYPTO_store_word_le(void *out, crypto_word_t v) {
++  v = CRYPTO_le_word(v);
+   OPENSSL_memcpy(out, &v, sizeof(v));
+ }
+ 
+@@ -953,10 +983,10 @@ inline crypto_word_t CRYPTO_load_word_be(const void *in) {
+   OPENSSL_memcpy(&v, in, sizeof(v));
+ #if defined(OPENSSL_64_BIT)
+   static_assert(sizeof(v) == 8, "crypto_word_t has unexpected size");
+-  return CRYPTO_bswap8(v);
++  return CRYPTO_be8(v);
+ #else
+   static_assert(sizeof(v) == 4, "crypto_word_t has unexpected size");
+-  return CRYPTO_bswap4(v);
++  return CRYPTO_be4(v);
+ #endif
+ }
+ 

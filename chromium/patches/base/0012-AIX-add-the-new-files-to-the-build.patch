@@ -1,0 +1,74 @@
+From 05216f73c4dec71c6d3c7b0b531c158c7abbb7be Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] AIX: add the new files to the build
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 32 +++++++++++++++++++++++++++++++-
+ 1 file changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index c96455f..fc4c24d 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -164,7 +164,8 @@ buildflag_header("ios_cronet_buildflags") {
+   flags = [ "CRONET_BUILD=$is_cronet_build" ]
+ }
+ 
+-use_epoll = is_linux || is_chromeos || is_android
++use_epoll =
++    is_linux || is_chromeos || is_android || current_os == "aix"
+ 
+ generate_allowlist_from_histograms_file("memory_dump_provider_name_variants") {
+   namespace = "trace_event_metrics"
+@@ -1045,6 +1046,27 @@ component("base") {
+     ]
+   }
+ 
++  if (current_os == "aix") {
++    sources += [
++      "base_paths_posix.cc",
++      "debug/stack_trace_aix.cc",
++      "debug/stack_trace_aix.h",
++      "files/file_path_watcher_stub.cc",
++      "nix/xdg_util.cc",
++      "nix/xdg_util.h",
++      "process/internal_aix.cc",
++      "process/internal_aix.h",
++      "process/memory_aix.cc",
++      "process/process_aix.cc",
++      "process/process_handle_aix.cc",
++      "process/process_iterator_aix.cc",
++      "process/process_metrics_aix.cc",
++      "system/sys_info_aix.cc",
++      "threading/platform_thread_aix.cc",
++      "threading/platform_thread_metrics_aix.cc",
++    ]
++  }
++
+   if (is_linux || is_chromeos || is_android) {
+     sources += [
+       "files/file_path_watcher_inotify.cc",
+@@ -2327,6 +2349,11 @@ component("base") {
+   }
+ 
+   # Linux.
++  if (current_os == "aix") {
++    libs += [ "perfstat" ]
++    deps += [ "//base/third_party/xdg_user_dirs" ]
++  }
++
+   if (is_linux || is_chromeos) {
+     # TODO(brettw) this will need to be parameterized at some point.
+     linux_configs = []
+@@ -2381,6 +2408,9 @@ component("base") {
+       "message_loop/message_pump_epoll.cc",
+       "message_loop/message_pump_epoll.h",
+     ]
++    if (current_os == "aix") {
++      sources += [ "message_loop/epoll_shim_aix.h" ]
++    }
+   }
+ 
+   # Android and MacOS have their own custom shared memory handle

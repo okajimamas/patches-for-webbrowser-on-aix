@@ -1,0 +1,29 @@
+From 88ce27926c8728bd9764b5355fa96b2b2c7434eb Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 20:06:23 -0600
+Subject: [PATCH] SQLite: Don't sync directories on AIX
+
+fsync() of a directory always fails with EBADF there, so deleting a journal
+with synchronous=EXTRA failed with SQLITE_IOERR_DIR_FSYNC, and the first
+IndexedDB database of a new profile could not be opened. SQLite itself already
+excludes AIX for the other directory sync.
+---
+ third_party/sqlite3/src/moz.build | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/third_party/sqlite3/src/moz.build b/third_party/sqlite3/src/moz.build
+index 3e674c2e2f..2260c4f8c9 100644
+--- a/third_party/sqlite3/src/moz.build
++++ b/third_party/sqlite3/src/moz.build
+@@ -148,3 +148,8 @@ DEFINES['SQLITE_ENABLE_CARRAY'] = 1
+ 
+ # The percentile extension is part of the amalgamation but disabled by default.
+ DEFINES['SQLITE_ENABLE_PERCENTILE'] = 1
++
++# fsync() of a directory opened read-only always fails with EBADF on AIX, and
++# directories can't be opened for writing.
++if CONFIG["OS_TARGET"] == "AIX":
++    DEFINES["SQLITE_DISABLE_DIRSYNC"] = True
+-- 
+2.51.2
+

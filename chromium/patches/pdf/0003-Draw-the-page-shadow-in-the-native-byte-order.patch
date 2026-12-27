@@ -1,0 +1,34 @@
+From 197df95d0fd4048a5be862d200930c359c27d4c6 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:35:05 -0600
+Subject: [PATCH] Draw the page shadow in the native byte order
+
+On big-endian machines the shadow of a page was red.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ draw_utils/shadow.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/draw_utils/shadow.cc b/draw_utils/shadow.cc
+index 13829d7..10ab3d9 100644
+--- a/draw_utils/shadow.cc
++++ b/draw_utils/shadow.cc
+@@ -11,6 +11,7 @@
+ 
+ #include "base/check_op.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkColor.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/size.h"
+ 
+@@ -138,7 +139,8 @@ void PaintShadow(SkBitmap& image,
+       else if (matrix_y >= static_cast<int32_t>(depth))
+         matrix_y = depth - 1;
+ 
+-      *pixel = matrix.GetValue(matrix_x, matrix_y);
++      // The matrix has opaque ARGB values. The bitmap has the native order.
++      *pixel = SkPreMultiplyColor(matrix.GetValue(matrix_x, matrix_y));
+     }
+   }
+ }

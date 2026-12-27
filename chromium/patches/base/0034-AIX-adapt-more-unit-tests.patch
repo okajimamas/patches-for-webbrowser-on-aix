@@ -1,0 +1,116 @@
+From ff794b5f3c288e143e1b0786e4a399cb5920fe47 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:05:02 -0600
+Subject: [PATCH] AIX: adapt more unit tests
+
+Stream sockets, pointers printed without 0x, no thread priorities, hardware information, and no descriptor for anonymous mappings.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ check_unittest.cc                                | 5 +++++
+ memory/platform_shared_memory_region_unittest.cc | 4 ++--
+ posix/unix_domain_socket_unittest.cc             | 4 ++--
+ system/sys_info_unittest.cc                      | 3 ++-
+ task/thread_pool/environment_config_unittest.cc  | 7 ++++---
+ trace_event/process_memory_dump_unittest.cc      | 2 +-
+ 6 files changed, 16 insertions(+), 9 deletions(-)
+
+diff --git a/check_unittest.cc b/check_unittest.cc
+index 1d5719a..215fc39 100644
+--- a/check_unittest.cc
++++ b/check_unittest.cc
+@@ -257,6 +257,11 @@ TEST(CheckDeathTest, CheckOpPointers) {
+       "=~Check failed: arr_start != arr_start \\([0-9A-F]+ vs. "
+       "[0-9A-F]+\\)",
+       CHECK_NE(arr_start, arr_start));
++#elif BUILDFLAG(IS_AIX)
++  EXPECT_CHECK(
++      "=~Check failed: arr_start != arr_start \\([0-9a-f]+ vs. "
++      "[0-9a-f]+\\)",
++      CHECK_NE(arr_start, arr_start));
+ #else
+   EXPECT_CHECK(
+       "=~Check failed: arr_start != arr_start \\(0x[0-9a-f]+ vs. "
+diff --git a/memory/platform_shared_memory_region_unittest.cc b/memory/platform_shared_memory_region_unittest.cc
+index 91ebd4b..9c276a2 100644
+--- a/memory/platform_shared_memory_region_unittest.cc
++++ b/memory/platform_shared_memory_region_unittest.cc
+@@ -274,7 +274,7 @@ TEST_F(PlatformSharedMemoryRegionTest, TakeOrFailWritable) {
+     auto result = PlatformSharedMemoryRegion::TakeOrFail(
+         region.PassPlatformHandle(), PlatformSharedMemoryRegion::Mode::kUnsafe,
+         region.GetSize(), region.GetGUID());
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+     EXPECT_THAT(
+         result,
+         ErrorIs(PlatformSharedMemoryRegion::TakeError::kUnexpectedReadOnlyFd));
+@@ -325,7 +325,7 @@ TEST_F(PlatformSharedMemoryRegionTest, TakeOrFailUnsafe) {
+         region.PassPlatformHandle(),
+         PlatformSharedMemoryRegion::Mode::kWritable, region.GetSize(),
+         region.GetGUID());
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+     EXPECT_THAT(result,
+                 ErrorIs(PlatformSharedMemoryRegion::TakeError::kFcntlFailed));
+ #else
+diff --git a/posix/unix_domain_socket_unittest.cc b/posix/unix_domain_socket_unittest.cc
+index 678defe..7f32c2e 100644
+--- a/posix/unix_domain_socket_unittest.cc
++++ b/posix/unix_domain_socket_unittest.cc
+@@ -31,8 +31,8 @@ namespace {
+ // Callers should use ASSERT_NO_FATAL_FAILURE with this function, to
+ // ensure that execution is aborted if the function has assertion failure.
+ void CreateSocketPair(int fds[2]) {
+-#if BUILDFLAG(IS_APPLE)
+-  // Mac OS does not support SOCK_SEQPACKET.
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_AIX)
++  // Mac OS and AIX do not support SOCK_SEQPACKET.
+   int flags = SOCK_STREAM;
+ #else
+   int flags = SOCK_SEQPACKET;
+diff --git a/system/sys_info_unittest.cc b/system/sys_info_unittest.cc
+index c239502..b4712f9 100644
+--- a/system/sys_info_unittest.cc
++++ b/system/sys_info_unittest.cc
+@@ -266,7 +266,8 @@ TEST_F(SysInfoTest, GetHardwareInfo) {
+   EXPECT_TRUE(IsStringUTF8(hardware_info->model));
+   bool empty_result_expected =
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_WIN) || \
+-    BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++    BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
++    BUILDFLAG(IS_AIX)
+       false;
+ #else
+       true;
+diff --git a/task/thread_pool/environment_config_unittest.cc b/task/thread_pool/environment_config_unittest.cc
+index b03dac6..380f04c 100644
+--- a/task/thread_pool/environment_config_unittest.cc
++++ b/task/thread_pool/environment_config_unittest.cc
+@@ -20,10 +20,11 @@ TEST(ThreadPoolEnvironmentConfig, CanUseBackgroundPriorityForWorker) {
+ #error Platform doesn't match any block
+ #endif
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_ANDROID)
+-  EXPECT_TRUE(CanUseUtilityThreadTypeForWorkerThread());
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_CHROMEOS) || \
++// On AIX all types have the same priority, so all of them can be used.
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_ANDROID) || \
+     BUILDFLAG(IS_AIX)
++  EXPECT_TRUE(CanUseUtilityThreadTypeForWorkerThread());
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_FALSE(CanUseUtilityThreadTypeForWorkerThread());
+ #else
+ #error Platform doesn't match any block
+diff --git a/trace_event/process_memory_dump_unittest.cc b/trace_event/process_memory_dump_unittest.cc
+index c635ebc..0d92458 100644
+--- a/trace_event/process_memory_dump_unittest.cc
++++ b/trace_event/process_memory_dump_unittest.cc
+@@ -47,7 +47,7 @@ void* Map(size_t size) {
+                         PAGE_READWRITE);
+ #elif BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
+   return ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON,
+-                0, 0);
++                -1, 0);
+ #endif
+ }
+ 

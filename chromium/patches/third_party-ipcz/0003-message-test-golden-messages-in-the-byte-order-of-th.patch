@@ -1,0 +1,155 @@
+From 86e11c0b50b81249123999f648436be0eccd87ee Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:30:11 -0600
+Subject: [PATCH] message_test: golden messages in the byte order of the
+ machine
+
+Messages stay on one machine and use its byte order, but the golden messages were written for little-endian machines.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/ipcz/message_test.cc | 58 ++++++++++++++++++++++++++++++++--------
+ 1 file changed, 47 insertions(+), 11 deletions(-)
+
+diff --git a/src/ipcz/message_test.cc b/src/ipcz/message_test.cc
+index 17e73c6..67871c6 100644
+--- a/src/ipcz/message_test.cc
++++ b/src/ipcz/message_test.cc
+@@ -2,7 +2,10 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include <algorithm>
++#include <bit>
+ #include <cstdint>
++#include <initializer_list>
+ #include <queue>
+ #include <utility>
+ #include <vector>
+@@ -36,6 +39,27 @@ struct ReceivedMessage {
+   DriverTransport::RawMessage AsTransportMessage() { return {data, handles}; }
+ };
+ 
++// The golden messages below are written in little-endian byte order, but messages
++// use the byte order of the machine. Converts `data`, whose fields after the
++// message header have the sizes `field_sizes`.
++std::vector<uint8_t> ToNativeByteOrder(
++    std::vector<uint8_t> data,
++    std::initializer_list<size_t> field_sizes) {
++  if constexpr (std::endian::native == std::endian::big) {
++    std::vector<size_t> sizes = {1, 1, 1, 1, 1, 1, 1, 1, 8, 4, 4};
++    static_assert(sizeof(internal::MessageHeader) == 24);
++    sizes.insert(sizes.end(), field_sizes);
++    auto field = data.begin();
++    for (size_t size : sizes) {
++      ABSL_ASSERT(static_cast<size_t>(data.end() - field) >= size);
++      std::reverse(field, field + static_cast<ptrdiff_t>(size));
++      field += static_cast<ptrdiff_t>(size);
++    }
++    ABSL_ASSERT(field == data.end());
++  }
++  return data;
++}
++
+ class MessageTest : public testing::Test {
+  public:
+   MessageTest() {
+@@ -463,23 +487,27 @@ TEST_F(MessageTest, AcceptOldVersions) {
+ TEST_F(MessageTest, GoldenBasicTestMessage) {
+   test::msg::BasicTestMessage m;
+ 
+-  std::vector<uint8_t> empty_basic_message = {
++  std::vector<uint8_t> empty_basic_message = ToNativeByteOrder(
++      {
+       0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-  };
++  },
++      {4, 4, 4, 4});
+ 
+   EXPECT_TRUE(m.Deserialize({empty_basic_message, {}}, transport()));
+   EXPECT_EQ(m.v0()->foo, 0u);
+   EXPECT_EQ(m.v0()->bar, 0u);
+ 
+-  std::vector<uint8_t> filled_basic_message = {
++  std::vector<uint8_t> filled_basic_message = ToNativeByteOrder(
++      {
+       0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x66, 0x01, 0x10, 0x44, 0x04, 0x03, 0x02, 0x01,
+-  };
++  },
++      {4, 4, 4, 4});
+ 
+   EXPECT_TRUE(m.Deserialize({filled_basic_message, {}}, transport()));
+   EXPECT_EQ(m.v0()->foo, 0x44100166u);
+@@ -489,22 +517,26 @@ TEST_F(MessageTest, GoldenBasicTestMessage) {
+ TEST_F(MessageTest, GoldenMessageWithDataArray) {
+   test::msg::MessageWithDataArray m;
+ 
+-  std::vector<uint8_t> empty_array_message = {
++  std::vector<uint8_t> empty_array_message = ToNativeByteOrder(
++      {
+       0x18, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
++      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
++      {4, 4, 4, 4});
+   EXPECT_TRUE(m.Deserialize({empty_array_message, {}}, transport()));
+   auto empty_values = m.GetArrayView<uint64_t>(m.v0()->values);
+   EXPECT_EQ(empty_values.size(), 0u);
+ 
+-  std::vector<uint8_t> array_with_values_message = {
++  std::vector<uint8_t> array_with_values_message = ToNativeByteOrder(
++      {
+       0x18, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
+       0x11, 0x00, 0x00, 0x11, 0x11, 0x00, 0x00, 0x11, 0x47, 0x46, 0x45, 0x44,
+-      0x14, 0x13, 0x12, 0x11, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee};
++      0x14, 0x13, 0x12, 0x11, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee},
++      {4, 4, 4, 4, 4, 4, 8, 8, 8});
+   EXPECT_TRUE(m.Deserialize({array_with_values_message, {}}, transport()));
+   auto some_values = m.GetArrayView<uint64_t>(m.v0()->values);
+   EXPECT_EQ(some_values.size(), 3u);
+@@ -517,13 +549,15 @@ TEST_F(MessageTest, GoldenMessageWithMultipleVersions) {
+   using Msg = test::msg::MessageWithMultipleVersions;
+   Msg m;
+ 
+-  std::vector<uint8_t> empty_v1_message = {
++  std::vector<uint8_t> empty_v1_message = ToNativeByteOrder(
++      {
+       0x18, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x11, 0x11, 0x00, 0x00, 0x11,
+       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-  };
++  },
++      {4, 4, 4, 4, 8, 8});
+   EXPECT_TRUE(m.Deserialize({empty_v1_message, {}}, transport()));
+   EXPECT_EQ(m.v1()->c, 0x1100001111000011u);
+   EXPECT_EQ(m.v2(), nullptr);
+@@ -538,7 +572,7 @@ TEST_F(MessageTest, GoldenMessageWithDriverArrayAndExtraObject) {
+                                                  0x42425555};
+ 
+   ReceivedMessage as_received_data = {
+-      .data =
++      .data = ToNativeByteOrder(
+           {
+               0x18, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+               0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00,
+@@ -553,6 +587,8 @@ TEST_F(MessageTest, GoldenMessageWithDriverArrayAndExtraObject) {
+               0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x42,
+               0x42, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+           },
++          {4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 2, 2, 4, 2, 2,
++           4, 4, 2, 2, 2, 2, 4, 4, 2, 2, 2, 2, 4, 4, 2, 2, 2, 2}),
+       .handles =
+           {
+               0x5678,

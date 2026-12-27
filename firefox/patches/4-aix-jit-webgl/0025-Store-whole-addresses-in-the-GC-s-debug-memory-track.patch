@@ -1,0 +1,51 @@
+From dde305219287f840885b12c3f086196dd3153c85 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 15:17:27 -0600
+Subject: [PATCH] Store whole addresses in the GC's debug memory
+ tracker on AIX
+
+MemoryTracker::Key packs a pointer into 56 bits. Library data and the stack
+have 60-bit addresses on AIX, so debug builds stopped at start with
+"Assertion failure: this->ptr() == ptr". Use two words there. The check of the
+packed size stays for the other 64-bit platforms. Only debug builds have this
+code.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/gc/Scheduling.cpp | 2 +-
+ js/src/gc/Scheduling.h   | 6 +++++-
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/js/src/gc/Scheduling.cpp b/js/src/gc/Scheduling.cpp
+index 7b6d9f4455..6d0ec36014 100644
+--- a/js/src/gc/Scheduling.cpp
++++ b/js/src/gc/Scheduling.cpp
+@@ -856,7 +856,7 @@ void MemoryTracker::fixupAfterMovingGC() {
+ template <typename Ptr>
+ inline MemoryTracker::Key<Ptr>::Key(Ptr* ptr, MemoryUse use)
+     : ptr_(uint64_t(ptr)), use_(uint64_t(use)) {
+-#  ifdef JS_64BIT
++#  if defined(JS_64BIT) && !defined(_AIX)
+   static_assert(sizeof(Key) == 8,
+                 "MemoryTracker::Key should be packed into 8 bytes");
+ #  endif
+diff --git a/js/src/gc/Scheduling.h b/js/src/gc/Scheduling.h
+index 62fef4805e..a68546f987 100644
+--- a/js/src/gc/Scheduling.h
++++ b/js/src/gc/Scheduling.h
+@@ -862,7 +862,11 @@ class MemoryTracker {
+     MemoryUse use() const;
+ 
+    private:
+-#  ifdef JS_64BIT
++#  ifdef _AIX
++    // Addresses of library data and of the stack need 60 bits on AIX.
++    uintptr_t ptr_;
++    uintptr_t use_;
++#  elif defined(JS_64BIT)
+     // Pack this into a single word on 64 bit platforms.
+     uintptr_t ptr_ : 56;
+     uintptr_t use_ : 8;
+-- 
+2.51.2
+

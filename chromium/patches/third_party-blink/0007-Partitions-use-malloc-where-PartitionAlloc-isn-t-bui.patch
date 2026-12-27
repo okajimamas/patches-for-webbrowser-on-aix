@@ -1,0 +1,202 @@
+From 33f896d70352f6efe7402a493c47933ce269637b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:23:54 -0600
+Subject: [PATCH] Partitions: use malloc() where PartitionAlloc isn't built
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/platform/wtf/allocator/partitions.cc | 106 ++++++++++++++++++
+ renderer/platform/wtf/allocator/partitions.h  |  23 +++-
+ 2 files changed, 123 insertions(+), 6 deletions(-)
+
+diff --git a/renderer/platform/wtf/allocator/partitions.cc b/renderer/platform/wtf/allocator/partitions.cc
+index 8d54b592..3da002c4 100644
+--- a/renderer/platform/wtf/allocator/partitions.cc
++++ b/renderer/platform/wtf/allocator/partitions.cc
+@@ -53,6 +53,8 @@ namespace blink {
+ const char* const Partitions::kAllocatedObjectPoolName =
+     "partition_alloc/allocated_objects";
+ 
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
++
+ BASE_FEATURE(kBlinkUseLargeEmptySlotSpanRingForBufferRoot,
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+              base::FEATURE_ENABLED_BY_DEFAULT);
+@@ -472,4 +474,108 @@ void Partitions::AdjustPartitionsForBackground() {
+   }
+ }
+ 
++#else  // PA_BUILDFLAG(USE_PARTITION_ALLOC)
++
++// Everything is allocated with malloc().
++
++bool Partitions::initialized_ = false;
++PartitionRoot* Partitions::fast_malloc_root_ = nullptr;
++PartitionRoot* Partitions::array_buffer_root_ = nullptr;
++PartitionRoot* Partitions::buffer_root_ = nullptr;
++
++// static
++void Partitions::Initialize() {
++  static bool initialized = InitializeOnce();
++  DCHECK(initialized);
++}
++
++// static
++bool Partitions::InitializeOnce() {
++  static PartitionRoot root;
++  fast_malloc_root_ = &root;
++  buffer_root_ = &root;
++  initialized_ = true;
++  return initialized_;
++}
++
++// static
++void Partitions::InitializeArrayBufferPartition() {
++  CHECK(initialized_);
++  CHECK(!ArrayBufferPartitionInitialized());
++  array_buffer_root_ = buffer_root_;
++}
++
++// static
++void Partitions::StartMemoryReclaimer(
++    scoped_refptr<base::SequencedTaskRunner> task_runner) {}
++
++// static
++size_t Partitions::TotalSizeOfCommittedPages() {
++  return 0;
++}
++
++// static
++size_t Partitions::TotalActiveBytes() {
++  return 0;
++}
++
++// static
++void Partitions::DumpMemoryStats(bool is_light_dump,
++                                 partition_alloc::PartitionStatsDumper*) {}
++
++// static
++void* Partitions::BufferMalloc(size_t n, const char* type_name) {
++  return BufferPartition()->Alloc(n, type_name);
++}
++
++// static
++void* Partitions::BufferTryRealloc(void* p, size_t n, const char* type_name) {
++  return BufferPartition()->Realloc<partition_alloc::AllocFlags::kReturnNull>(
++      p, n, type_name);
++}
++
++// static
++void Partitions::BufferFree(void* p) {
++  BufferPartition()->Free(p);
++}
++
++// static
++void Partitions::BufferFreeWithSize(void* p, size_t size) {
++  BufferPartition()->FreeWithSize(p, size);
++}
++
++// static
++size_t Partitions::BufferPotentialCapacity(size_t n) {
++  return BufferPartition()->AllocationCapacityFromRequestedSize(n);
++}
++
++// static
++void* Partitions::FastMalloc(size_t n, const char* type_name) {
++  return FastMallocPartition()->Alloc(n, type_name);
++}
++
++// static
++void* Partitions::FastZeroedMalloc(size_t n, const char* type_name) {
++  return FastMallocPartition()->Alloc<partition_alloc::AllocFlags::kZeroFill>(
++      n, type_name);
++}
++
++// static
++void Partitions::FastFree(void* p) {
++  FastMallocPartition()->Free(p);
++}
++
++// static
++void Partitions::HandleOutOfMemory(size_t size) {
++  base::TerminateBecauseOutOfMemory(size);
++}
++
++// static
++void Partitions::AdjustPartitionsForForeground() {}
++
++// static
++void Partitions::AdjustPartitionsForBackground() {}
++
++#endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC)
++
+ }  // namespace blink
+diff --git a/renderer/platform/wtf/allocator/partitions.h b/renderer/platform/wtf/allocator/partitions.h
+index 014cf0ab..0030fce6 100644
+--- a/renderer/platform/wtf/allocator/partitions.h
++++ b/renderer/platform/wtf/allocator/partitions.h
+@@ -34,15 +34,26 @@
+ #include "base/check.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/numerics/checked_math.h"
++#include "partition_alloc/buildflags.h"
+ #include "partition_alloc/partition_alloc_forward.h"
+ #include "third_party/blink/renderer/platform/wtf/wtf_export.h"
+ 
++#if !PA_BUILDFLAG(USE_PARTITION_ALLOC)
++#include "base/allocator/malloc_partition.h"
++#endif
++
+ namespace base {
+ class SequencedTaskRunner;
+ }
+ 
+ namespace blink {
+ 
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
++using PartitionRoot = partition_alloc::PartitionRoot;
++#else
++using PartitionRoot = base::allocator::MallocPartition;
++#endif
++
+ class WTF_EXPORT Partitions {
+  public:
+   // Name of allocator used by tracing for marking sub-allocations while take
+@@ -62,13 +73,13 @@ class WTF_EXPORT Partitions {
+     return array_buffer_root_ != nullptr;
+   }
+ 
+-  ALWAYS_INLINE static partition_alloc::PartitionRoot* ArrayBufferPartition() {
++  ALWAYS_INLINE static PartitionRoot* ArrayBufferPartition() {
+     DCHECK(initialized_);
+     DCHECK(ArrayBufferPartitionInitialized());
+     return array_buffer_root_;
+   }
+ 
+-  ALWAYS_INLINE static partition_alloc::PartitionRoot* BufferPartition() {
++  ALWAYS_INLINE static PartitionRoot* BufferPartition() {
+     DCHECK(initialized_);
+     return buffer_root_;
+   }
+@@ -103,7 +114,7 @@ class WTF_EXPORT Partitions {
+   static void AdjustPartitionsForBackground();
+ 
+  private:
+-  ALWAYS_INLINE static partition_alloc::PartitionRoot* FastMallocPartition() {
++  ALWAYS_INLINE static PartitionRoot* FastMallocPartition() {
+     DCHECK(initialized_);
+     return fast_malloc_root_;
+   }
+@@ -112,9 +123,9 @@ class WTF_EXPORT Partitions {
+ 
+   static bool initialized_;
+   // See Allocator.md for a description of these partitions.
+-  static partition_alloc::PartitionRoot* fast_malloc_root_;
+-  static partition_alloc::PartitionRoot* array_buffer_root_;
+-  static partition_alloc::PartitionRoot* buffer_root_;
++  static PartitionRoot* fast_malloc_root_;
++  static PartitionRoot* array_buffer_root_;
++  static PartitionRoot* buffer_root_;
+ };
+ 
+ }  // namespace blink

@@ -1,0 +1,62 @@
+From 24fc2e4f396334f2c3667c92bde7aa2cb8f89081 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 12:31:57 -0600
+Subject: [PATCH] [asm.js] Use the byte order of typed arrays for the memory of
+ asm.js
+
+asm.js code shares its memory with typed arrays, but its loads and stores had
+the byte order of the host.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/wasm/turboshaft-graph-interface.cc | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/src/wasm/turboshaft-graph-interface.cc b/src/wasm/turboshaft-graph-interface.cc
+index a8c22d6..8647e3f 100644
+--- a/src/wasm/turboshaft-graph-interface.cc
++++ b/src/wasm/turboshaft-graph-interface.cc
+@@ -8627,6 +8627,16 @@ class TurboshaftGraphBuildingInterface
+     __ Unreachable();
+   }
+ 
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++  // The memory of asm.js is also used through typed arrays, so it has their
++  // byte order.
++  static wasm::ValueType AsmjsValueType(MemoryRepresentation repr) {
++    return repr == MemoryRepresentation::Float32()   ? wasm::kWasmF32
++           : repr == MemoryRepresentation::Float64() ? wasm::kWasmF64
++                                                     : wasm::kWasmI32;
++  }
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
++
+   void AsmjsStoreMem(V<Word32> index, OpIndex value,
+                      MemoryRepresentation repr) {
+     // Since asmjs does not support unaligned accesses, we can bounds-check
+@@ -8637,6 +8647,10 @@ class TurboshaftGraphBuildingInterface
+     // and since we disallow such memories, we can use unsigned extension.
+     V<WordPtr> index_ptr = __ ChangeUint32ToUintPtr(index);
+     IF (LIKELY(__ UintPtrLessThan(index_ptr, MemSize(0)))) {
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++      value = BuildChangeEndiannessStore(
++          value, repr.ToMachineType().representation(), AsmjsValueType(repr));
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
+       __ Store(MemStart(0), index_ptr, value, StoreOp::Kind::RawAligned(), repr,
+                compiler::kNoWriteBarrier, 0);
+     }
+@@ -8653,8 +8667,13 @@ class TurboshaftGraphBuildingInterface
+     // and since we disallow such memories, we can use unsigned extension.
+     V<WordPtr> index_ptr = __ ChangeUint32ToUintPtr(index);
+     IF (LIKELY(__ UintPtrLessThan(index_ptr, MemSize(0)))) {
+-      __ SetVariable(result, __ Load(MemStart(0), index_ptr,
+-                                     LoadOp::Kind::RawAligned(), repr));
++      OpIndex value =
++          __ Load(MemStart(0), index_ptr, LoadOp::Kind::RawAligned(), repr);
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++      value = BuildChangeEndiannessLoad(value, repr.ToMachineType(),
++                                        AsmjsValueType(repr));
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
++      __ SetVariable(result, value);
+     } ELSE {
+       switch (repr) {
+         case MemoryRepresentation::Int8():

@@ -1,0 +1,29 @@
+From 8ec9fc21d485a918cfa93b6c666f6dacf14d4a4b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:28 -0600
+Subject: [PATCH] Do not expect sandbox support for printing on AIX
+
+There is no sandbox, so the compositor has no font service to ask.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ services/print_compositor/print_compositor_impl.cc | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/services/print_compositor/print_compositor_impl.cc b/services/print_compositor/print_compositor_impl.cc
+index 13f8478c..c14833fc 100644
+--- a/services/print_compositor/print_compositor_impl.cc
++++ b/services/print_compositor/print_compositor_impl.cc
+@@ -134,8 +134,11 @@ PrintCompositorImpl::PrintCompositorImpl(
+ 
+ #if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_ANDROID)
+   content::UtilityThread::Get()->EnsureBlinkInitializedWithSandboxSupport();
+-  // Check that we have sandbox support on this platform.
++#if !BUILDFLAG(IS_AIX)
++  // Check that we have sandbox support on this platform. AIX has no sandbox:
++  // fonts are read directly there.
+   DCHECK(blink::Platform::Current()->GetSandboxSupport());
++#endif
+ #else
+   content::UtilityThread::Get()->EnsureBlinkInitialized();
+ #endif

@@ -1,0 +1,53 @@
+From f6dec681ba2457db17f2206779a8a0d16b1c38d0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 19:10:05 -0600
+Subject: [PATCH] QUIC: read the ChaCha20 counter as little endian
+
+RFC 9001 (5.4.4) uses the first four bytes of the sample as a little-endian counter. In host order the header protection was wrong on big endian: all handshake packets were dropped and connections timed out after four seconds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/quiche/quic/core/crypto/chacha_base_decrypter.cc | 9 ++++++---
+ .../src/quiche/quic/core/crypto/chacha_base_encrypter.cc | 9 ++++++---
+ 2 files changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_decrypter.cc b/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_decrypter.cc
+index d24bbc2..d547f48 100644
+--- a/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_decrypter.cc
++++ b/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_decrypter.cc
+@@ -32,9 +32,12 @@ std::string ChaChaBaseDecrypter::GenerateHeaderProtectionMask(
+     return std::string();
+   }
+   const uint8_t* nonce = reinterpret_cast<const uint8_t*>(sample.data()) + 4;
+-  uint32_t counter;
+-  QuicDataReader(sample.data(), 4, quiche::HOST_BYTE_ORDER)
+-      .ReadUInt32(&counter);
++  // RFC 9001, 5.4.4: the first 4 bytes are the counter in little endian, on any
++  // host.
++  uint32_t counter = 0;
++  for (int i = 3; i >= 0; --i) {
++    counter = (counter << 8) | static_cast<uint8_t>(sample[i]);
++  }
+   const uint8_t zeroes[] = {0, 0, 0, 0, 0};
+   std::string out(ABSL_ARRAYSIZE(zeroes), 0);
+   CRYPTO_chacha_20(reinterpret_cast<uint8_t*>(const_cast<char*>(out.data())),
+diff --git a/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_encrypter.cc b/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_encrypter.cc
+index 68274da..eb7bece 100644
+--- a/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_encrypter.cc
++++ b/third_party/quiche/src/quiche/quic/core/crypto/chacha_base_encrypter.cc
+@@ -30,9 +30,12 @@ std::string ChaChaBaseEncrypter::GenerateHeaderProtectionMask(
+     return std::string();
+   }
+   const uint8_t* nonce = reinterpret_cast<const uint8_t*>(sample.data()) + 4;
+-  uint32_t counter;
+-  QuicDataReader(sample.data(), 4, quiche::HOST_BYTE_ORDER)
+-      .ReadUInt32(&counter);
++  // RFC 9001, 5.4.4: the first 4 bytes are the counter in little endian, on any
++  // host.
++  uint32_t counter = 0;
++  for (int i = 3; i >= 0; --i) {
++    counter = (counter << 8) | static_cast<uint8_t>(sample[i]);
++  }
+   const uint8_t zeroes[] = {0, 0, 0, 0, 0};
+   std::string out(ABSL_ARRAYSIZE(zeroes), 0);
+   CRYPTO_chacha_20(reinterpret_cast<uint8_t*>(const_cast<char*>(out.data())),

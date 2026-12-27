@@ -1,0 +1,32 @@
+From 3a4a3b6f0599d089bdc7380f04d4581fe5ed8756 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: shared memory images for X11
+
+There is no IPC_INFO, and a segment can't be attached by its id after IPC_RMID.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/x/x11_shm_image_pool.cc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/base/x/x11_shm_image_pool.cc b/base/x/x11_shm_image_pool.cc
+index 8e418ac..3f254f1 100644
+--- a/base/x/x11_shm_image_pool.cc
++++ b/base/x/x11_shm_image_pool.cc
+@@ -44,10 +44,15 @@ constexpr float kShmResizeShrinkThreshold =
+     1.0f / (kShmResizeThreshold * kShmResizeThreshold);
+ 
+ std::size_t MaxShmSegmentSizeImpl() {
++#if BUILDFLAG(IS_AIX)
++  // There is no IPC_INFO. The limit for 64-bit programs is far above this.
++  return std::size_t{1} << 30;
++#else
+   struct shminfo info;
+   if (shmctl(0, IPC_INFO, reinterpret_cast<struct shmid_ds*>(&info)) == -1)
+     return 0;
+   return info.shmmax;
++#endif
+ }
+ 
+ std::size_t MaxShmSegmentSize() {

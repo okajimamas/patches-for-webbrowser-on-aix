@@ -1,0 +1,46 @@
+diff --git a/gdk/gdkconfig.h.meson b/gdk/gdkconfig.h.meson
+index 7db19e0..e3b702e 100644
+--- a/gdk/gdkconfig.h.meson
++++ b/gdk/gdkconfig.h.meson
+@@ -7,6 +7,12 @@
+ 
+ #include <glib.h>
+ 
++#ifdef _AIX
++/* <sys/timer.h>, which <pthread.h> includes, defines this as a macro, but it is
++ * used as a parameter name throughout the GTK headers. */
++#undef func_data
++#endif
++
+ G_BEGIN_DECLS
+ 
+ 
+diff --git a/gdk/meson.build b/gdk/meson.build
+index 297c38c..d2c3d9f 100644
+--- a/gdk/meson.build
++++ b/gdk/meson.build
+@@ -281,6 +281,16 @@ endif
+ 
+ gdk_link_args = common_ldflags
+ 
++# The AIX linker does not export symbols from archives, so link_whole has no
++# effect there. Link the objects of the backends instead.
++gdk_backend_objects = []
++if host_machine.system() == 'aix'
++  foreach backend_lib : gdk_backends
++    gdk_backend_objects += backend_lib.extract_all_objects(recursive: true)
++  endforeach
++  gdk_backends = []
++endif
++
+ # Somehow gdk_win32_display_manager_get_type is not being exported as it
+ # seems that it was optimized out by the MSVC linker.  Force-export it here.
+ if cc.get_id() == 'msvc'
+@@ -297,6 +307,7 @@ libgdk = library('gdk-3',
+                    '-DGDK_COMPILATION',
+                    '-DG_LOG_DOMAIN="Gdk"',
+                  ] + common_cflags,
++                 objects: gdk_backend_objects,
+                  link_whole: gdk_backends,
+                  link_args: gdk_link_args,
+                  darwin_versions : gtk_osxversions,

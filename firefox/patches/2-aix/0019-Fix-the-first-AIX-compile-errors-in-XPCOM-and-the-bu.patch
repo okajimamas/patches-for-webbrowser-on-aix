@@ -1,0 +1,83 @@
+From 6e5d9c5d565e53b97b4a98b450d74a3e8fea210a Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 17:50:07 -0600
+Subject: [PATCH] Fix the first AIX compile errors in XPCOM and the
+ bundled ATK headers
+
+Get the path of the executable with loadquery(), use posix_madvise(), and undo
+a system macro that clashes with a parameter name.
+
+Not verified yet when committed: this is part of the first full build.
+---
+ other-licenses/atk-1.0/atk/atkutil.h |  5 +++++
+ xpcom/build/BinaryPath.h             | 17 +++++++++++++++++
+ xpcom/glue/MemUtils.cpp              |  2 +-
+ 3 files changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/other-licenses/atk-1.0/atk/atkutil.h b/other-licenses/atk-1.0/atk/atkutil.h
+index 728a10685d..f8a0debddc 100644
+--- a/other-licenses/atk-1.0/atk/atkutil.h
++++ b/other-licenses/atk-1.0/atk/atkutil.h
+@@ -22,6 +22,11 @@
+ 
+ #include <atk/atkobject.h>
+ 
++#ifdef _AIX
++/* <sys/timer.h>, which <pthread.h> includes, defines this as a macro. */
++#undef func_data
++#endif
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif /* __cplusplus */
+diff --git a/xpcom/build/BinaryPath.h b/xpcom/build/BinaryPath.h
+index 2c8d78f024..8e3f455277 100644
+--- a/xpcom/build/BinaryPath.h
++++ b/xpcom/build/BinaryPath.h
+@@ -19,6 +19,10 @@
+     defined(__FreeBSD_kernel__) || defined(__NetBSD__) || defined(__OpenBSD__)
+ #  include <sys/sysctl.h>
+ #endif
++#if defined(XP_AIX)
++#  include <stdlib.h>
++#  include <sys/ldr.h>
++#endif
+ #if defined(__OpenBSD__)
+ #  include <sys/stat.h>
+ #endif
+@@ -172,6 +176,19 @@ class BinaryPath {
+     return NS_OK;
+   }
+ 
++#elif defined(XP_AIX)
++  static nsresult Get(char aResult[MAXPATHLEN]) {
++    // The first entry is the main executable, with the path passed to exec().
++    // Unlike on Linux, /proc/self/object/a.out is not a symbolic link.
++    alignas(struct ld_info) char buffer[64 * 1024];
++    if (loadquery(L_GETINFO, buffer, sizeof(buffer)) == -1) {
++      return NS_ERROR_FAILURE;
++    }
++    const char* path =
++        reinterpret_cast<const struct ld_info*>(buffer)->ldinfo_filename;
++    return realpath(path, aResult) ? NS_OK : NS_ERROR_FAILURE;
++  }
++
+ #elif defined(__FreeBSD__) || defined(__DragonFly__) || \
+     defined(__FreeBSD_kernel__) || defined(__NetBSD__)
+   static nsresult Get(char aResult[MAXPATHLEN]) {
+diff --git a/xpcom/glue/MemUtils.cpp b/xpcom/glue/MemUtils.cpp
+index e0d5df581b..bc8841878d 100644
+--- a/xpcom/glue/MemUtils.cpp
++++ b/xpcom/glue/MemUtils.cpp
+@@ -41,7 +41,7 @@ void mozilla::PrefetchMemory(uint8_t* aStart, size_t aNumBytes) {
+     return;
+   }
+ 
+-#if defined(XP_SOLARIS)
++#if defined(XP_SOLARIS) || defined(XP_AIX)
+   posix_madvise(aStart, aNumBytes, POSIX_MADV_WILLNEED);
+ #elif defined(XP_UNIX)
+   madvise(aStart, aNumBytes, MADV_WILLNEED);
+-- 
+2.51.2
+

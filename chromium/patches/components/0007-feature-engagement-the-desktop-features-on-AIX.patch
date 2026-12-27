@@ -1,0 +1,226 @@
+From 4cc6aff0f6d32b2e42225350b0f07b1d501a9fdf Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 22:56:10 -0600
+Subject: [PATCH] feature_engagement: the desktop features on AIX
+
+autofill uses them without a platform check.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ feature_engagement/public/event_constants.cc        |  2 +-
+ feature_engagement/public/event_constants.h         |  2 +-
+ feature_engagement/public/feature_configurations.cc |  6 +++---
+ feature_engagement/public/feature_constants.cc      |  6 +++---
+ feature_engagement/public/feature_constants.h       |  6 +++---
+ feature_engagement/public/feature_list.cc           |  6 +++---
+ feature_engagement/public/feature_list.h            | 12 ++++++------
+ 7 files changed, 20 insertions(+), 20 deletions(-)
+
+diff --git a/feature_engagement/public/event_constants.cc b/feature_engagement/public/event_constants.cc
+index b468e5fe..00b66276 100644
+--- a/feature_engagement/public/event_constants.cc
++++ b/feature_engagement/public/event_constants.cc
+@@ -10,7 +10,7 @@ namespace feature_engagement {
+ 
+ namespace events {
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ const char kNewTabOpened[] = "new_tab_opened";
+ const char kSixthTabOpened[] = "sixth_tab_opened";
+diff --git a/feature_engagement/public/event_constants.h b/feature_engagement/public/event_constants.h
+index 12334d14..11d88861 100644
+--- a/feature_engagement/public/event_constants.h
++++ b/feature_engagement/public/event_constants.h
+@@ -13,7 +13,7 @@ namespace feature_engagement {
+ namespace events {
+ 
+ // Desktop
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ // The user has explicitly opened a new tab via an entry point from inside of
+ // Chrome.
+diff --git a/feature_engagement/public/feature_configurations.cc b/feature_engagement/public/feature_configurations.cc
+index 022f7121..fb0948cc 100644
+--- a/feature_engagement/public/feature_configurations.cc
++++ b/feature_engagement/public/feature_configurations.cc
+@@ -100,7 +100,7 @@ std::optional<FeatureConfig> CreateNewUserGestureInProductHelpConfig(
+ 
+ std::optional<FeatureConfig> GetClientSideFeatureConfig(
+     const base::Feature* feature) {
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_WIN)
+ 
+   // The IPH bubble for link capturing has a trigger set to ANY so that it
+   // always shows up. The per app specific guardrails are independently stored
+@@ -118,7 +118,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
+   }
+ 
+ #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS)
+   if (kIPHPasswordsManagementBubbleAfterSaveFeature.name == feature->name) {
+     FeatureConfig config;
+@@ -2064,7 +2064,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
+   }
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+ 
+   if (kIPHAutofillCreditCardBenefitFeature.name == feature->name) {
+diff --git a/feature_engagement/public/feature_constants.cc b/feature_engagement/public/feature_constants.cc
+index 5e0c856f..d1fb2652 100644
+--- a/feature_engagement/public/feature_constants.cc
++++ b/feature_engagement/public/feature_constants.cc
+@@ -31,7 +31,7 @@ bool IsOnDeviceStorageEnabled() {
+ #endif
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ BASE_FEATURE(kEsbDownloadRowPromoFeature,
+@@ -886,7 +886,7 @@ BASE_FEATURE(kIPHiOSActiveDaysTrackingFeature,
+ 
+ #endif  // BUILDFLAG(IS_IOS)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+ BASE_FEATURE(kIPHAutofillBnplAffirmOrZipSuggestionFeature,
+              "IPH_AutofillBnplAffirmOrZipSuggestion",
+@@ -954,7 +954,7 @@ BASE_FEATURE(kIPHLauncherSearchHelpUiFeature,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ #endif
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ // This can be enabled by default, as the DesktopPWAsLinkCapturing
+ // flag is needed for the IPH linked to this feature to work, and
+ // use-cases to show the IPH are guarded by that flag.
+diff --git a/feature_engagement/public/feature_constants.h b/feature_engagement/public/feature_constants.h
+index 7a8d2558..b14b706e 100644
+--- a/feature_engagement/public/feature_constants.h
++++ b/feature_engagement/public/feature_constants.h
+@@ -30,7 +30,7 @@ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHDemoMode);
+ // A feature to ensure all arrays can contain at least one feature.
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHDummyFeature);
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kEsbDownloadRowPromoFeature);
+@@ -404,7 +404,7 @@ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHiOSActiveDaysTrackingFeature);
+ 
+ #endif  // BUILDFLAG(IS_IOS)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHAutofillBnplAffirmOrZipSuggestionFeature);
+ FEATURE_CONSTANTS_DECLARE_FEATURE(
+@@ -437,7 +437,7 @@ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHGoogleOneOfferNotificationFeature);
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHLauncherSearchHelpUiFeature);
+ #endif
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHDesktopPWAsLinkCapturingLaunch);
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHDesktopPWAsLinkCapturingLaunchAppInTab);
+ FEATURE_CONSTANTS_DECLARE_FEATURE(kIPHSignInBenefitsFeature);
+diff --git a/feature_engagement/public/feature_list.cc b/feature_engagement/public/feature_list.cc
+index d1047172..6116f112 100644
+--- a/feature_engagement/public/feature_list.cc
++++ b/feature_engagement/public/feature_list.cc
+@@ -211,7 +211,7 @@ const base::Feature* const kAllFeatures[] = {
+     &kIPHiOSGeminiImageRemixFeature,
+     &kIPHiOSPinMostVisitedSiteFeature,
+ #endif  // BUILDFLAG(IS_IOS)
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+     &kEsbDownloadRowPromoFeature,
+@@ -290,7 +290,7 @@ const base::Feature* const kAllFeatures[] = {
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) ||
+         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+     &kIPHAutofillAiOptInFeature,
+     &kIPHAutofillAiValuablesFeature,
+@@ -317,7 +317,7 @@ const base::Feature* const kAllFeatures[] = {
+     &kIPHLauncherSearchHelpUiFeature,
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+     &kIPHDesktopPWAsLinkCapturingLaunch,
+     &kIPHDesktopPWAsLinkCapturingLaunchAppInTab,
+     &kIPHSignInBenefitsFeature,
+diff --git a/feature_engagement/public/feature_list.h b/feature_engagement/public/feature_list.h
+index 67c7f37d..cf199106 100644
+--- a/feature_engagement/public/feature_list.h
++++ b/feature_engagement/public/feature_list.h
+@@ -371,7 +371,7 @@ DEFINE_VARIATION_PARAM(kIPHiOSPinMostVisitedSiteFeature,
+                        "IPH_iOSPinMostVisitedSiteFeature");
+ #endif  // BUILDFLAG(IS_IOS)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ DEFINE_VARIATION_PARAM(kEsbDownloadRowPromoFeature, "EsbDownloadRowPromo");
+@@ -498,7 +498,7 @@ DEFINE_VARIATION_PARAM(kIPHTabGroupsSharedTabFeedbackFeature,
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) ||
+         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+ DEFINE_VARIATION_PARAM(kIPHAutofillAiOptInFeature, "IPH_AutofillAiOptIn");
+ DEFINE_VARIATION_PARAM(kIPHAutofillAiValuablesFeature,
+@@ -540,7 +540,7 @@ DEFINE_VARIATION_PARAM(kIPHLauncherSearchHelpUiFeature,
+                        "IPH_LauncherSearchHelpUi");
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ DEFINE_VARIATION_PARAM(kIPHDesktopPWAsLinkCapturingLaunch,
+                        "IPH_DesktopPWAsLinkCapturingLaunch");
+ DEFINE_VARIATION_PARAM(kIPHDesktopPWAsLinkCapturingLaunchAppInTab,
+@@ -750,7 +750,7 @@ inline constexpr flags_ui::FeatureEntry::FeatureVariation
+         VARIATION_ENTRY(kIPHiOSGeminiFullscreenPromoFeature),
+         VARIATION_ENTRY(kIPHiOSGeminiImageRemixFeature),
+         VARIATION_ENTRY(kIPHiOSPinMostVisitedSiteFeature),
+-#elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+         VARIATION_ENTRY(kIPHBatterySaverModeFeature),
+         VARIATION_ENTRY(kIPHCompanionSidePanelFeature),
+@@ -816,7 +816,7 @@ inline constexpr flags_ui::FeatureEntry::FeatureVariation
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+         VARIATION_ENTRY(kIPHAutofillAiOptInFeature),
+         VARIATION_ENTRY(kIPHAutofillAiValuablesFeature),
+@@ -841,7 +841,7 @@ inline constexpr flags_ui::FeatureEntry::FeatureVariation
+         VARIATION_ENTRY(kIPHLauncherSearchHelpUiFeature),
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+         VARIATION_ENTRY(kIPHDesktopPWAsLinkCapturingLaunch),
+         VARIATION_ENTRY(kIPHDesktopPWAsLinkCapturingLaunchAppInTab),
+         VARIATION_ENTRY(kIPHSignInBenefitsFeature),

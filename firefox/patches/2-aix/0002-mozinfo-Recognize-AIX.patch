@@ -1,0 +1,27 @@
+From 9a1a7c9ffb6cb892fde45ab33bc5965362851867 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:20:59 -0600
+Subject: [PATCH] mozinfo: Recognize AIX
+
+---
+ testing/mozbase/mozinfo/mozinfo/mozinfo.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/testing/mozbase/mozinfo/mozinfo/mozinfo.py b/testing/mozbase/mozinfo/mozinfo/mozinfo.py
+index 795b661e81..939e1cc342 100755
+--- a/testing/mozbase/mozinfo/mozinfo/mozinfo.py
++++ b/testing/mozbase/mozinfo/mozinfo/mozinfo.py
+@@ -104,6 +104,10 @@ elif system == "Darwin":
+     versionNums = release.split(".")[:2]
+     os_version = f"{versionNums[0]}.{versionNums[1].ljust(2, '0')}"
+     info["os"] = "mac"
++elif system == "AIX":
++    info["os"] = "unix"  # community builds
++    # uname reports the major version as "version" and the minor as "release".
++    os_version = version = f"{platform.version()}.{platform.release()}"
+ elif sys.platform in ("solaris", "sunos5"):
+     info["os"] = "unix"  # community builds
+     os_version = version = sys.platform
+-- 
+2.51.2
+

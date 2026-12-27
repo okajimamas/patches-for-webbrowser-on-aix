@@ -1,0 +1,25 @@
+From cebeee082a77106eb0c723e31e6df2c9c7226c20 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:14:00 -0600
+Subject: [PATCH] AIX: keep all members of Rust test libraries
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ rust/rust_static_library.gni | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/rust/rust_static_library.gni b/rust/rust_static_library.gni
+index 7291d59..d941f9c 100644
+--- a/rust/rust_static_library.gni
++++ b/rust/rust_static_library.gni
+@@ -207,7 +207,9 @@ template("rust_static_library") {
+ 
+       _rlib_path = "${_output_dir}/lib${_crate_name}.rlib"
+       if (current_os == "aix") {
+-        # The AIX linker does not implement an option for this.
++        # The AIX linker looks at all members of an archive. This stops it from
++        # dropping those that seem unused.
++        ldflags = [ "-Wl,-bkeepfile:${_rlib_path}" ]
+       } else if (is_win) {
+         ldflags = [ "/WHOLEARCHIVE:${_rlib_path}" ]
+       } else {

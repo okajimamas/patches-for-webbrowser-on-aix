@@ -1,0 +1,2175 @@
+From 50c98ffe727e63bd164b47757e39e0ef1712b7a0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 07:01:04 +0000
+Subject: [PATCH] Store typed array elements in little-endian order on
+ big-endian hosts
+
+The byte order of typed array elements is implementation-defined, but wasm
+memory is always little-endian, and Emscripten's glue code accesses it through
+typed arrays. With big-endian typed arrays almost no Emscripten program works.
+A lot of other content assumes little-endian typed arrays, too, for example
+asm.js programs and pages which fill ImageData through a Uint32Array.
+
+Convert elements when they are loaded from or stored to memory, both in C++
+(vm/TypedArrayElement.h) and in the PPC64 JIT, where byte-reversed loads and
+stores make this free in most cases. JS::SwapTypedArrayElementsInPlace is for
+embedders which access the elements directly. This also makes memory.atomic.wait
+compare against the right value.
+
+In addition, fix two problems of the PPC64 big-endian atomics:
+- The 16-bit atomics byte-reverse values with a temp register that Ion didn't
+  allocate.
+- 32- and 64-bit compare-exchange byte-reversed the replacement value in place,
+  which broke the comparison if the expected value used the same register.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/public/experimental/TypedData.h        |  57 +++++
+ js/src/builtin/AtomicsObject.cpp          |  24 +-
+ js/src/ctypes/CTypes.cpp                  |   3 +
+ js/src/jit/CodeGenerator.cpp              |  54 +++--
+ js/src/jit/MacroAssembler.cpp             |  76 +++++-
+ js/src/jit/MacroAssembler.h               |  22 ++
+ js/src/jit/VMFunctions.cpp                |  38 ++-
+ js/src/jit/ppc64/CodeGenerator-ppc64.cpp  |  56 ++++-
+ js/src/jit/ppc64/Lowering-ppc64.cpp       |  28 ++-
+ js/src/jit/ppc64/MacroAssembler-ppc64.cpp | 275 ++++++++++------------
+ js/src/jit/ppc64/MacroAssembler-ppc64.h   | 172 ++++++++++++++
+ js/src/vm/StructuredClone.cpp             |  16 +-
+ js/src/vm/TypedArrayElement.h             | 208 ++++++++++++++++
+ js/src/vm/TypedArrayObject-inl.h          |  14 +-
+ js/src/vm/TypedArrayObject.cpp            |  38 +--
+ js/xpconnect/src/XPCConvert.cpp           |   2 +
+ 16 files changed, 849 insertions(+), 234 deletions(-)
+ create mode 100644 js/src/vm/TypedArrayElement.h
+
+diff --git a/js/public/experimental/TypedData.h b/js/public/experimental/TypedData.h
+index e4cdc8c5da..641d5a37ef 100644
+--- a/js/public/experimental/TypedData.h
++++ b/js/public/experimental/TypedData.h
+@@ -11,10 +11,13 @@
+ #define js_experimental_TypedData_h
+ 
+ #include "mozilla/Assertions.h"  // MOZ_ASSERT, MOZ_CRASH
++#include "mozilla/EndianUtils.h"  // mozilla::NativeEndian
+ #include "mozilla/Span.h"
+ 
++#include <bit>       // std::endian
+ #include <stddef.h>  // size_t
+ #include <stdint.h>  // {,u}int8_t, {,u}int16_t, {,u}int32_t
++#include <type_traits>
+ 
+ #include "jstypes.h"  // JS_PUBLIC_API
+ 
+@@ -30,6 +33,60 @@ namespace JS {
+ 
+ class JS_PUBLIC_API AutoRequireNoGC;
+ 
++/**
++ * True if the elements of typed arrays with element type |T| aren't stored in
++ * host byte order.
++ *
++ * Typed array elements are little-endian on all hosts, because web content
++ * relies on that, for example to access (always little-endian) wasm memory. On
++ * big-endian hosts, the pointers returned by the functions in this file point
++ * to byte-swapped elements therefore, unless the elements are single bytes.
++ */
++template <typename T>
++inline constexpr bool TypedArrayElementIsSwapped =
++    std::endian::native == std::endian::big && sizeof(T) > 1;
++
++/**
++ * Convert |length| typed array elements at |data| from host byte order to typed
++ * array order, or the other way round. Does nothing on little-endian hosts.
++ */
++template <typename T>
++inline void SwapTypedArrayElementsInPlace(T* data, size_t length) {
++  if constexpr (TypedArrayElementIsSwapped<T>) {
++    static_assert(sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8);
++    using Bits = std::conditional_t<
++        sizeof(T) == 2, uint16_t,
++        std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>>;
++    mozilla::NativeEndian::swapToLittleEndianInPlace(
++        reinterpret_cast<Bits*>(data), length);
++  }
++}
++
++/**
++ * The same for |byteLength| bytes of elements with a size only known at
++ * runtime.
++ */
++inline void SwapTypedArrayElementsInPlace(void* data, size_t byteLength,
++                                          size_t elementSize) {
++  switch (elementSize) {
++    case 2:
++      SwapTypedArrayElementsInPlace(static_cast<uint16_t*>(data),
++                                    byteLength / 2);
++      break;
++    case 4:
++      SwapTypedArrayElementsInPlace(static_cast<uint32_t*>(data),
++                                    byteLength / 4);
++      break;
++    case 8:
++      SwapTypedArrayElementsInPlace(static_cast<uint64_t*>(data),
++                                    byteLength / 8);
++      break;
++    default:
++      MOZ_ASSERT(elementSize == 1);
++      break;
++  }
++}
++
+ }  // namespace JS
+ 
+ // JS_FOR_EACH_TYPED_ARRAY(MACRO) expands MACRO once for each specific
+diff --git a/js/src/builtin/AtomicsObject.cpp b/js/src/builtin/AtomicsObject.cpp
+index 2460192e44..fe37bf7491 100644
+--- a/js/src/builtin/AtomicsObject.cpp
++++ b/js/src/builtin/AtomicsObject.cpp
+@@ -29,6 +29,7 @@
+ #include "vm/GlobalObject.h"
+ #include "vm/HelperThreads.h"                 // AutoLockHelperThreadState
+ #include "vm/OffThreadPromiseRuntimeState.h"  // OffthreadPromiseTask
++#include "vm/TypedArrayElement.h"
+ #include "vm/TypedArrayObject.h"
+ 
+ #include "vm/Compartment-inl.h"
+@@ -358,8 +359,7 @@ static bool atomics_compareExchange(JSContext* cx, unsigned argc, Value* vp) {
+           return false;
+         }
+ 
+-        oldval =
+-            jit::AtomicOperations::compareExchangeSeqCst(addr, oldval, newval);
++        oldval = TypedArrayAtomics::compareExchangeSeqCst(addr, oldval, newval);
+ 
+         JS_TRY_OR_RETURN_FALSE(cx, ops.storeResult(cx, oldval, args.rval()));
+         return true;
+@@ -384,7 +384,7 @@ static bool atomics_load(JSContext* cx, unsigned argc, Value* vp) {
+           return false;
+         }
+ 
+-        T v = jit::AtomicOperations::loadSeqCst(addr);
++        T v = TypedArrayAtomics::loadSeqCst(addr);
+ 
+         JS_TRY_OR_RETURN_FALSE(cx, ops.storeResult(cx, v, args.rval()));
+         return true;
+@@ -415,7 +415,7 @@ static bool atomics_store(JSContext* cx, unsigned argc, Value* vp) {
+           return false;
+         }
+ 
+-        jit::AtomicOperations::storeSeqCst(addr, v);
++        TypedArrayAtomics::storeSeqCst(addr, v);
+         return true;
+       });
+ }
+@@ -457,7 +457,7 @@ static bool atomics_exchange(JSContext* cx, unsigned argc, Value* vp) {
+   CallArgs args = CallArgsFromVp(argc, vp);
+ 
+   return AtomicReadModifyWrite(cx, args, [](auto addr, auto val) {
+-    return jit::AtomicOperations::exchangeSeqCst(addr, val);
++    return TypedArrayAtomics::exchangeSeqCst(addr, val);
+   });
+ }
+ 
+@@ -467,7 +467,7 @@ static bool atomics_add(JSContext* cx, unsigned argc, Value* vp) {
+   CallArgs args = CallArgsFromVp(argc, vp);
+ 
+   return AtomicReadModifyWrite(cx, args, [](auto addr, auto val) {
+-    return jit::AtomicOperations::fetchAddSeqCst(addr, val);
++    return TypedArrayAtomics::fetchAddSeqCst(addr, val);
+   });
+ }
+ 
+@@ -477,7 +477,7 @@ static bool atomics_sub(JSContext* cx, unsigned argc, Value* vp) {
+   CallArgs args = CallArgsFromVp(argc, vp);
+ 
+   return AtomicReadModifyWrite(cx, args, [](auto addr, auto val) {
+-    return jit::AtomicOperations::fetchSubSeqCst(addr, val);
++    return TypedArrayAtomics::fetchSubSeqCst(addr, val);
+   });
+ }
+ 
+@@ -487,7 +487,7 @@ static bool atomics_and(JSContext* cx, unsigned argc, Value* vp) {
+   CallArgs args = CallArgsFromVp(argc, vp);
+ 
+   return AtomicReadModifyWrite(cx, args, [](auto addr, auto val) {
+-    return jit::AtomicOperations::fetchAndSeqCst(addr, val);
++    return TypedArrayAtomics::fetchAndSeqCst(addr, val);
+   });
+ }
+ 
+@@ -497,7 +497,7 @@ static bool atomics_or(JSContext* cx, unsigned argc, Value* vp) {
+   CallArgs args = CallArgsFromVp(argc, vp);
+ 
+   return AtomicReadModifyWrite(cx, args, [](auto addr, auto val) {
+-    return jit::AtomicOperations::fetchOrSeqCst(addr, val);
++    return TypedArrayAtomics::fetchOrSeqCst(addr, val);
+   });
+ }
+ 
+@@ -507,7 +507,7 @@ static bool atomics_xor(JSContext* cx, unsigned argc, Value* vp) {
+   CallArgs args = CallArgsFromVp(argc, vp);
+ 
+   return AtomicReadModifyWrite(cx, args, [](auto addr, auto val) {
+-    return jit::AtomicOperations::fetchXorSeqCst(addr, val);
++    return TypedArrayAtomics::fetchXorSeqCst(addr, val);
+   });
+ }
+ 
+@@ -1118,7 +1118,7 @@ static FutexThread::WaitResult AtomicsWaitAsyncCriticalSection(
+     // Steps 18-20:
+     SharedMem<T*> addr =
+         sarb->dataPointerShared().cast<T*>() + (byteOffset / sizeof(T));
+-    if (jit::AtomicOperations::loadSafeWhenRacy(addr) != value) {
++    if (TypedArrayAtomics::loadSafeWhenRacy(addr) != value) {
+       return FutexThread::WaitResult::NotEqual;
+     }
+ 
+@@ -1253,7 +1253,7 @@ static FutexThread::WaitResult AtomicsWait(
+   AutoLockFutexAPI lock;
+ 
+   // Steps 18-20.
+-  if (jit::AtomicOperations::loadSafeWhenRacy(addr) != value) {
++  if (TypedArrayAtomics::loadSafeWhenRacy(addr) != value) {
+     return FutexThread::WaitResult::NotEqual;
+   }
+ 
+diff --git a/js/src/ctypes/CTypes.cpp b/js/src/ctypes/CTypes.cpp
+index e2e8a1bf73..9f06a3855b 100644
+--- a/js/src/ctypes/CTypes.cpp
++++ b/js/src/ctypes/CTypes.cpp
+@@ -3705,6 +3705,7 @@ static bool ImplicitConvert(JSContext* cx, HandleValue val,
+           SharedMem<void*> src = SharedMem<void*>::shared(
+               JS_GetArrayBufferViewData(valObj, &isShared, nogc));
+           jit::AtomicOperations::memcpySafeWhenRacy(target, src, sourceLength);
++          JS::SwapTypedArrayElementsInPlace(buffer, sourceLength, elementSize);
+           break;
+         } else {
+           // Don't implicitly convert to string. Users can implicitly convert
+@@ -8090,6 +8091,8 @@ static bool ReadTypedArrayCommon(JSContext* cx, unsigned argc, Value* vp,
+                                            &isShared, nogc);
+   MOZ_ASSERT(!isShared);
+   memcpy(buffer, data, size.value());
++  JS::SwapTypedArrayElementsInPlace(buffer, size.value(),
++                                    CType::GetSize(baseType));
+ 
+   args.rval().setObject(*result);
+   return true;
+diff --git a/js/src/jit/CodeGenerator.cpp b/js/src/jit/CodeGenerator.cpp
+index 393ed50fd5..5dd05a5c1d 100644
+--- a/js/src/jit/CodeGenerator.cpp
++++ b/js/src/jit/CodeGenerator.cpp
+@@ -19161,7 +19161,8 @@ void CodeGenerator::visitLoadUnboxedInt64(LLoadUnboxedInt64* lir) {
+ 
+   auto source = ToAddressOrBaseIndex(elements, lir->index(), storageType);
+ 
+-  source.match([&](const auto& source) { masm.load64(source, out); });
++  source.match(
++      [&](const auto& source) { masm.loadTypedArrayInt64(source, out); });
+ }
+ 
+ static bool IsNativeEndian(const LAllocation* littleEndian) {
+@@ -19170,6 +19171,12 @@ static bool IsNativeEndian(const LAllocation* littleEndian) {
+          ToBoolean(littleEndian) == isLittleEndian;
+ }
+ 
++// Typed array elements are little-endian on all hosts, so little-endian
++// accesses are the ones which can share the typed array code.
++static bool IsTypedArrayEndian(const LAllocation* littleEndian) {
++  return littleEndian->isConstant() && ToBoolean(littleEndian);
++}
++
+ static void BranchIfNativeEndian(MacroAssembler& masm,
+                                  const LAllocation* littleEndian,
+                                  Label* label) {
+@@ -19203,10 +19210,12 @@ void CodeGenerator::visitLoadDataViewElement(LLoadDataViewElement* lir) {
+ 
+   bool noSwap = IsNativeEndian(littleEndian);
+ 
+-  // Directly load if no byte swap is needed and the platform supports unaligned
+-  // accesses for the access.  (Such support is assumed for integer types.)
+-  if (noSwap && (!Scalar::isFloatingType(storageType) ||
+-                 MacroAssembler::SupportsFastUnalignedFPAccesses())) {
++  // Directly load if the element has typed array order and the platform
++  // supports unaligned accesses for the access.  (Such support is assumed for
++  // integer types.)
++  if (IsTypedArrayEndian(littleEndian) &&
++      (!Scalar::isFloatingType(storageType) ||
++       MacroAssembler::SupportsFastUnalignedFPAccesses())) {
+     Label fail;
+     source.match([&](const auto& source) {
+       masm.loadFromTypedArray(storageType, source, out, temp1, temp2, &fail,
+@@ -19423,7 +19432,7 @@ void CodeGenerator::visitLoadTypedArrayElementHoleBigInt(
+ 
+   Scalar::Type arrayType = lir->mir()->arrayType();
+   BaseIndex source(elements, index, ScaleFromScalarType(arrayType));
+-  masm.load64(source, temp64);
++  masm.loadTypedArrayInt64(source, temp64);
+ 
+ #ifdef JS_CODEGEN_X86
+   Register bigInt = temp;
+@@ -19522,11 +19531,12 @@ void CodeGenerator::visitStoreDataViewElement(LStoreDataViewElement* lir) {
+ 
+   bool noSwap = IsNativeEndian(littleEndian);
+ 
+-  // Directly store if no byte swap is needed and the platform supports
+-  // unaligned accesses for the access.  (Such support is assumed for integer
+-  // types.)
+-  if (noSwap && (!Scalar::isFloatingType(writeType) ||
+-                 MacroAssembler::SupportsFastUnalignedFPAccesses())) {
++  // Directly store if the element has typed array order and the platform
++  // supports unaligned accesses for the access.  (Such support is assumed for
++  // integer types.)
++  if (IsTypedArrayEndian(littleEndian) &&
++      (!Scalar::isFloatingType(writeType) ||
++       MacroAssembler::SupportsFastUnalignedFPAccesses())) {
+     dest.match([&](const auto& dest) {
+       StoreToTypedArray(masm, writeType, value, dest, temp, volatileRegs);
+     });
+@@ -19643,10 +19653,10 @@ void CodeGenerator::visitStoreDataViewElement64(LStoreDataViewElement64* lir) {
+ 
+   bool noSwap = IsNativeEndian(littleEndian);
+ 
+-  // Directly store if no byte swap is needed and the platform supports
+-  // unaligned accesses for the access.  (Such support is assumed for integer
+-  // types.)
+-  if (noSwap) {
++  // Directly store if the element has typed array order and the platform
++  // supports unaligned accesses for the access.  (Such support is assumed for
++  // integer types.)
++  if (IsTypedArrayEndian(littleEndian)) {
+     dest.match(
+         [&](const auto& dest) { StoreToTypedBigIntArray(masm, value, dest); });
+     return;
+@@ -19668,14 +19678,16 @@ void CodeGenerator::visitStoreDataViewElement64(LStoreDataViewElement64* lir) {
+     }
+   }
+ 
+-  // Swap the bytes in the loaded value.
+-  Label skip;
+-  BranchIfNativeEndian(masm, littleEndian, &skip);
++  if (!noSwap) {
++    // Swap the bytes in the loaded value.
++    Label skip;
++    BranchIfNativeEndian(masm, littleEndian, &skip);
+ 
+-  masm.byteSwap64(temp);
++    masm.byteSwap64(temp);
+ 
+-  if (skip.used()) {
+-    masm.bind(&skip);
++    if (skip.used()) {
++      masm.bind(&skip);
++    }
+   }
+ 
+   // Store the value into the destination.
+diff --git a/js/src/jit/MacroAssembler.cpp b/js/src/jit/MacroAssembler.cpp
+index 670bf81fec..28866505af 100644
+--- a/js/src/jit/MacroAssembler.cpp
++++ b/js/src/jit/MacroAssembler.cpp
+@@ -84,19 +84,30 @@ void MacroAssembler::storeToTypedFloatArray(Scalar::Type arrayType,
+       storeFloat16(value, dest, temp, volatileLiveRegs);
+       break;
+     case Scalar::Float32: {
++      auto store = [&](FloatRegister src) {
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++        storeFloat32ByteReversed(src, dest);
++#else
++        storeFloat32(src, dest);
++#endif
++      };
+       if (value.isDouble()) {
+         ScratchFloat32Scope fpscratch(*this);
+         convertDoubleToFloat32(value, fpscratch);
+-        storeFloat32(fpscratch, dest);
++        store(fpscratch);
+       } else {
+         MOZ_ASSERT(value.isSingle());
+-        storeFloat32(value, dest);
++        store(value);
+       }
+       break;
+     }
+     case Scalar::Float64:
+       MOZ_ASSERT(value.isDouble());
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      storeDoubleByteReversed(value, dest);
++#else
+       storeDouble(value, dest);
++#endif
+       break;
+     default:
+       MOZ_CRASH("Invalid typed array type");
+@@ -134,6 +145,14 @@ void MacroAssembler::loadFromTypedArray(Scalar::Type arrayType, const T& src,
+                                         AnyRegister dest, Register temp1,
+                                         Register temp2, Label* fail,
+                                         LiveRegisterSet volatileLiveRegs) {
++  auto load32Element = [&](Register reg) {
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++    load32ByteReversed(src, reg);
++#else
++    load32(src, reg);
++#endif
++  };
++
+   switch (arrayType) {
+     case Scalar::Int8:
+       load8SignExtend(src, dest.gpr());
+@@ -143,20 +162,28 @@ void MacroAssembler::loadFromTypedArray(Scalar::Type arrayType, const T& src,
+       load8ZeroExtend(src, dest.gpr());
+       break;
+     case Scalar::Int16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      load16SignExtendByteReversed(src, dest.gpr());
++#else
+       load16SignExtend(src, dest.gpr());
++#endif
+       break;
+     case Scalar::Uint16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      load16ZeroExtendByteReversed(src, dest.gpr());
++#else
+       load16ZeroExtend(src, dest.gpr());
++#endif
+       break;
+     case Scalar::Int32:
+-      load32(src, dest.gpr());
++      load32Element(dest.gpr());
+       break;
+     case Scalar::Uint32:
+       if (dest.isFloat()) {
+-        load32(src, temp1);
++        load32Element(temp1);
+         convertUInt32ToDouble(temp1, dest.fpu());
+       } else {
+-        load32(src, dest.gpr());
++        load32Element(dest.gpr());
+ 
+         // Bail out if the value doesn't fit into a signed int32 value. This
+         // is what allows MLoadUnboxedScalar to have a type() of
+@@ -165,15 +192,28 @@ void MacroAssembler::loadFromTypedArray(Scalar::Type arrayType, const T& src,
+       }
+       break;
+     case Scalar::Float16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      load16ZeroExtendByteReversed(src, temp1);
++      moveGPRToFloat16(temp1, dest.fpu(), temp2, volatileLiveRegs);
++#else
+       loadFloat16(src, dest.fpu(), temp1, temp2, volatileLiveRegs);
++#endif
+       canonicalizeFloatNaN(dest.fpu());
+       break;
+     case Scalar::Float32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      loadFloat32ByteReversed(src, dest.fpu());
++#else
+       loadFloat32(src, dest.fpu());
++#endif
+       canonicalizeFloatNaN(dest.fpu());
+       break;
+     case Scalar::Float64:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      loadDoubleByteReversed(src, dest.fpu());
++#else
+       loadDouble(src, dest.fpu());
++#endif
+       canonicalizeDoubleNaN(dest.fpu());
+       break;
+     case Scalar::BigInt64:
+@@ -210,7 +250,11 @@ void MacroAssembler::loadFromTypedArray(Scalar::Type arrayType,
+       tagValue(JSVAL_TYPE_INT32, dest.scratchReg(), dest);
+       break;
+     case Scalar::Uint32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      load32ByteReversed(src, dest.scratchReg());
++#else
+       load32(src, dest.scratchReg());
++#endif
+       boxUint32(dest.scratchReg(), dest, uint32Mode, fail);
+       break;
+     case Scalar::Float16: {
+@@ -252,7 +296,7 @@ void MacroAssembler::loadFromTypedBigIntArray(Scalar::Type arrayType,
+                                               Register64 temp) {
+   MOZ_ASSERT(Scalar::isBigIntType(arrayType));
+ 
+-  load64(src, temp);
++  loadTypedArrayInt64(src, temp);
+   initializeBigInt64(arrayType, bigInt, temp);
+   tagValue(JSVAL_TYPE_BIGINT, bigInt, dest);
+ }
+@@ -9036,12 +9080,24 @@ template <typename T>
+ void MacroAssembler::storeFloat16(FloatRegister src, const T& dest,
+                                   Register temp,
+                                   LiveRegisterSet volatileLiveRegs) {
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++  // Float16 values are only stored in memory by typed arrays.
++  auto store = [&](FloatRegister float16) {
++    moveFloat16ToGPR(float16, temp);
++    store16ByteReversed(temp, dest);
++  };
++#else
++  auto store = [&](FloatRegister float16) {
++    storeFloat16(float16, dest, temp);
++  };
++#endif
++
+   ScratchFloat32Scope fpscratch(*this);
+ 
+   if (src.isDouble()) {
+     if (MacroAssembler::SupportsFloat64To16()) {
+       convertDoubleToFloat16(src, fpscratch);
+-      storeFloat16(fpscratch, dest, temp);
++      store(fpscratch);
+       return;
+     }
+ 
+@@ -9052,12 +9108,16 @@ void MacroAssembler::storeFloat16(FloatRegister src, const T& dest,
+ 
+   if (MacroAssembler::SupportsFloat32To16()) {
+     convertFloat32ToFloat16(src, fpscratch);
+-    storeFloat16(fpscratch, dest, temp);
++    store(fpscratch);
+     return;
+   }
+ 
+   moveFloat16ToGPR(src, temp, volatileLiveRegs);
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++  store16ByteReversed(temp, dest);
++#else
+   store16(temp, dest);
++#endif
+ }
+ 
+ template void MacroAssembler::storeFloat16(FloatRegister src,
+diff --git a/js/src/jit/MacroAssembler.h b/js/src/jit/MacroAssembler.h
+index 1c9769d769..e2defa11e7 100644
+--- a/js/src/jit/MacroAssembler.h
++++ b/js/src/jit/MacroAssembler.h
+@@ -5349,11 +5349,19 @@ class MacroAssembler : public MacroAssemblerSpecific {
+         break;
+       case Scalar::Int16:
+       case Scalar::Uint16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++        store16ByteReversed(value, dest);
++#else
+         store16(value, dest);
++#endif
+         break;
+       case Scalar::Int32:
+       case Scalar::Uint32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++        store32ByteReversed(value, dest);
++#else
+         store32(value, dest);
++#endif
+         break;
+       default:
+         MOZ_CRASH("Invalid typed array type");
+@@ -5367,7 +5375,21 @@ class MacroAssembler : public MacroAssemblerSpecific {
+ 
+   template <typename S, typename T>
+   void storeToTypedBigIntArray(const S& value, const T& dest) {
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++    store64ByteReversed(value, dest);
++#else
+     store64(value, dest);
++#endif
++  }
++
++  // Load the raw value of a BigInt64Array or BigUint64Array element.
++  template <typename T>
++  void loadTypedArrayInt64(const T& src, Register64 dest) {
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++    load64ByteReversed(src, dest);
++#else
++    load64(src, dest);
++#endif
+   }
+ 
+   void memoryBarrierBefore(Synchronization sync);
+diff --git a/js/src/jit/VMFunctions.cpp b/js/src/jit/VMFunctions.cpp
+index 3e54c15888..0b578c4ccb 100644
+--- a/js/src/jit/VMFunctions.cpp
++++ b/js/src/jit/VMFunctions.cpp
+@@ -35,6 +35,7 @@
+ #include "vm/PlainObject.h"  // js::PlainObject
+ #include "vm/SelfHosting.h"
+ #include "vm/StaticStrings.h"
++#include "vm/TypedArrayElement.h"
+ #include "vm/TypedArrayObject.h"
+ #include "vm/TypeofEqOperand.h"  // TypeofEqOperand
+ #include "vm/Watchtower.h"
+@@ -2910,8 +2911,8 @@ static int32_t AtomicsCompareExchange(TypedArrayObject* typedArray,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::compareExchangeSeqCst(addr + index, T(expected),
+-                                                      T(replacement));
++  return TypedArrayAtomics::compareExchangeSeqCst(addr + index, T(expected),
++                                                  T(replacement));
+ }
+ 
+ AtomicsCompareExchangeFn AtomicsCompareExchange(Scalar::Type elementType) {
+@@ -2943,7 +2944,7 @@ static int32_t AtomicsExchange(TypedArrayObject* typedArray, size_t index,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::exchangeSeqCst(addr + index, T(value));
++  return TypedArrayAtomics::exchangeSeqCst(addr + index, T(value));
+ }
+ 
+ AtomicsReadWriteModifyFn AtomicsExchange(Scalar::Type elementType) {
+@@ -2975,7 +2976,7 @@ static int32_t AtomicsAdd(TypedArrayObject* typedArray, size_t index,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::fetchAddSeqCst(addr + index, T(value));
++  return TypedArrayAtomics::fetchAddSeqCst(addr + index, T(value));
+ }
+ 
+ AtomicsReadWriteModifyFn AtomicsAdd(Scalar::Type elementType) {
+@@ -3007,7 +3008,7 @@ static int32_t AtomicsSub(TypedArrayObject* typedArray, size_t index,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::fetchSubSeqCst(addr + index, T(value));
++  return TypedArrayAtomics::fetchSubSeqCst(addr + index, T(value));
+ }
+ 
+ AtomicsReadWriteModifyFn AtomicsSub(Scalar::Type elementType) {
+@@ -3039,7 +3040,7 @@ static int32_t AtomicsAnd(TypedArrayObject* typedArray, size_t index,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::fetchAndSeqCst(addr + index, T(value));
++  return TypedArrayAtomics::fetchAndSeqCst(addr + index, T(value));
+ }
+ 
+ AtomicsReadWriteModifyFn AtomicsAnd(Scalar::Type elementType) {
+@@ -3071,7 +3072,7 @@ static int32_t AtomicsOr(TypedArrayObject* typedArray, size_t index,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::fetchOrSeqCst(addr + index, T(value));
++  return TypedArrayAtomics::fetchOrSeqCst(addr + index, T(value));
+ }
+ 
+ AtomicsReadWriteModifyFn AtomicsOr(Scalar::Type elementType) {
+@@ -3103,7 +3104,7 @@ static int32_t AtomicsXor(TypedArrayObject* typedArray, size_t index,
+   MOZ_ASSERT(index < typedArray->length().valueOr(0));
+ 
+   SharedMem<T*> addr = typedArray->dataPointerEither().cast<T*>();
+-  return jit::AtomicOperations::fetchXorSeqCst(addr + index, T(value));
++  return TypedArrayAtomics::fetchXorSeqCst(addr + index, T(value));
+ }
+ 
+ AtomicsReadWriteModifyFn AtomicsXor(Scalar::Type elementType) {
+@@ -3164,7 +3165,7 @@ static auto AtomicAccess64(TypedArrayObject* typedArray, size_t index,
+ BigInt* AtomicsLoad64(JSContext* cx, TypedArrayObject* typedArray,
+                       size_t index) {
+   return AtomicAccess64(cx, typedArray, index, [](auto addr) {
+-    return jit::AtomicOperations::loadSeqCst(addr);
++    return TypedArrayAtomics::loadSeqCst(addr);
+   });
+ }
+ 
+@@ -3174,9 +3175,7 @@ void AtomicsStore64(TypedArrayObject* typedArray, size_t index,
+ 
+   AtomicAccess64(
+       typedArray, index,
+-      [](auto addr, auto val) {
+-        jit::AtomicOperations::storeSeqCst(addr, val);
+-      },
++      [](auto addr, auto val) { TypedArrayAtomics::storeSeqCst(addr, val); },
+       value);
+ }
+ 
+@@ -3186,8 +3185,7 @@ BigInt* AtomicsCompareExchange64(JSContext* cx, TypedArrayObject* typedArray,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto oldval, auto newval) {
+-        return jit::AtomicOperations::compareExchangeSeqCst(addr, oldval,
+-                                                            newval);
++        return TypedArrayAtomics::compareExchangeSeqCst(addr, oldval, newval);
+       },
+       expected, replacement);
+ }
+@@ -3197,7 +3195,7 @@ BigInt* AtomicsExchange64(JSContext* cx, TypedArrayObject* typedArray,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto val) {
+-        return jit::AtomicOperations::exchangeSeqCst(addr, val);
++        return TypedArrayAtomics::exchangeSeqCst(addr, val);
+       },
+       value);
+ }
+@@ -3207,7 +3205,7 @@ BigInt* AtomicsAdd64(JSContext* cx, TypedArrayObject* typedArray, size_t index,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto val) {
+-        return jit::AtomicOperations::fetchAddSeqCst(addr, val);
++        return TypedArrayAtomics::fetchAddSeqCst(addr, val);
+       },
+       value);
+ }
+@@ -3217,7 +3215,7 @@ BigInt* AtomicsAnd64(JSContext* cx, TypedArrayObject* typedArray, size_t index,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto val) {
+-        return jit::AtomicOperations::fetchAndSeqCst(addr, val);
++        return TypedArrayAtomics::fetchAndSeqCst(addr, val);
+       },
+       value);
+ }
+@@ -3227,7 +3225,7 @@ BigInt* AtomicsOr64(JSContext* cx, TypedArrayObject* typedArray, size_t index,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto val) {
+-        return jit::AtomicOperations::fetchOrSeqCst(addr, val);
++        return TypedArrayAtomics::fetchOrSeqCst(addr, val);
+       },
+       value);
+ }
+@@ -3237,7 +3235,7 @@ BigInt* AtomicsSub64(JSContext* cx, TypedArrayObject* typedArray, size_t index,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto val) {
+-        return jit::AtomicOperations::fetchSubSeqCst(addr, val);
++        return TypedArrayAtomics::fetchSubSeqCst(addr, val);
+       },
+       value);
+ }
+@@ -3247,7 +3245,7 @@ BigInt* AtomicsXor64(JSContext* cx, TypedArrayObject* typedArray, size_t index,
+   return AtomicAccess64(
+       cx, typedArray, index,
+       [](auto addr, auto val) {
+-        return jit::AtomicOperations::fetchXorSeqCst(addr, val);
++        return TypedArrayAtomics::fetchXorSeqCst(addr, val);
+       },
+       value);
+ }
+diff --git a/js/src/jit/ppc64/CodeGenerator-ppc64.cpp b/js/src/jit/ppc64/CodeGenerator-ppc64.cpp
+index ae5578d996..6496e4f549 100644
+--- a/js/src/jit/ppc64/CodeGenerator-ppc64.cpp
++++ b/js/src/jit/ppc64/CodeGenerator-ppc64.cpp
+@@ -2189,6 +2189,11 @@ void CodeGenerator::visitAsmJSLoadHeap(LAsmJSLoadHeap* ins) {
+   Register scratch = temps.Acquire();
+   masm.move32To64ZeroExtend(ptrReg, Register64(scratch));
+ 
++  // The heap is shared with typed arrays, so it has their byte order.
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++  BaseIndex heapAddr(HeapReg, scratch, TimesOne);
++#endif
++
+   switch (accessType) {
+     case Scalar::Int8:
+       masm.as_lbzx(ToRegister(output), HeapReg, scratch);
+@@ -2198,23 +2203,47 @@ void CodeGenerator::visitAsmJSLoadHeap(LAsmJSLoadHeap* ins) {
+       masm.as_lbzx(ToRegister(output), HeapReg, scratch);
+       break;
+     case Scalar::Int16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.load16SignExtendByteReversed(heapAddr, ToRegister(output));
++#else
+       masm.as_lhax(ToRegister(output), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Uint16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.load16ZeroExtendByteReversed(heapAddr, ToRegister(output));
++#else
+       masm.as_lhzx(ToRegister(output), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Int32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.load32ByteReversed(heapAddr, ToRegister(output));
++#else
+       masm.as_lwzx(ToRegister(output), HeapReg, scratch);
+       masm.as_extsw(ToRegister(output), ToRegister(output));
++#endif
+       break;
+     case Scalar::Uint32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.as_lwbrx(ToRegister(output), HeapReg, scratch);
++#else
+       masm.as_lwzx(ToRegister(output), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Float64:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.loadDoubleByteReversed(heapAddr, ToFloatRegister(output));
++#else
+       masm.as_lfdx(ToFloatRegister(output), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Float32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.loadFloat32ByteReversed(heapAddr, ToFloatRegister(output));
++#else
+       masm.as_lfsx(ToFloatRegister(output), HeapReg, scratch);
++#endif
+       break;
+     default:
+       MOZ_CRASH("unexpected array type");
+@@ -2246,6 +2275,11 @@ void CodeGenerator::visitAsmJSStoreHeap(LAsmJSStoreHeap* ins) {
+   Register scratch = temps.Acquire();
+   masm.move32To64ZeroExtend(ptrReg, Register64(scratch));
+ 
++  // The heap is shared with typed arrays, so it has their byte order.
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++  BaseIndex heapAddr(HeapReg, scratch, TimesOne);
++#endif
++
+   switch (mir->accessType()) {
+     case Scalar::Int8:
+     case Scalar::Uint8:
+@@ -2253,17 +2287,33 @@ void CodeGenerator::visitAsmJSStoreHeap(LAsmJSStoreHeap* ins) {
+       break;
+     case Scalar::Int16:
+     case Scalar::Uint16:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.store16ByteReversed(ToRegister(value), heapAddr);
++#else
+       masm.as_sthx(ToRegister(value), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Int32:
+     case Scalar::Uint32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.store32ByteReversed(ToRegister(value), heapAddr);
++#else
+       masm.as_stwx(ToRegister(value), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Float64:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.storeDoubleByteReversed(ToFloatRegister(value), heapAddr);
++#else
+       masm.as_stfdx(ToFloatRegister(value), HeapReg, scratch);
++#endif
+       break;
+     case Scalar::Float32:
++#ifdef JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++      masm.storeFloat32ByteReversed(ToFloatRegister(value), heapAddr);
++#else
+       masm.as_stfsx(ToFloatRegister(value), HeapReg, scratch);
++#endif
+       break;
+     default:
+       MOZ_CRASH("unexpected array type");
+@@ -2659,7 +2709,8 @@ void CodeGenerator::visitAtomicLoad64(LAtomicLoad64* lir) {
+ 
+   auto sync = Synchronization::Load();
+   masm.memoryBarrierBefore(sync);
+-  source.match([&](const auto& source) { masm.load64(source, out); });
++  source.match(
++      [&](const auto& source) { masm.loadTypedArrayInt64(source, out); });
+   masm.memoryBarrierAfter(sync);
+ }
+ 
+@@ -2672,7 +2723,8 @@ void CodeGenerator::visitAtomicStore64(LAtomicStore64* lir) {
+ 
+   auto sync = Synchronization::Store();
+   masm.memoryBarrierBefore(sync);
+-  dest.match([&](const auto& dest) { masm.store64(value, dest); });
++  dest.match(
++      [&](const auto& dest) { masm.storeToTypedBigIntArray(value, dest); });
+   masm.memoryBarrierAfter(sync);
+ }
+ 
+diff --git a/js/src/jit/ppc64/Lowering-ppc64.cpp b/js/src/jit/ppc64/Lowering-ppc64.cpp
+index 42b6bef36e..9899424b23 100644
+--- a/js/src/jit/ppc64/Lowering-ppc64.cpp
++++ b/js/src/jit/ppc64/Lowering-ppc64.cpp
+@@ -596,6 +596,18 @@ void LIRGenerator::visitReturnImpl(MDefinition* opd, bool isGenerator) {
+   ins->setOperand(0, useFixed(opd, JSReturnReg));
+   add(ins);
+ }
++
++// Typed array elements and wasm memory are little-endian on all hosts. On
++// big-endian hosts the native halfword atomics byte-reverse their operands
++// using offsetTemp.
++static bool NeedsHalfwordSwapTemp(Scalar::Type type) {
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  return Scalar::byteSize(type) == 2;
++#else
++  return false;
++#endif
++}
++
+ void LIRGenerator::visitCompareExchangeTypedArrayElement(
+     MCompareExchangeTypedArrayElement* ins) {
+   MOZ_ASSERT(!Scalar::isFloatingType(ins->arrayType()));
+@@ -634,8 +646,10 @@ void LIRGenerator::visitCompareExchangeTypedArrayElement(
+     // for the 32-bit cmpw. The pre-VSX tier (no lbarx/lharx) runs the
+     // masked-word dance instead and needs all three temps.
+     valueTemp = temp();
+-    if (!HasVSX()) {
++    if (NeedsHalfwordSwapTemp(ins->arrayType()) || !HasVSX()) {
+       offsetTemp = temp();
++    }
++    if (!HasVSX()) {
+       maskTemp = temp();
+     }
+   }
+@@ -687,6 +701,8 @@ void LIRGenerator::visitAtomicExchangeTypedArrayElement(
+     valueTemp = temp();
+     offsetTemp = temp();
+     maskTemp = temp();
++  } else if (NeedsHalfwordSwapTemp(ins->arrayType())) {
++    offsetTemp = temp();
+   }
+ 
+   LAtomicExchangeTypedArrayElement* lir =
+@@ -744,6 +760,8 @@ void LIRGenerator::visitAtomicTypedArrayElementBinop(
+       }
+       offsetTemp = temp();
+       maskTemp = temp();
++    } else if (NeedsHalfwordSwapTemp(ins->arrayType())) {
++      offsetTemp = temp();
+     }
+   }
+ 
+@@ -889,8 +907,10 @@ void LIRGenerator::visitWasmCompareExchangeHeap(MWasmCompareExchangeHeap* ins) {
+   // pre-VSX tier's masked-word dance needs all three temps.
+   if (ins->access().byteSize() < 4) {
+     valueTemp = temp();
+-    if (!HasVSX()) {
++    if (NeedsHalfwordSwapTemp(ins->access().type()) || !HasVSX()) {
+       offsetTemp = temp();
++    }
++    if (!HasVSX()) {
+       maskTemp = temp();
+     }
+   }
+@@ -926,6 +946,8 @@ void LIRGenerator::visitWasmAtomicExchangeHeap(MWasmAtomicExchangeHeap* ins) {
+     valueTemp = temp();
+     offsetTemp = temp();
+     maskTemp = temp();
++  } else if (NeedsHalfwordSwapTemp(ins->access().type())) {
++    offsetTemp = temp();
+   }
+ 
+   auto* lir = new (alloc())
+@@ -967,6 +989,8 @@ void LIRGenerator::visitWasmAtomicBinopHeap(MWasmAtomicBinopHeap* ins) {
+       }
+       offsetTemp = temp();
+       maskTemp = temp();
++    } else if (NeedsHalfwordSwapTemp(ins->access().type())) {
++      offsetTemp = temp();
+     }
+   }
+ 
+diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
+index fe198ce51a..a68d772040 100644
+--- a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
++++ b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
+@@ -2304,17 +2304,19 @@ static void CompareExchange(MacroAssembler& masm,
+     masm.memoryBarrierBefore(sync);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    // wasm atomic memory is little-endian. Byte-reverse the replacement value
+-    // to native once before the loop, and the loaded value to LE inside the
+-    // loop (it is compared against the little-endian oldval and returned). The
+-    // byte-reversal mutates newval in place, but the register allocator hands
+-    // us newval as a plain read-only input that may be shared with a value
+-    // that is still live after this op (a coalesced copy). Preserve the
+-    // caller's register across the mutation via the ABI protected zone below
+-    // SP (no call happens here, so it is safe). JS atomics (access == nullptr)
+-    // are native byte order, so no swap and nothing to preserve.
+-    if (access) {
+-      masm.storePtr(newval, Address(StackPointer, -8));
++    // wasm memory and typed arrays are little-endian. Byte-reverse the
++    // replacement value to native once before the loop, and the loaded value to
++    // LE inside the loop (it is compared against the little-endian oldval and
++    // returned). The byte-reversal mutates newval in place, but the register
++    // allocator hands us newval as a plain read-only input that may be shared
++    // with a value that is still live after this op (a coalesced copy).
++    // Preserve the caller's register across the mutation via the ABI protected
++    // zone below SP (no call happens here, so it is safe).
++    //
++    // If oldval and newval share a register, that would also mutate oldval, so
++    // the replacement is only swapped around the store then.
++    masm.storePtr(newval, Address(StackPointer, -8));
++    if (oldval != newval) {
+       masm.as_rldicl(newval, newval, 0, 32);
+       masm.byteSwap32(newval);
+     }
+@@ -2330,16 +2332,24 @@ static void CompareExchange(MacroAssembler& masm,
+ 
+     masm.as_lwarx(output, r0, scratch);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access) {
+-      masm.byteSwap32(output);
+-    }
++    masm.byteSwap32(output);
+ #endif
+     // ma_cmp(..., is32bit=true) emits cmpw, which compares only bits
+     // 32:63 (low 32) of both operands per ISA v3.0B. The upper
+     // 32 bits of oldval are ignored, so no canonicalising extsw needed.
+     masm.ma_cmp(output, oldval, Assembler::NotEqual, /* is32bit */ true);
+     masm.ma_b(Assembler::NotEqual, &end);
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++    if (oldval == newval) {
++      masm.byteSwap32(newval);
++    }
++#endif
+     masm.as_stwcx(newval, r0, scratch);
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++    if (oldval == newval) {
++      masm.byteSwap32(newval);
++    }
++#endif
+     masm.ma_b(Assembler::NotEqual, &again);
+ 
+     masm.memoryBarrierAfter(sync);
+@@ -2348,9 +2358,7 @@ static void CompareExchange(MacroAssembler& masm,
+     masm.as_extsw(output, output);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access) {
+-      masm.loadPtr(Address(StackPointer, -8), newval);
+-    }
++    masm.loadPtr(Address(StackPointer, -8), newval);
+ #endif
+     return;
+   }
+@@ -2363,7 +2371,7 @@ static void CompareExchange(MacroAssembler& masm,
+     SubwordAtomicPrologue970(masm, nbytes, scratch, offsetTemp, maskTemp);
+     masm.as_rlwinm(valueTemp, oldval, 0, nbytes == 1 ? 24 : 16, 31);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -2371,7 +2379,7 @@ static void CompareExchange(MacroAssembler& masm,
+     masm.as_std(valueTemp, StackPointer, -16);
+     masm.as_rlwinm(valueTemp, newval, 0, nbytes == 1 ? 24 : 16, 31);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -2402,7 +2410,7 @@ static void CompareExchange(MacroAssembler& masm,
+     masm.bind(&end);
+     masm.as_srw(output, output, offsetTemp);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, output, r0);
+     }
+ #endif
+@@ -2451,15 +2459,12 @@ static void CompareExchange(MacroAssembler& masm,
+     case 2:
+       masm.as_lharx(output, r0, scratch);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-      // wasm atomic memory is little-endian; byte-reverse the loaded halfword
+-      // to LE so it compares against the (little-endian) oldval and is returned
+-      // correctly. offsetTemp is unused in the sub-word path. JS atomics
+-      // (access == nullptr) are native byte order, so no swap.
+-      if (access) {
+-        masm.as_rlwinm(offsetTemp, output, 8, 16, 23);
+-        masm.as_rlwinm(output, output, 24, 24, 31);
+-        masm.as_or_(output, output, offsetTemp);
+-      }
++      // wasm memory and typed arrays are little-endian; byte-reverse the loaded
++      // halfword to LE so it compares against the (little-endian) oldval and is
++      // returned correctly. offsetTemp is unused in the sub-word path.
++      masm.as_rlwinm(offsetTemp, output, 8, 16, 23);
++      masm.as_rlwinm(output, output, 24, 24, 31);
++      masm.as_or_(output, output, offsetTemp);
+ #endif
+       if (signExtend) {
+         masm.as_extsh(valueTemp, oldval);
+@@ -2479,14 +2484,9 @@ static void CompareExchange(MacroAssembler& masm,
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+     // Byte-reverse the replacement to native (rlwinm+rlwimi keeps it in
+     // offsetTemp, leaving newval intact for retries); sthcx stores low 16 bits.
+-    // JS atomics (access == nullptr) are native byte order, so store as-is.
+-    if (access) {
+-      masm.as_rlwinm(offsetTemp, newval, 8, 16, 23);
+-      masm.as_rlwimi(offsetTemp, newval, 24, 24, 31);
+-      masm.as_sthcx(offsetTemp, r0, scratch);
+-    } else {
+-      masm.as_sthcx(newval, r0, scratch);
+-    }
++    masm.as_rlwinm(offsetTemp, newval, 8, 16, 23);
++    masm.as_rlwimi(offsetTemp, newval, 24, 24, 31);
++    masm.as_sthcx(offsetTemp, r0, scratch);
+ #else
+     masm.as_sthcx(newval, r0, scratch);
+ #endif
+@@ -2515,15 +2515,18 @@ static void CompareExchange64(MacroAssembler& masm,
+   masm.memoryBarrierBefore(sync);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  // wasm atomic memory is little-endian. Byte-reverse the replacement to native
+-  // once before the loop, and the loaded value to LE inside the loop (compared
+-  // against the little-endian expect and returned). The byte-reversal mutates
+-  // replace in place; preserve the caller's register across it via the ABI
+-  // protected zone below SP (this input may be a coalesced copy of a value
+-  // that is still live after the op; no call happens here). JS atomics
+-  // (access == nullptr) are native byte order, so no swap.
+-  if (access) {
+-    masm.storePtr(replace.reg, Address(StackPointer, -8));
++  // wasm memory and typed arrays are little-endian. Byte-reverse the
++  // replacement to native once before the loop, and the loaded value to LE
++  // inside the loop (compared against the little-endian expect and returned).
++  // The byte-reversal mutates replace in place; preserve the caller's register
++  // across it via the ABI protected zone below SP (this input may be a
++  // coalesced copy of a value that is still live after the op; no call happens
++  // here).
++  //
++  // If expect and replace share a register, that would also mutate expect, so
++  // the replacement is only swapped around the store then.
++  masm.storePtr(replace.reg, Address(StackPointer, -8));
++  if (expect != replace) {
+     masm.byteSwap64(replace);
+   }
+ #endif
+@@ -2541,23 +2544,29 @@ static void CompareExchange64(MacroAssembler& masm,
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+   // In-loop swap between ldarx and stdcx: byteSwap64 is register-only on
+   // every ISA level, so the reservation is preserved.
+-  if (access) {
+-    masm.byteSwap64(output);
+-  }
++  masm.byteSwap64(output);
+ #endif
+ 
+   masm.ma_cmp(output.reg, expect.reg, Assembler::NotEqual);
+   masm.ma_b(Assembler::NotEqual, &exit);
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  if (expect == replace) {
++    masm.byteSwap64(replace);
++  }
++#endif
+   masm.as_stdcx(replace.reg, r0, scratch);
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  if (expect == replace) {
++    masm.byteSwap64(replace);
++  }
++#endif
+   masm.ma_b(Assembler::NotEqual, &tryAgain);
+ 
+   masm.memoryBarrierAfter(sync);
+ 
+   masm.bind(&exit);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (access) {
+-    masm.loadPtr(Address(StackPointer, -8), replace.reg);
+-  }
++  masm.loadPtr(Address(StackPointer, -8), replace.reg);
+ #endif
+ }
+ 
+@@ -2594,18 +2603,15 @@ static void AtomicExchange(MacroAssembler& masm,
+     masm.memoryBarrierBefore(sync);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    // wasm atomic memory is little-endian. Byte-reverse the to-be-stored value
+-    // to native once before the loop (it is constant across retries) and the
+-    // loaded old value to LE after the loop. The byte-reversal mutates value
+-    // in place; preserve the caller's register across it via the ABI
+-    // protected zone below SP (this input may be a coalesced copy of a value
+-    // that is still live after the op; no call happens here). JS atomics
+-    // (access == nullptr) are native byte order, so no swap.
+-    if (access) {
+-      masm.storePtr(value, Address(StackPointer, -8));
+-      masm.as_rldicl(value, value, 0, 32);
+-      masm.byteSwap32(value);
+-    }
++    // wasm memory and typed arrays are little-endian. Byte-reverse the
++    // to-be-stored value to native once before the loop (it is constant across
++    // retries) and the loaded old value to LE after the loop. The byte-reversal
++    // mutates value in place; preserve the caller's register across it via the
++    // ABI protected zone below SP (this input may be a coalesced copy of a
++    // value that is still live after the op; no call happens here).
++    masm.storePtr(value, Address(StackPointer, -8));
++    masm.as_rldicl(value, value, 0, 32);
++    masm.byteSwap32(value);
+ #endif
+ 
+     masm.bind(&again);
+@@ -2623,10 +2629,8 @@ static void AtomicExchange(MacroAssembler& masm,
+     masm.memoryBarrierAfter(sync);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access) {
+-      masm.byteSwap32(output);
+-      masm.loadPtr(Address(StackPointer, -8), value);
+-    }
++    masm.byteSwap32(output);
++    masm.loadPtr(Address(StackPointer, -8), value);
+ #endif
+     // lwarx zero-extends; sign-extend for 32-bit canonical form.
+     masm.as_extsw(output, output);
+@@ -2640,7 +2644,7 @@ static void AtomicExchange(MacroAssembler& masm,
+     SubwordAtomicPrologue970(masm, nbytes, memTemp, offsetTemp, maskTemp);
+     masm.as_rlwinm(valueTemp, value, 0, nbytes == 1 ? 24 : 16, 31);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -2664,7 +2668,7 @@ static void AtomicExchange(MacroAssembler& masm,
+     masm.memoryBarrierAfter(sync);
+     masm.as_srw(output, output, offsetTemp);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, output, r0);
+     }
+ #endif
+@@ -2703,20 +2707,15 @@ static void AtomicExchange(MacroAssembler& masm,
+   } else {
+     masm.as_lharx(output, r0, memTemp);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    // wasm atomic memory is little-endian: store value byte-reversed to native
+-    // (rlwinm+rlwimi keeps it in offsetTemp, leaving value intact for retries)
+-    // and byte-reverse the loaded old value to LE. JS atomics (access ==
+-    // nullptr) are native byte order, so store/return as-is.
+-    if (access) {
+-      masm.as_rlwinm(offsetTemp, value, 8, 16, 23);
+-      masm.as_rlwimi(offsetTemp, value, 24, 24, 31);
+-      masm.as_sthcx(offsetTemp, r0, memTemp);
+-      masm.as_rlwinm(offsetTemp, output, 8, 16, 23);
+-      masm.as_rlwimi(offsetTemp, output, 24, 24, 31);
+-      masm.as_or_(output, offsetTemp, offsetTemp);
+-    } else {
+-      masm.as_sthcx(value, r0, memTemp);
+-    }
++    // wasm memory and typed arrays are little-endian: store value byte-reversed
++    // to native (rlwinm+rlwimi keeps it in offsetTemp, leaving value intact for
++    // retries) and byte-reverse the loaded old value to LE.
++    masm.as_rlwinm(offsetTemp, value, 8, 16, 23);
++    masm.as_rlwimi(offsetTemp, value, 24, 24, 31);
++    masm.as_sthcx(offsetTemp, r0, memTemp);
++    masm.as_rlwinm(offsetTemp, output, 8, 16, 23);
++    masm.as_rlwimi(offsetTemp, output, 24, 24, 31);
++    masm.as_or_(output, offsetTemp, offsetTemp);
+ #else
+     masm.as_sthcx(value, r0, memTemp);
+ #endif
+@@ -2751,17 +2750,14 @@ static void AtomicExchange64(MacroAssembler& masm,
+   masm.memoryBarrierBefore(sync);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  // wasm atomic memory is little-endian. Byte-reverse the to-be-stored value to
+-  // native once before the loop and the loaded old value to LE after. The
+-  // byte-reversal mutates value in place; preserve the caller's register
+-  // across it via the ABI protected zone below SP (this input may be a
+-  // coalesced copy of a value that is still live after the op; no call
+-  // happens here). JS atomics (access == nullptr) are native byte order, so
+-  // no swap.
+-  if (access) {
+-    masm.storePtr(value.reg, Address(StackPointer, -8));
+-    masm.byteSwap64(value);
+-  }
++  // wasm memory and typed arrays are little-endian. Byte-reverse the
++  // to-be-stored value to native once before the loop and the loaded old value
++  // to LE after. The byte-reversal mutates value in place; preserve the
++  // caller's register across it via the ABI protected zone below SP (this input
++  // may be a coalesced copy of a value that is still live after the op; no call
++  // happens here).
++  masm.storePtr(value.reg, Address(StackPointer, -8));
++  masm.byteSwap64(value);
+ #endif
+ 
+   masm.bind(&tryAgain);
+@@ -2780,10 +2776,8 @@ static void AtomicExchange64(MacroAssembler& masm,
+   masm.memoryBarrierAfter(sync);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (access) {
+-    masm.byteSwap64(output);
+-    masm.loadPtr(Address(StackPointer, -8), value.reg);
+-  }
++  masm.byteSwap64(output);
++  masm.loadPtr(Address(StackPointer, -8), value.reg);
+ #endif
+ }
+ 
+@@ -2831,15 +2825,12 @@ static void AtomicFetchOp(MacroAssembler& masm,
+     masm.as_lwarx(output, r0, memTemp);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    // wasm atomic memory is little-endian, but lwarx read the value natively.
+-    // Byte-reverse it to LE before the op (and the result before stwcx). The
+-    // scratch pool is exhausted by memTemp/scratch, so use the r0-based
+-    // helper (no GPR acquisition, no memory access, which would clear the
+-    // reservation). output then holds the LE old value to return. JS atomics
+-    // (access == nullptr) are native byte order, so no swap.
+-    if (access) {
+-      ReverseWordBytesForAtomics(masm, output);
+-    }
++    // wasm memory and typed arrays are little-endian, but lwarx read the value
++    // natively. Byte-reverse it to LE before the op (and the result before
++    // stwcx). The scratch pool is exhausted by memTemp/scratch, so use the
++    // r0-based helper (no GPR acquisition, no memory access, which would clear
++    // the reservation). output then holds the LE old value to return.
++    ReverseWordBytesForAtomics(masm, output);
+ #endif
+ 
+     switch (op) {
+@@ -2866,10 +2857,8 @@ static void AtomicFetchOp(MacroAssembler& masm,
+     // Byte-reverse the LE result back to native for the store. Mask the high
+     // 32 bits first (an Add/Sub may have carried into bit 32) so the swap
+     // operates only on the 32-bit result.
+-    if (access) {
+-      masm.as_rldicl(scratch, scratch, 0, 32);
+-      ReverseWordBytesForAtomics(masm, scratch);
+-    }
++    masm.as_rldicl(scratch, scratch, 0, 32);
++    ReverseWordBytesForAtomics(masm, scratch);
+ #endif
+ 
+     masm.as_stwcx(scratch, r0, memTemp);
+@@ -2903,7 +2892,7 @@ static void AtomicFetchOp(MacroAssembler& masm,
+     masm.as_lwarx(output, r0, memTemp);
+     masm.as_srw(valueTemp, output, offsetTemp);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -2927,7 +2916,7 @@ static void AtomicFetchOp(MacroAssembler& masm,
+         MOZ_CRASH();
+     }
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -2940,7 +2929,7 @@ static void AtomicFetchOp(MacroAssembler& masm,
+ 
+     masm.as_srw(output, output, offsetTemp);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, output, r0);
+     }
+ #endif
+@@ -2984,10 +2973,10 @@ static void AtomicFetchOp(MacroAssembler& masm,
+   }
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (nbytes == 2 && access) {
+-    // wasm atomic memory is little-endian; byte-reverse the loaded halfword
+-    // before the op (and the result before sthcx). offsetTemp is unused here.
+-    // JS atomics (access == nullptr) are native byte order, so no swap.
++  if (nbytes == 2) {
++    // wasm memory and typed arrays are little-endian; byte-reverse the loaded
++    // halfword before the op (and the result before sthcx). offsetTemp is
++    // unused here.
+     masm.as_rlwinm(offsetTemp, output, 8, 16, 23);
+     masm.as_rlwinm(output, output, 24, 24, 31);
+     masm.as_or_(output, output, offsetTemp);
+@@ -3015,7 +3004,7 @@ static void AtomicFetchOp(MacroAssembler& masm,
+   }
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (nbytes == 2 && access) {
++  if (nbytes == 2) {
+     // Byte-reverse the little-endian result back to native; sthcx stores the
+     // low 16 bits.
+     masm.as_rlwinm(offsetTemp, valueTemp, 8, 16, 23);
+@@ -3069,13 +3058,11 @@ static void AtomicFetchOp64(MacroAssembler& masm,
+   masm.as_ldarx(output.reg, r0, scratch);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  // wasm atomic memory is little-endian; byte-reverse the natively-loaded
+-  // value to LE before the op (and the result before stdcx). byteSwap64 is
+-  // register-only on every ISA level, so the reservation is preserved. JS
+-  // atomics (access == nullptr) are native byte order, so no swap.
+-  if (access) {
+-    masm.byteSwap64(output);
+-  }
++  // wasm memory and typed arrays are little-endian; byte-reverse the
++  // natively-loaded value to LE before the op (and the result before stdcx).
++  // byteSwap64 is register-only on every ISA level, so the reservation is
++  // preserved.
++  masm.byteSwap64(output);
+ #endif
+ 
+   switch (op) {
+@@ -3099,9 +3086,7 @@ static void AtomicFetchOp64(MacroAssembler& masm,
+   }
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (access) {
+-    masm.byteSwap64(temp);
+-  }
++  masm.byteSwap64(temp);
+ #endif
+ 
+   masm.as_stdcx(temp.reg, r0, scratch);
+@@ -3152,12 +3137,10 @@ static void AtomicEffectOp(MacroAssembler& masm,
+     masm.as_lwarx(scratch2, r0, scratch);
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    // wasm atomic memory is little-endian; byte-reverse the loaded value to LE
+-    // before the op and the result back to native before stwcx (VSX scratch).
+-    // JS atomics (access == nullptr) are native byte order, so no swap.
+-    if (access) {
+-      ReverseWordBytesForAtomics(masm, scratch2);
+-    }
++    // wasm memory and typed arrays are little-endian; byte-reverse the loaded
++    // value to LE before the op and the result back to native before stwcx (VSX
++    // scratch).
++    ReverseWordBytesForAtomics(masm, scratch2);
+ #endif
+ 
+     switch (op) {
+@@ -3181,10 +3164,8 @@ static void AtomicEffectOp(MacroAssembler& masm,
+     }
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access) {
+-      masm.as_rldicl(scratch2, scratch2, 0, 32);
+-      ReverseWordBytesForAtomics(masm, scratch2);
+-    }
++    masm.as_rldicl(scratch2, scratch2, 0, 32);
++    ReverseWordBytesForAtomics(masm, scratch2);
+ #endif
+ 
+     masm.as_stwcx(scratch2, r0, scratch);
+@@ -3212,7 +3193,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
+     masm.as_lwarx(scratch2, r0, scratch);
+     masm.as_srw(valueTemp, scratch2, offsetTemp);
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -3236,7 +3217,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
+         MOZ_CRASH();
+     }
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-    if (access && nbytes == 2) {
++    if (nbytes == 2) {
+       SwapHalf(masm, valueTemp, r0);
+     }
+ #endif
+@@ -3276,10 +3257,10 @@ static void AtomicEffectOp(MacroAssembler& masm,
+   }
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (nbytes == 2 && access) {
+-    // wasm atomic memory is little-endian; byte-reverse the loaded halfword
+-    // before the op and the result before sthcx. offsetTemp is unused here.
+-    // JS atomics (access == nullptr) are native byte order, so no swap.
++  if (nbytes == 2) {
++    // wasm memory and typed arrays are little-endian; byte-reverse the loaded
++    // halfword before the op and the result before sthcx. offsetTemp is unused
++    // here.
+     masm.as_rlwinm(offsetTemp, scratch2, 8, 16, 23);
+     masm.as_rlwinm(scratch2, scratch2, 24, 24, 31);
+     masm.as_or_(scratch2, scratch2, offsetTemp);
+@@ -3307,7 +3288,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
+   }
+ 
+ #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+-  if (nbytes == 2 && access) {
++  if (nbytes == 2) {
+     masm.as_rlwinm(offsetTemp, scratch2, 8, 16, 23);
+     masm.as_rlwinm(scratch2, scratch2, 24, 24, 31);
+     masm.as_or_(scratch2, scratch2, offsetTemp);
+diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.h b/js/src/jit/ppc64/MacroAssembler-ppc64.h
+index a7260c8bd3..ce257b40d0 100644
+--- a/js/src/jit/ppc64/MacroAssembler-ppc64.h
++++ b/js/src/jit/ppc64/MacroAssembler-ppc64.h
+@@ -7,6 +7,8 @@
+ #ifndef jit_ppc64_MacroAssembler_ppc64_h
+ #define jit_ppc64_MacroAssembler_ppc64_h
+ 
++#include "mozilla/EndianUtils.h"
++
+ #include "jit/MoveResolver.h"
+ #include "jit/ppc64/Assembler-ppc64.h"
+ #include "wasm/WasmBuiltins.h"
+@@ -130,6 +132,11 @@ class ScratchTagScopeRelease {
+   ~ScratchTagScopeRelease() { ts_->reacquire(); }
+ };
+ 
++// Typed array elements are little-endian on all hosts.
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++#  define JS_CODEGEN_BYTE_REVERSED_TYPED_ARRAYS
++#endif
++
+ class MacroAssemblerPPC64 : public Assembler {
+  protected:
+   MacroAssembler& asMasm();
+@@ -703,6 +710,171 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+     x_srdi(scratch, src, 32);
+     as_stwbrx(scratch, base, r0);
+   }
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  // Byte-reversed accesses for typed array elements, which are little-endian on
++  // all hosts. They use at most one scratch register in addition to r0, which
++  // can serve as RB, and as RT/RS.
++
++  // Call |emit(ra, rb)| with the operands of an indexed-form access to |mem|.
++  // |rb| may be r0.
++  template <typename Emit>
++  void withIndexedAddress(const Address& mem, Emit emit) {
++    if (mem.offset == 0) {
++      emit(r0, mem.base);
++    } else {
++      movePtr(ImmWord(intptr_t(mem.offset)), r0);
++      emit(mem.base, r0);
++    }
++  }
++  template <typename Emit>
++  void withIndexedAddress(const BaseIndex& mem, Emit emit) {
++    MOZ_ASSERT(mem.offset == 0);
++    if (mem.scale == TimesOne) {
++      emit(mem.base, mem.index);
++    } else {
++      x_sldi(r0, mem.index, mem.scale);
++      emit(mem.base, r0);
++    }
++  }
++
++  template <typename T>
++  void load16ZeroExtendByteReversed(const T& src, Register dest) {
++    withIndexedAddress(
++        src, [&](Register ra, Register rb) { as_lhbrx(dest, ra, rb); });
++  }
++  template <typename T>
++  void load16SignExtendByteReversed(const T& src, Register dest) {
++    load16ZeroExtendByteReversed(src, dest);
++    as_extsh(dest, dest);
++  }
++  template <typename T>
++  void load32ByteReversed(const T& src, Register dest) {
++    withIndexedAddress(
++        src, [&](Register ra, Register rb) { as_lwbrx(dest, ra, rb); });
++    as_extsw(dest, dest);
++  }
++  template <typename T>
++  void load64ByteReversed(const T& src, Register64 dest) {
++    if (HasVSX()) {
++      withIndexedAddress(
++          src, [&](Register ra, Register rb) { as_ldbrx(dest.reg, ra, rb); });
++      return;
++    }
++    UseScratchRegisterScope temps(*this);
++    Register addr = temps.Acquire();
++    computeEffectiveAddress(src, addr);
++    as_lwbrx(r0, r0, addr);
++    as_addi(addr, addr, 4);
++    as_lwbrx(dest.reg, r0, addr);
++    x_sldi(dest.reg, dest.reg, 32);
++    as_rldimi(dest.reg, r0, 0, 32);
++  }
++  template <typename T>
++  void loadFloat32ByteReversed(const T& src, FloatRegister dest) {
++    withIndexedAddress(src,
++                       [&](Register ra, Register rb) { as_lwbrx(r0, ra, rb); });
++    if (HasVSX()) {
++      x_sldi(r0, r0, 32);
++      ma_mtfprd(dest, r0);
++      as_xscvspdpn(dest, dest);
++    } else {
++      as_stw(r0, StackPointer, -8);
++      as_lfs(dest, StackPointer, -8);
++    }
++  }
++  template <typename T>
++  void loadDoubleByteReversed(const T& src, FloatRegister dest) {
++    if (HasVSX()) {
++      withIndexedAddress(
++          src, [&](Register ra, Register rb) { as_ldbrx(r0, ra, rb); });
++      ma_mtfprd(dest, r0);
++      return;
++    }
++    UseScratchRegisterScope temps(*this);
++    Register addr = temps.Acquire();
++    computeEffectiveAddress(src, addr);
++    as_lwbrx(r0, r0, addr);
++    as_stw(r0, StackPointer, -4);
++    as_addi(addr, addr, 4);
++    as_lwbrx(r0, r0, addr);
++    as_stw(r0, StackPointer, -8);
++    as_lfd(dest, StackPointer, -8);
++  }
++
++  template <typename T>
++  void store16ByteReversed(Register src, const T& dest) {
++    withIndexedAddress(
++        dest, [&](Register ra, Register rb) { as_sthbrx(src, ra, rb); });
++  }
++  template <typename T>
++  void store16ByteReversed(Imm32 imm, const T& dest) {
++    store16(
++        Imm32(mozilla::NativeEndian::swapToLittleEndian(int16_t(imm.value))),
++        dest);
++  }
++  template <typename T>
++  void store32ByteReversed(Register src, const T& dest) {
++    withIndexedAddress(
++        dest, [&](Register ra, Register rb) { as_stwbrx(src, ra, rb); });
++  }
++  template <typename T>
++  void store32ByteReversed(Imm32 imm, const T& dest) {
++    store32(Imm32(mozilla::NativeEndian::swapToLittleEndian(imm.value)), dest);
++  }
++  template <typename T>
++  void store64ByteReversed(Register64 src, const T& dest) {
++    if (HasVSX()) {
++      withIndexedAddress(
++          dest, [&](Register ra, Register rb) { as_stdbrx(src.reg, ra, rb); });
++      return;
++    }
++    UseScratchRegisterScope temps(*this);
++    Register addr = temps.Acquire();
++    computeEffectiveAddress(dest, addr);
++    as_stwbrx(src.reg, r0, addr);
++    as_addi(addr, addr, 4);
++    x_srdi(r0, src.reg, 32);
++    as_stwbrx(r0, r0, addr);
++  }
++  template <typename T>
++  void store64ByteReversed(Imm64 imm, const T& dest) {
++    store64(Imm64(mozilla::NativeEndian::swapToLittleEndian(imm.value)), dest);
++  }
++  template <typename T>
++  void storeFloat32ByteReversed(FloatRegister src, const T& dest) {
++    UseScratchRegisterScope temps(*this);
++    Register temp = temps.Acquire();
++    // See MacroAssembler::moveFloat32ToGPR.
++    if (HasVSX()) {
++      as_xscvdpspn(ScratchDoubleReg, src);
++      ma_mffprd(temp, ScratchDoubleReg);
++      x_srdi(temp, temp, 32);
++    } else {
++      as_stfs(src, StackPointer, -8);
++      as_lwz(temp, StackPointer, -8);
++    }
++    store32ByteReversed(temp, dest);
++  }
++  template <typename T>
++  void storeDoubleByteReversed(FloatRegister src, const T& dest) {
++    UseScratchRegisterScope temps(*this);
++    Register temp = temps.Acquire();
++    if (HasVSX()) {
++      ma_mffprd(temp, src);
++      withIndexedAddress(
++          dest, [&](Register ra, Register rb) { as_stdbrx(temp, ra, rb); });
++      return;
++    }
++    as_stfd(src, StackPointer, -8);
++    computeEffectiveAddress(dest, temp);
++    as_lwz(r0, StackPointer, -4);
++    as_stwbrx(r0, r0, temp);
++    as_addi(temp, temp, 4);
++    as_lwz(r0, StackPointer, -8);
++    as_stwbrx(r0, r0, temp);
++  }
++#endif
++
+   // Load a 32-bit FPR constant from the inline constant pool.
+   // Same shape as loadFromPoolFloat64 (above). lfs/plfs auto-expand the
+   // 32-bit single-precision value to double in the FPR, so no follow-up
+diff --git a/js/src/vm/StructuredClone.cpp b/js/src/vm/StructuredClone.cpp
+index 86f1747652..acb0f25e64 100644
+--- a/js/src/vm/StructuredClone.cpp
++++ b/js/src/vm/StructuredClone.cpp
+@@ -63,6 +63,7 @@
+ #include "vm/RegExpObject.h"
+ #include "vm/SavedFrame.h"
+ #include "vm/SharedArrayObject.h"
++#include "vm/TypedArrayElement.h"
+ #include "vm/TypedArrayObject.h"
+ #include "wasm/WasmJS.h"
+ 
+@@ -3108,6 +3109,15 @@ bool JSStructuredCloneReader::readV1ArrayBuffer(uint32_t arrayType,
+   ArrayBufferObject& buffer = obj->as<ArrayBufferObject>();
+   MOZ_ASSERT(buffer.byteLength() == nbytes);
+ 
++  // readArray converts the elements to host byte order.
++  auto readElements = [&](auto* data) {
++    if (!in.readArray(data, nelems)) {
++      return false;
++    }
++    SwapTypedArrayElementsInPlace(data, nelems);
++    return true;
++  };
++
+   switch (arrayType) {
+     case Scalar::Int8:
+     case Scalar::Uint8:
+@@ -3115,15 +3125,15 @@ bool JSStructuredCloneReader::readV1ArrayBuffer(uint32_t arrayType,
+       return in.readArray((uint8_t*)buffer.dataPointer(), nelems);
+     case Scalar::Int16:
+     case Scalar::Uint16:
+-      return in.readArray((uint16_t*)buffer.dataPointer(), nelems);
++      return readElements((uint16_t*)buffer.dataPointer());
+     case Scalar::Int32:
+     case Scalar::Uint32:
+     case Scalar::Float32:
+-      return in.readArray((uint32_t*)buffer.dataPointer(), nelems);
++      return readElements((uint32_t*)buffer.dataPointer());
+     case Scalar::Float64:
+     case Scalar::BigInt64:
+     case Scalar::BigUint64:
+-      return in.readArray((uint64_t*)buffer.dataPointer(), nelems);
++      return readElements((uint64_t*)buffer.dataPointer());
+     default:
+       MOZ_CRASH("Can't happen: arrayType range checked by caller");
+   }
+diff --git a/js/src/vm/TypedArrayElement.h b/js/src/vm/TypedArrayElement.h
+new file mode 100644
+index 0000000000..09185d6e1b
+--- /dev/null
++++ b/js/src/vm/TypedArrayElement.h
+@@ -0,0 +1,208 @@
++/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*-
++ * vim: set ts=8 sts=2 et sw=2 tw=80:
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef vm_TypedArrayElement_h
++#define vm_TypedArrayElement_h
++
++/*
++ * Byte order of typed array elements.
++ *
++ * The [[LittleEndian]] field of the agent record, i.e. the byte order used for
++ * the elements of typed arrays, is implementation-defined. Wasm memory is
++ * always little-endian though, and so much web content (every Emscripten
++ * program, for one) accesses wasm memory through typed arrays that a
++ * big-endian [[LittleEndian]] = false agent isn't web-compatible. SpiderMonkey
++ * therefore stores typed array elements in little-endian order on all hosts.
++ *
++ * On little-endian hosts everything in this file is a plain memory access. On
++ * big-endian hosts, C++ code must not dereference pointers to elements larger
++ * than one byte directly, but has to go through the functions below. The JIT
++ * counterparts are MacroAssembler::{loadFrom,storeTo}Typed*Array and the
++ * JS atomics in the platform's MacroAssembler.
++ */
++
++#include "mozilla/Casting.h"
++#include "mozilla/EndianUtils.h"
++
++#include <stddef.h>
++#include <stdint.h>
++#include <type_traits>
++
++#include "jit/AtomicOperations.h"
++#include "js/experimental/TypedData.h"  // JS::SwapTypedArrayElementsInPlace
++#include "vm/SharedMem.h"
++
++namespace js {
++
++using JS::SwapTypedArrayElementsInPlace;
++using JS::TypedArrayElementIsSwapped;
++
++namespace detail {
++template <size_t Size>
++struct ElementBits;
++template <>
++struct ElementBits<1> {
++  using Type = uint8_t;
++};
++template <>
++struct ElementBits<2> {
++  using Type = uint16_t;
++};
++template <>
++struct ElementBits<4> {
++  using Type = uint32_t;
++};
++template <>
++struct ElementBits<8> {
++  using Type = uint64_t;
++};
++}  // namespace detail
++
++template <typename T>
++using TypedArrayElementBits = typename detail::ElementBits<sizeof(T)>::Type;
++
++// Convert between a value and the integer that represents it when the
++// element's memory is accessed in host byte order. Works on the bits, because
++// moving a byte-swapped value through a floating point register can change it.
++template <typename T>
++inline TypedArrayElementBits<T> ToTypedArrayElementBits(T value) {
++  auto bits = mozilla::BitwiseCast<TypedArrayElementBits<T>>(value);
++  if constexpr (TypedArrayElementIsSwapped<T>) {
++    bits = mozilla::NativeEndian::swapToLittleEndian(bits);
++  }
++  return bits;
++}
++
++template <typename T>
++inline T FromTypedArrayElementBits(TypedArrayElementBits<T> bits) {
++  if constexpr (TypedArrayElementIsSwapped<T>) {
++    bits = mozilla::NativeEndian::swapFromLittleEndian(bits);
++  }
++  return mozilla::BitwiseCast<T>(bits);
++}
++
++// Load or store an element using |Ops| (SharedOps or UnsharedOps).
++template <typename Ops, typename T>
++inline T LoadTypedArrayElement(SharedMem<T*> addr) {
++  if constexpr (TypedArrayElementIsSwapped<T>) {
++    using Bits = TypedArrayElementBits<T>;
++    return FromTypedArrayElementBits<T>(Ops::load(addr.template cast<Bits*>()));
++  } else {
++    return Ops::load(addr);
++  }
++}
++
++template <typename Ops, typename T>
++inline void StoreTypedArrayElement(SharedMem<T*> addr, T value) {
++  if constexpr (TypedArrayElementIsSwapped<T>) {
++    using Bits = TypedArrayElementBits<T>;
++    Ops::store(addr.template cast<Bits*>(), ToTypedArrayElementBits(value));
++  } else {
++    Ops::store(addr, value);
++  }
++}
++
++// Sequentially consistent accesses to typed array elements, i.e. the
++// counterpart of jit::AtomicOperations for the Atomics object.
++class TypedArrayAtomics {
++  using AtomicOperations = jit::AtomicOperations;
++
++  template <typename T>
++  static T swap(T value) {
++    if constexpr (TypedArrayElementIsSwapped<T>) {
++      return mozilla::NativeEndian::swapToLittleEndian(value);
++    } else {
++      return value;
++    }
++  }
++
++  // Additions carry from the least to the most significant byte, so there's no
++  // way to perform them on swapped values.
++  template <typename T, typename Op>
++  static T fetchOp(SharedMem<T*> addr, Op op) {
++    static_assert(TypedArrayElementIsSwapped<T>);
++    T old = AtomicOperations::loadSeqCst(addr);
++    while (true) {
++      T actual = AtomicOperations::compareExchangeSeqCst(addr, old,
++                                                         swap(op(swap(old))));
++      if (actual == old) {
++        return swap(old);
++      }
++      old = actual;
++    }
++  }
++
++  template <typename T>
++  using Unsigned = std::make_unsigned_t<T>;
++
++ public:
++  template <typename T>
++  static T loadSeqCst(SharedMem<T*> addr) {
++    return swap(AtomicOperations::loadSeqCst(addr));
++  }
++
++  template <typename T>
++  static T loadSafeWhenRacy(SharedMem<T*> addr) {
++    return swap(AtomicOperations::loadSafeWhenRacy(addr));
++  }
++
++  template <typename T>
++  static void storeSeqCst(SharedMem<T*> addr, T value) {
++    AtomicOperations::storeSeqCst(addr, swap(value));
++  }
++
++  template <typename T>
++  static T exchangeSeqCst(SharedMem<T*> addr, T value) {
++    return swap(AtomicOperations::exchangeSeqCst(addr, swap(value)));
++  }
++
++  template <typename T>
++  static T compareExchangeSeqCst(SharedMem<T*> addr, T oldval, T newval) {
++    return swap(AtomicOperations::compareExchangeSeqCst(addr, swap(oldval),
++                                                        swap(newval)));
++  }
++
++  template <typename T>
++  static T fetchAddSeqCst(SharedMem<T*> addr, T value) {
++    if constexpr (TypedArrayElementIsSwapped<T>) {
++      return fetchOp(addr, [value](T old) {
++        return T(Unsigned<T>(old) + Unsigned<T>(value));
++      });
++    } else {
++      return AtomicOperations::fetchAddSeqCst(addr, value);
++    }
++  }
++
++  template <typename T>
++  static T fetchSubSeqCst(SharedMem<T*> addr, T value) {
++    if constexpr (TypedArrayElementIsSwapped<T>) {
++      return fetchOp(addr, [value](T old) {
++        return T(Unsigned<T>(old) - Unsigned<T>(value));
++      });
++    } else {
++      return AtomicOperations::fetchSubSeqCst(addr, value);
++    }
++  }
++
++  template <typename T>
++  static T fetchAndSeqCst(SharedMem<T*> addr, T value) {
++    return swap(AtomicOperations::fetchAndSeqCst(addr, swap(value)));
++  }
++
++  template <typename T>
++  static T fetchOrSeqCst(SharedMem<T*> addr, T value) {
++    return swap(AtomicOperations::fetchOrSeqCst(addr, swap(value)));
++  }
++
++  template <typename T>
++  static T fetchXorSeqCst(SharedMem<T*> addr, T value) {
++    return swap(AtomicOperations::fetchXorSeqCst(addr, swap(value)));
++  }
++};
++
++}  // namespace js
++
++#endif  // vm_TypedArrayElement_h
+diff --git a/js/src/vm/TypedArrayObject-inl.h b/js/src/vm/TypedArrayObject-inl.h
+index 2702836452..4a32bb6538 100644
+--- a/js/src/vm/TypedArrayObject-inl.h
++++ b/js/src/vm/TypedArrayObject-inl.h
+@@ -27,6 +27,7 @@
+ #include "vm/BigIntType.h"
+ #include "vm/Float16.h"
+ #include "vm/NativeObject.h"
++#include "vm/TypedArrayElement.h"
+ #include "vm/Uint8Clamped.h"
+ 
+ #include "gc/ObjectKind-inl.h"
+@@ -265,7 +266,8 @@ class ElementSpecific {
+       SharedMem<T*> dest, SharedMem<void*> data, size_t count, size_t offset) {
+     SharedMem<From*> src = data.cast<From*>() + offset;
+     for (size_t i = 0; i < count; ++i) {
+-      Ops::store(dest++, ConvertNumber<T>(LoadOps::load(src++)));
++      StoreTypedArrayElement<Ops>(
++          dest++, ConvertNumber<T>(LoadTypedArrayElement<LoadOps>(src++)));
+     }
+   }
+ 
+@@ -435,7 +437,8 @@ class ElementSpecific {
+           if (!canConvertInfallibly(srcValues[i])) {
+             break;
+           }
+-          Ops::store(dest + i, infallibleValueToNative(srcValues[i]));
++          StoreTypedArrayElement<Ops>(dest + i,
++                                      infallibleValueToNative(srcValues[i]));
+         }
+         if (i == len) {
+           return true;
+@@ -473,7 +476,7 @@ class ElementSpecific {
+       // detaches the underlying array buffer or GC moves the data.
+       SharedMem<T*> dest =
+           Ops::extract(target).template cast<T*>() + offset + i;
+-      Ops::store(dest, n);
++      StoreTypedArrayElement<Ops>(dest, n);
+     }
+ 
+     return true;
+@@ -504,7 +507,8 @@ class ElementSpecific {
+       if (!canConvertInfallibly(srcValues[i])) {
+         break;
+       }
+-      Ops::store(dest + i, infallibleValueToNative(srcValues[i]));
++      StoreTypedArrayElement<Ops>(dest + i,
++                                  infallibleValueToNative(srcValues[i]));
+     }
+     if (i == len) {
+       return true;
+@@ -533,7 +537,7 @@ class ElementSpecific {
+ 
+       // Compute every iteration in case GC moves the data.
+       SharedMem<T*> newDest = Ops::extract(target).template cast<T*>();
+-      Ops::store(newDest + i, n);
++      StoreTypedArrayElement<Ops>(newDest + i, n);
+     }
+ 
+     return true;
+diff --git a/js/src/vm/TypedArrayObject.cpp b/js/src/vm/TypedArrayObject.cpp
+index 421553c489..c162bc3c22 100644
+--- a/js/src/vm/TypedArrayObject.cpp
++++ b/js/src/vm/TypedArrayObject.cpp
+@@ -872,13 +872,13 @@ class TypedArrayObjectTemplate {
+ 
+   static const NativeType getIndex(TypedArrayObject* tarray, size_t index) {
+     MOZ_ASSERT(index < tarray->length().valueOr(0));
+-    return jit::AtomicOperations::loadSafeWhenRacy(
++    return LoadTypedArrayElement<SharedOps>(
+         tarray->dataPointerEither().cast<NativeType*>() + index);
+   }
+ 
+   static void setIndex(TypedArrayObject& tarray, size_t index, NativeType val) {
+     MOZ_ASSERT(index < tarray.length().valueOr(0));
+-    jit::AtomicOperations::storeSafeWhenRacy(
++    StoreTypedArrayElement<SharedOps>(
+         tarray.dataPointerEither().cast<NativeType*>() + index, val);
+   }
+ 
+@@ -2481,7 +2481,7 @@ static int64_t TypedArrayIndexOfNaive(TypedArrayObject* tarray, size_t k,
+   SharedMem<NativeType*> data =
+       Ops::extract(tarray).template cast<NativeType*>();
+   for (size_t i = k; i < len; i++) {
+-    NativeType element = Ops::load(data + i);
++    NativeType element = LoadTypedArrayElement<Ops>(data + i);
+     if (element == searchElement) {
+       return int64_t(i);
+     }
+@@ -2507,7 +2507,7 @@ static int64_t TypedArrayIndexOfSIMD(TypedArrayObject* tarray, size_t k,
+     auto* data =
+         UnsharedOps::extract(tarray).cast<char16_t*>().unwrapUnshared();
+     auto* ptr = mozilla::SIMD::memchr16(
+-        data + k, mozilla::BitwiseCast<char16_t>(searchElement), len - k);
++        data + k, char16_t(ToTypedArrayElementBits(searchElement)), len - k);
+     if (!ptr) {
+       return -1;
+     }
+@@ -2516,7 +2516,7 @@ static int64_t TypedArrayIndexOfSIMD(TypedArrayObject* tarray, size_t k,
+     auto* data =
+         UnsharedOps::extract(tarray).cast<uint32_t*>().unwrapUnshared();
+     auto* ptr = mozilla::SIMD::memchr32(
+-        data + k, mozilla::BitwiseCast<uint32_t>(searchElement), len - k);
++        data + k, ToTypedArrayElementBits(searchElement), len - k);
+     if (!ptr) {
+       return -1;
+     }
+@@ -2527,7 +2527,7 @@ static int64_t TypedArrayIndexOfSIMD(TypedArrayObject* tarray, size_t k,
+     auto* data =
+         UnsharedOps::extract(tarray).cast<uint64_t*>().unwrapUnshared();
+     auto* ptr = mozilla::SIMD::memchr64(
+-        data + k, mozilla::BitwiseCast<uint64_t>(searchElement), len - k);
++        data + k, ToTypedArrayElementBits(searchElement), len - k);
+     if (!ptr) {
+       return -1;
+     }
+@@ -2721,7 +2721,7 @@ static int64_t TypedArrayLastIndexOf(TypedArrayObject* tarray, size_t k,
+   SharedMem<NativeType*> data =
+       Ops::extract(tarray).template cast<NativeType*>();
+   for (size_t i = k + 1; i > 0;) {
+-    NativeType element = Ops::load(data + --i);
++    NativeType element = LoadTypedArrayElement<Ops>(data + --i);
+     if (element == searchElement) {
+       return int64_t(i);
+     }
+@@ -2944,7 +2944,7 @@ static int64_t TypedArrayIncludesNaN(TypedArrayObject* tarray, size_t k,
+   SharedMem<NativeType*> data =
+       Ops::extract(tarray).template cast<NativeType*>();
+   for (size_t i = k; i < len; i++) {
+-    NativeType element = Ops::load(data + i);
++    NativeType element = LoadTypedArrayElement<Ops>(data + i);
+     if (IsNaN(element)) {
+       return int64_t(i);
+     }
+@@ -3080,7 +3080,7 @@ static void TypedArrayFillLoop(TypedArrayObject* tarray, NativeType value,
+   SharedMem<NativeType*> data =
+       Ops::extract(tarray).template cast<NativeType*>();
+   for (size_t i = startIndex; i < endIndex; i++) {
+-    Ops::store(data + i, value);
++    StoreTypedArrayElement<Ops>(data + i, value);
+   }
+ }
+ 
+@@ -3592,7 +3592,7 @@ static void TypedArraySetElement(TypedArrayObject* tarray, size_t index,
+ 
+   SharedMem<NativeType*> data =
+       Ops::extract(tarray).template cast<NativeType*>();
+-  Ops::store(data + index, val);
++  StoreTypedArrayElement<Ops>(data + index, val);
+ }
+ 
+ /**
+@@ -6967,7 +6967,11 @@ TypedArrayStdSort(SharedMem<void*> data, size_t length) {
+ template <typename T, typename Ops>
+ static typename std::enable_if_t<std::is_same_v<Ops, UnsharedOps>, bool>
+ TypedArrayStdSort(JSContext* cx, TypedArrayObject* typedArray, size_t length) {
+-  TypedArrayStdSort<T>(typedArray->dataPointerEither(), length);
++  SharedMem<void*> data = typedArray->dataPointerEither();
++  T* unwrapped = data.cast<T*>().unwrapUnshared();
++  SwapTypedArrayElementsInPlace(unwrapped, length);
++  TypedArrayStdSort<T>(data, length);
++  SwapTypedArrayElementsInPlace(unwrapped, length);
+   return true;
+ }
+ 
+@@ -6985,7 +6989,9 @@ TypedArrayStdSort(JSContext* cx, TypedArrayObject* typedArray, size_t length) {
+ 
+   Ops::podCopy(unshared, data, length);
+ 
++  SwapTypedArrayElementsInPlace(ptr.get(), length);
+   TypedArrayStdSort<T>(unshared.template cast<void*>(), length);
++  SwapTypedArrayElementsInPlace(ptr.get(), length);
+ 
+   Ops::podCopy(data, unshared, length);
+ 
+@@ -7015,7 +7021,8 @@ static bool TypedArrayCountingSort(JSContext* cx, TypedArrayObject* typedArray,
+ 
+   // Populate the buffer.
+   for (size_t i = 0; i < length; i++) {
+-    UnsignedT val = ToCountingSortKey<T, UnsignedT>(Ops::load(data + i));
++    UnsignedT val =
++        ToCountingSortKey<T, UnsignedT>(LoadTypedArrayElement<Ops>(data + i));
+     buffer[val]++;
+   }
+ 
+@@ -7031,7 +7038,8 @@ static bool TypedArrayCountingSort(JSContext* cx, TypedArrayObject* typedArray,
+     MOZ_ASSERT(j <= length - i);
+ 
+     for (; j > 0; j--) {
+-      Ops::store(data + i++, FromCountingSortKey<T, UnsignedT>(val));
++      StoreTypedArrayElement<Ops>(data + i++,
++                                  FromCountingSortKey<T, UnsignedT>(val));
+     }
+   }
+ 
+@@ -7151,9 +7159,11 @@ static bool TypedArrayRadixSort(JSContext* cx, TypedArrayObject* typedArray,
+     data = unshared;
+   }
+ 
++  SwapTypedArrayElementsInPlace(data.unwrapUnshared(), length);
+   for (uint8_t col = 0; col < sizeof(UnsignedT); col++) {
+     SortByColumn<T, UnsignedT, UnsharedOps>(data, length, aux, col);
+   }
++  SwapTypedArrayElementsInPlace(data.unwrapUnshared(), length);
+ 
+   if constexpr (std::is_same_v<Ops, SharedOps>) {
+     Ops::podCopy(shared, unshared, length);
+@@ -7312,7 +7322,7 @@ static void StoreSortedElements(TypedArrayObject* tarray, Value* elements,
+     } else {
+       val = elements[i].toInt32();
+     }
+-    Ops::store(data + i, val);
++    StoreTypedArrayElement<Ops>(data + i, val);
+   }
+ }
+ 
+diff --git a/js/xpconnect/src/XPCConvert.cpp b/js/xpconnect/src/XPCConvert.cpp
+index 8cfe9df887..43c0b449f4 100644
+--- a/js/xpconnect/src/XPCConvert.cpp
++++ b/js/xpconnect/src/XPCConvert.cpp
+@@ -1435,6 +1435,8 @@ bool XPCConvert::JSArray2Native(JSContext* cx, JS::HandleValue aJSVal,
+ 
+     // Directly copy data into the allocated target buffer.
+     memcpy(buf, data, length * aEltType.Stride());
++    JS::SwapTypedArrayElementsInPlace(buf, length * aEltType.Stride(),
++                                      aEltType.Stride());
+     return true;
+   }
+ 
+-- 
+2.51.2
+

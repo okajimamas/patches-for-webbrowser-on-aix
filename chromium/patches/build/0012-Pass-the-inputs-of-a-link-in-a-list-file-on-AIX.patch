@@ -1,0 +1,55 @@
+From 3e7be5640c72fecd219e788b728555e8191659e7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Pass the inputs of a link in a list file on AIX
+
+The browser has more object names than the 1 MB that AIX allows for arguments, and its linker has no response files.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ toolchain/gcc_link_wrapper.py | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/toolchain/gcc_link_wrapper.py b/toolchain/gcc_link_wrapper.py
+index 5c08a7e..8874dd0 100755
+--- a/toolchain/gcc_link_wrapper.py
++++ b/toolchain/gcc_link_wrapper.py
+@@ -33,6 +33,28 @@ def CommandToRun(command):
+   return command
+ 
+ 
++def ListInputsInFile(command, output):
++  """Moves the objects and libraries of a link command into a list file.
++
++  AIX limits the arguments of a process to 1 MB by default and its linker has
++  no response files, but it reads the names of input files from a file (-f).
++  """
++  rest, inputs = [], []
++  for arg in command:
++    if arg.startswith('@'):
++      with open(arg[1:]) as f:
++        words = f.read().split()
++    else:
++      words = [arg]
++    for word in words:
++      is_input = word.endswith(('.o', '.a', '.rlib')) and word[0] != '-'
++      (inputs if is_input else rest).append(word)
++  list_file = output + '.inputs'
++  with open(list_file, 'w') as f:
++    f.write(''.join(name + '\n' for name in inputs))
++  return rest + ['-Wl,-f' + list_file]
++
++
+ def main():
+   parser = argparse.ArgumentParser(description=__doc__)
+   parser.add_argument('--strip',
+@@ -54,6 +76,9 @@ def main():
+                       help='Linking command')
+   args = parser.parse_args()
+ 
++  if sys.platform.startswith('aix'):
++    args.command = ListInputsInFile(args.command, args.output)
++
+   # Work-around for gold being slow-by-default. http://crbug.com/632230
+   fast_env = dict(os.environ)
+   fast_env['LC_ALL'] = 'C'

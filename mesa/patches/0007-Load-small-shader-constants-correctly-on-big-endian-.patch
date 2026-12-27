@@ -1,0 +1,32 @@
+From 386c74b448802903ee9498c4da99ce4eefc8905d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 19:20:57 -0600
+Subject: [PATCH 7/7] Load small shader constants correctly on big-endian
+ machines
+
+Constants with 1, 8 or 16 bits were read through the 64-bit member of the
+union, which has the value in its upper bits there, so they became 0. This
+broke comparisons of lowp and mediump integers with literals in OpenGL ES.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c b/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
+index af87520..51dc2b4 100644
+--- a/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
++++ b/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
+@@ -1321,8 +1321,7 @@ emit_load_const(struct lp_build_nir_context *bld_base,
+ 
+    for (unsigned i = 0; i < instr->def.num_components; i++) {
+      outval[i] = lp_build_const_int_vec(bld_base->base.gallivm, int_bld->type,
+-                                        bits == 32 ? instr->value[i].u32
+-                                                   : instr->value[i].u64);
++                                        nir_const_value_as_uint(instr->value[i], bits));
+    }
+    for (unsigned i = instr->def.num_components; i < NIR_MAX_VEC_COMPONENTS; i++) {
+       outval[i] = NULL;
+-- 
+2.51.2
+

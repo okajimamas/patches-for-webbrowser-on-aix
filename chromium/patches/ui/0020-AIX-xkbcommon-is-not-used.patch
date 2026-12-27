@@ -1,0 +1,23 @@
+From ba1ee2dfc850babaa3476062b1b24248b8cb7c3c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:24 -0600
+Subject: [PATCH] AIX: xkbcommon is not used
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/ui_features.gni | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/base/ui_features.gni b/base/ui_features.gni
+index 122a677..0a12d00 100644
+--- a/base/ui_features.gni
++++ b/base/ui_features.gni
+@@ -8,7 +8,7 @@ import("//build/config/ui.gni")
+ declare_args() {
+   # Optional system library.
+   use_xkbcommon =
+-      use_ozone && ((is_linux || current_os == "aix") || is_chromeos) && !is_castos &&
++      use_ozone && (is_linux || is_chromeos) && !is_castos &&
+       # Avoid needing the 32-bit version of this library when Android is
+       # building things via secondary toolchains.
+       target_os != "android"

@@ -1,0 +1,82 @@
+From 5407f5988d73c9499eb6e20d4c8ffcb22543b8f7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:23 -0600
+Subject: [PATCH] AIX: no Bluetooth transport type and advertising reset
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/api/bluetooth/bluetooth_api_utils.cc              | 6 +++---
+ .../api/bluetooth_low_energy/bluetooth_low_energy_api.cc  | 8 ++++----
+ 2 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/browser/api/bluetooth/bluetooth_api_utils.cc b/browser/api/bluetooth/bluetooth_api_utils.cc
+index 65d4ba5..5e069d2 100644
+--- a/browser/api/bluetooth/bluetooth_api_utils.cc
++++ b/browser/api/bluetooth/bluetooth_api_utils.cc
+@@ -20,7 +20,7 @@ namespace bluetooth = extensions::api::bluetooth;
+ using bluetooth::VendorIdSource;
+ using device::BluetoothDevice;
+ using device::BluetoothDeviceType;
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ using device::BluetoothTransport;
+ #endif
+ 
+@@ -94,7 +94,7 @@ bool ConvertDeviceTypeToApi(const BluetoothDeviceType& input,
+   }
+ }
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ bool ConvertTransportToApi(const BluetoothTransport& input,
+                            bluetooth::Transport* output) {
+   switch (input) {
+@@ -174,7 +174,7 @@ void BluetoothDeviceToApiDevice(const device::BluetoothDevice& device,
+   }
+ #endif
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   ConvertTransportToApi(device.GetType(), &(out->transport));
+ #endif
+ }
+diff --git a/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc b/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc
+index c8b0bf0..f3ae14b 100644
+--- a/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc
++++ b/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc
+@@ -87,7 +87,7 @@ const char kStatusAdvertisementAlreadyExists[] =
+     "An advertisement is already advertising";
+ const char kStatusAdvertisementDoesNotExist[] =
+     "This advertisement does not exist";
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ const char kStatusInvalidAdvertisingInterval[] =
+     "Invalid advertising interval specified.";
+ #endif
+@@ -1178,7 +1178,7 @@ bool BluetoothLowEnergyResetAdvertisingFunction::ParseParams() {
+ }
+ 
+ void BluetoothLowEnergyResetAdvertisingFunction::DoWork() {
+-#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
+   BluetoothLowEnergyEventRouter* event_router =
+       GetEventRouter(browser_context());
+ 
+@@ -1228,7 +1228,7 @@ bool BluetoothLowEnergySetAdvertisingIntervalFunction::ParseParams() {
+ }
+ 
+ void BluetoothLowEnergySetAdvertisingIntervalFunction::DoWork() {
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   BluetoothLowEnergyEventRouter* event_router =
+       GetEventRouter(browser_context());
+   event_router->adapter()->SetAdvertisingInterval(
+@@ -1245,7 +1245,7 @@ void BluetoothLowEnergySetAdvertisingIntervalFunction::DoWork() {
+ 
+ void BluetoothLowEnergySetAdvertisingIntervalFunction::ErrorCallback(
+     device::BluetoothAdvertisement::ErrorCode status) {
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   switch (status) {
+     case device::BluetoothAdvertisement::ErrorCode::
+         ERROR_INVALID_ADVERTISEMENT_INTERVAL:

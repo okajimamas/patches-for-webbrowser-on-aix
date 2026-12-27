@@ -1,0 +1,30 @@
+From 9e8877f1fae32921c208eb91cf69717900837f42 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:46 -0600
+Subject: [PATCH] [maglev][ppc] Round before storing a float32
+
+stfs truncates a double that isn't representable in single precision, so
+Float32Array elements got wrong last bits. Use frsp first.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/ppc/maglev-assembler-ppc-inl.h | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/maglev/ppc/maglev-assembler-ppc-inl.h b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 7accc5b..3dda4ae 100644
+--- a/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -704,7 +704,11 @@ inline void MaglevAssembler::LoadFloat32(DoubleRegister dst, MemOperand src) {
+   MacroAssembler::LoadF32(dst, src);
+ }
+ inline void MaglevAssembler::StoreFloat32(MemOperand dst, DoubleRegister src) {
+-  MacroAssembler::StoreF32(src, dst, r0);
++  // stfs doesn't round a value that isn't representable as a float32.
++  TemporaryRegisterScope temps(this);
++  DoubleRegister double_scratch = temps.AcquireScratchDouble();
++  frsp(double_scratch, src);
++  MacroAssembler::StoreF32(double_scratch, dst, r0);
+ }
+ inline void MaglevAssembler::LoadFloat64(DoubleRegister dst, MemOperand src) {
+   MacroAssembler::LoadF64(dst, src, r0);

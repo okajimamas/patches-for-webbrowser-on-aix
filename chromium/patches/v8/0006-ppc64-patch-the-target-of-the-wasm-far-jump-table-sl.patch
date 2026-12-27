@@ -1,0 +1,28 @@
+From d998533fad413ceb0ee28ecc894d6092b74dfc3e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 06:25:05 -0600
+Subject: [PATCH] ppc64: patch the target of the wasm far jump table slot
+
+PatchFarJumpSlot wrote to the padding after the target, so a slot kept
+jumping to itself once a function was out of range of a near jump.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/wasm/jump-table-assembler.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/wasm/jump-table-assembler.cc b/src/wasm/jump-table-assembler.cc
+index 7953adb..09e9c11 100644
+--- a/src/wasm/jump-table-assembler.cc
++++ b/src/wasm/jump-table-assembler.cc
+@@ -671,7 +671,9 @@ void JumpTableAssembler::EmitFarJumpSlot(Address target) {
+ // static
+ void JumpTableAssembler::PatchFarJumpSlot(WritableJitAllocation& jit_allocation,
+                                           Address slot, Address target) {
+-  Address target_addr = slot + kFarJumpTableSlotSize - 8;
++  // See {EmitFarJumpSlot} for the offset of the target. It is followed by two
++  // nops.
++  Address target_addr = slot + 8 * kInstrSize;
+   jit_allocation.WriteValue(target_addr, target, kRelaxedStore);
+ }
+ 

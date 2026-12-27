@@ -1,0 +1,42 @@
+From 7d780ddfac72a59a70fec0ca40ea4f9d72334ed8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:50:51 -0600
+Subject: [PATCH] Write the byte order of Cairo targets in
+ putImageData()
+
+The previous change to putImageData() had no effect: A8R8G8B8_UINT32 is
+already B8G8R8A8 on this branch. The colors were wrong because the memory of
+a Cairo target is A8R8G8B8 on big-endian machines. LockBits() reports that,
+but the format wasn't used.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/canvas/CanvasRenderingContext2D.cpp | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/dom/canvas/CanvasRenderingContext2D.cpp b/dom/canvas/CanvasRenderingContext2D.cpp
+index e8dacb0f5f..87ea97d2d6 100644
+--- a/dom/canvas/CanvasRenderingContext2D.cpp
++++ b/dom/canvas/CanvasRenderingContext2D.cpp
+@@ -6934,13 +6934,13 @@ void CanvasRenderingContext2D::PutImageData_explicit(
+     dstFormat = sourceSurface->GetFormat();
+   }
+ 
+-  // Skia stores B8G8R8A8 in this order also on big-endian machines, where it
+-  // isn't the same as A8R8G8B8_UINT32. So use the format of the destination.
++  // On big-endian machines the memory of a Cairo target is A8R8G8B8, while
++  // A8R8G8B8_UINT32 means B8G8R8A8 here. So use the format of the destination.
+   SurfaceFormat putFormat = mOpaque ? SurfaceFormat::X8R8G8B8_UINT32
+                                     : SurfaceFormat::A8R8G8B8_UINT32;
+-  if (dstFormat == SurfaceFormat::B8G8R8A8 ||
+-      dstFormat == SurfaceFormat::B8G8R8X8) {
+-    putFormat = mOpaque ? SurfaceFormat::B8G8R8X8 : SurfaceFormat::B8G8R8A8;
++  if (dstFormat == SurfaceFormat::A8R8G8B8 ||
++      dstFormat == SurfaceFormat::X8R8G8B8) {
++    putFormat = mOpaque ? SurfaceFormat::X8R8G8B8 : SurfaceFormat::A8R8G8B8;
+   }
+ 
+   arr.ProcessData(
+-- 
+2.51.2
+

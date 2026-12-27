@@ -1,0 +1,34 @@
+From cfeb174e31834f609aa1d2096267b0734dad9bcd Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:44:35 -0600
+Subject: [PATCH] inspector: pass 16-bit strings as bytes, low byte first
+
+fromUTF16LE() swaps the bytes on big endian machines, but got numbers from the parser.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../inspector_protocol/lib/Values_cpp.template        | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/third_party/inspector_protocol/lib/Values_cpp.template b/third_party/inspector_protocol/lib/Values_cpp.template
+index abeee79..51d1281 100644
+--- a/third_party/inspector_protocol/lib/Values_cpp.template
++++ b/third_party/inspector_protocol/lib/Values_cpp.template
+@@ -82,8 +82,15 @@ class ValueParserHandler : public ParserHandler {
+   }
+ 
+   void HandleString16(span<uint16_t> chars) override {
+-    AddStringToParent(
+-        StringUtil::fromUTF16LE(chars.data(), chars.size()));
++    // The parser hands over numbers, but fromUTF16LE() wants bytes.
++    std::vector<uint8_t> bytes;
++    bytes.reserve(2 * chars.size());
++    for (uint16_t c : chars) {
++      bytes.push_back(static_cast<uint8_t>(c));
++      bytes.push_back(static_cast<uint8_t>(c >> 8));
++    }
++    AddStringToParent(StringUtil::fromUTF16LE(
++        reinterpret_cast<const uint16_t*>(bytes.data()), chars.size()));
+   }
+ 
+   void HandleBinary(span<uint8_t> bytes) override {

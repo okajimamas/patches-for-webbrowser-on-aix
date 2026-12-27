@@ -1,0 +1,24 @@
+From 4f66e4386db8018d8b99c0100e6f0c3c6f13eb1d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:03:32 -0600
+Subject: [PATCH] AIX: include <cstdlib> before a member called realloc
+
+realloc is a macro there, so the member had two names depending on the order of the headers.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/private/base/SkTemplates.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/include/private/base/SkTemplates.h b/include/private/base/SkTemplates.h
+index a7abd0b..504ce9f 100644
+--- a/include/private/base/SkTemplates.h
++++ b/include/private/base/SkTemplates.h
+@@ -19,6 +19,7 @@
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstdlib>  // On AIX it defines realloc() as a macro, which has to come first.
+ #include <cstring>
+ #include <memory>
+ #include <type_traits>

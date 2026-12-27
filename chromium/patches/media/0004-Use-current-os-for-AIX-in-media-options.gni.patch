@@ -1,0 +1,23 @@
+From 948fda6cd6a13a63246bf50f1e269423e6b19d10 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:25:45 -0600
+Subject: [PATCH] Use current_os for AIX in media_options.gni
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ media_options.gni | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/media_options.gni b/media_options.gni
+index ad23608..83e0f92 100644
+--- a/media_options.gni
++++ b/media_options.gni
+@@ -135,7 +135,7 @@ declare_args() {
+   # and gpu process for a given platform.
+   enable_gpu_channel_media_capture =
+       is_linux || is_win || is_chromeos || is_apple || is_android ||
+-      is_fuchsia || is_aix
++      is_fuchsia || current_os == "aix"
+ }
+ 
+ # Use another declare_args() to allow dependence on args defined above.

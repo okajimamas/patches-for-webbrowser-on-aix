@@ -1,0 +1,51 @@
+From e53bf3915ba3fdcc6a2f83809fe2cc4ca2e9c7df Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 20:07:37 -0600
+Subject: [PATCH] Avoid a deadlock when the profiler looks up the
+ download directory on AIX
+
+---
+ tools/profiler/core/platform.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/tools/profiler/core/platform.cpp b/tools/profiler/core/platform.cpp
+index 9839ed5751..6899b0a29a 100644
+--- a/tools/profiler/core/platform.cpp
++++ b/tools/profiler/core/platform.cpp
+@@ -7127,8 +7127,10 @@ void profiler_lookup_async_signal_dump_directory() {
+   // Make sure the profiler is actually running~
+   MOZ_RELEASE_ASSERT(CorePS::Exists());
+ 
++#  if !defined(XP_AIX)
+   // take the lock so that we can write to CorePS
+   PSAutoLock lock;
++#  endif
+   nsresult rv;
+ 
+   // Check to see if we have a `MOZ_UPLOAD_DIR` first - i.e., check to see if
+@@ -7149,6 +7151,9 @@ void profiler_lookup_async_signal_dump_directory() {
+       return;
+     }
+ 
++#  if defined(XP_AIX)
++    PSAutoLock lock;
++#  endif
+     CorePS::SetAsyncSignalDumpDirectory(lock, Some(mozUploadDirFile));
+   } else {
+ #  if defined(GP_OS_android)
+@@ -7178,6 +7183,12 @@ void profiler_lookup_async_signal_dump_directory() {
+           GetStaticErrorName(rv));
+       return;
+     }
++#  if defined(XP_AIX)
++    // Without a download directory, its localized default name is needed. This
++    // may start the socket process, and wait for a thread that needs the lock
++    // to register itself. So don't take the lock before.
++    PSAutoLock lock;
++#  endif
+     CorePS::SetAsyncSignalDumpDirectory(lock, Some(tDownloadDir));
+   }
+ #endif
+-- 
+2.51.2
+

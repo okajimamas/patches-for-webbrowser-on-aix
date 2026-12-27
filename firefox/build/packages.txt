@@ -1,0 +1,9 @@
+autoconf automake bash bison bzip2 bzip2-devel cargo cargo1.98 cmake coreutils
+curl dbus-devel dejavu-sans-fonts dejavu-sans-mono-fonts dejavu-serif-fonts
+expat-devel findutils flex fontconfig-devel freetype2-devel fribidi-devel gawk
+gcc gcc-c++ gcc13 gcc13-c++ gdk-pixbuf-devel gettext-devel git glib2-devel
+gperf grep gzip harfbuzz-devel libffi-devel libpng-devel libtool libxml2-devel
+libzstd m4 make meson ninja-build patch pcre2-devel perl pixman-devel
+pkg-config python3.12 python3.12-devel python3.12-pip rust rust1.98 rust1.98-std-static
+rustfmt rustfmt1.98 sed shared-mime-info sqlite tar unzip xz xz-devel zip
+zlib-devel

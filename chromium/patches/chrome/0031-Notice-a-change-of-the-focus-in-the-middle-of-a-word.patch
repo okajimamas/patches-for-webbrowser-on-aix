@@ -1,0 +1,29 @@
+From 7b266d166b289753320e8334ed43bf217882f010 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 01:36:08 -0600
+Subject: [PATCH] Notice a change of the focus in the middle of a word
+
+A script can move the focus while text is composed, for example when a field is full. The keys after that must not go to Mozc, since the next field may be for a password.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/views/mozc_input_method_context.cc | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/browser/ui/views/mozc_input_method_context.cc b/browser/ui/views/mozc_input_method_context.cc
+index 133d9f0c2..d26888799 100644
+--- a/browser/ui/views/mozc_input_method_context.cc
++++ b/browser/ui/views/mozc_input_method_context.cc
+@@ -415,9 +415,9 @@ bool MozcInputMethodContext::MustWait(const ui::KeyEvent& event) const {
+       GetMozcKey(event, composing_).empty()) {
+     return false;
+   }
+-  // A script can move the focus at any time, so every word starts with a
+-  // question. While text is composed, only the user can go to another field.
+-  return focus_unknown_ || (usable_ && !composing_);
++  // A script can move the focus at any time, also in the middle of a word when
++  // a field is full, so there is a question for every key.
++  return focus_unknown_ || usable_;
+ }
+ 
+ void MozcInputMethodContext::Ask(const Hosts& hosts) {

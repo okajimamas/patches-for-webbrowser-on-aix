@@ -1,0 +1,25 @@
+From d77ab93cdda5502d4c0619fc34b1a8b822512300 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:28 -0600
+Subject: [PATCH] Fix the highlight colour in PDF files on big-endian
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pdfium/pdfium_engine.cc | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/pdfium/pdfium_engine.cc b/pdfium/pdfium_engine.cc
+index 9b54748..85670cd 100644
+--- a/pdfium/pdfium_engine.cc
++++ b/pdfium/pdfium_engine.cc
+@@ -3942,6 +3942,10 @@ void PDFiumEngine::Highlight(const RegionData& region,
+   int w = new_rect.width();
+   int h = new_rect.height();
+   SkColor4f color_f = SkColor4f::FromColor(color);
++#if defined(ARCH_CPU_BIG_ENDIAN)
++  // The bitmap has the bytes R, G, B, x. See GetRenderingFlags().
++  std::swap(color_f.fR, color_f.fB);
++#endif
+   for (int y = t; y < t + h; ++y) {
+     base::span<uint8_t> row =
+         region.buffer.subspan(y * region.stride, region.stride);

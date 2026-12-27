@@ -1,0 +1,30 @@
+From 7b4d1f3638b7ac1e805b2caa399cbe6655378f2f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:49:52 -0600
+Subject: [PATCH] Build the dangling pointer test helper without PartitionAlloc
+
+Its feature flag exists only with PartitionAlloc.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ test/memory/dangling_ptr_instrumentation.cc | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/test/memory/dangling_ptr_instrumentation.cc b/test/memory/dangling_ptr_instrumentation.cc
+index e2d418c..cd41b4c 100644
+--- a/test/memory/dangling_ptr_instrumentation.cc
++++ b/test/memory/dangling_ptr_instrumentation.cc
+@@ -18,11 +18,13 @@ namespace base::test {
+ // static
+ base::expected<DanglingPtrInstrumentation, std::string_view>
+ DanglingPtrInstrumentation::Create() {
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   if (!FeatureList::IsEnabled(features::kPartitionAllocBackupRefPtr)) {
+     return base::unexpected(
+         "DanglingPtrInstrumentation requires the feature flag "
+         "'PartitionAllocBackupRefPtr' to be on.");
+   }
++#endif
+   // Note: We don't need to enable the `PartitionAllocDanglingPtr` feature,
+   // because this does provide an alternative "implementation", by incrementing
+   // the two counters.

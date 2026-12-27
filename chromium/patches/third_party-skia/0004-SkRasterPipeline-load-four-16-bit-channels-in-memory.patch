@@ -1,0 +1,50 @@
+From f742c0cf55300bdbc6fc596a917564fa8f7cd457 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:36:40 -0600
+Subject: [PATCH] SkRasterPipeline: load four 16-bit channels in memory order
+
+They are stored one by one, but were loaded as one 64-bit number.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/opts/SkRasterPipeline_opts.h | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/opts/SkRasterPipeline_opts.h b/src/opts/SkRasterPipeline_opts.h
+index 14b9b4c..8a1c446 100644
+--- a/src/opts/SkRasterPipeline_opts.h
++++ b/src/opts/SkRasterPipeline_opts.h
+@@ -1825,7 +1825,17 @@ SI void from_1010102_xr(U32 rgba, F* r, F* g, F* b, F* a) {
+     *b = (cast((rgba >> 20) & 0x3ff) - 384.f) * (1/510.f);
+     *a = (cast((rgba >> 30)        )        ) * (1/3.f); // A in 1010102_xr is *not* extended range
+ }
++// Pixels with four 16-bit channels are stored channel by channel (see store4()). Returns such a
++// pixel, loaded as one number, with the first channel in the low bits.
++SI U64 channels_in_order(U64 px) {
++#ifdef SK_CPU_BENDIAN
++    return (px >> 48) | ((px >> 16) & 0xffff0000) | ((px & 0xffff0000) << 16) | (px << 48);
++#else
++    return px;
++#endif
++}
+ SI void from_10101010_xr(U64 _10x6, F* r, F* g, F* b, F* a) {
++    _10x6 = channels_in_order(_10x6);
+     // From https://developer.apple.com/documentation/metal/mtlpixelformat/bgra10_xr?language=objc
+     // the linear transformation is the same as 1010102_xr, except the integer encoding is shifted
+     // to have 6 low bits of padding.
+@@ -1835,6 +1845,7 @@ SI void from_10101010_xr(U64 _10x6, F* r, F* g, F* b, F* a) {
+     *a = (cast64((_10x6 >> (48+6)) & 0x3ff) - 384.f) * (1/510.f);
+ }
+ SI void from_10x6(U64 _10x6, F* r, F* g, F* b, F* a) {
++    _10x6 = channels_in_order(_10x6);
+     *r = cast64((_10x6 >> ( 0+6)) & 0x3ff) * (1/1023.0f);
+     *g = cast64((_10x6 >> (16+6)) & 0x3ff) * (1/1023.0f);
+     *b = cast64((_10x6 >> (32+6)) & 0x3ff) * (1/1023.0f);
+@@ -1845,6 +1856,7 @@ SI void from_1616(U32 _1616, F* r, F* g) {
+     *g = cast((_1616 >> 16) & 0xffff) * (1/65535.0f);
+ }
+ SI void from_16161616(U64 _16161616, F* r, F* g, F* b, F* a) {
++    _16161616 = channels_in_order(_16161616);
+     *r = cast64((_16161616      ) & 0xffff) * (1/65535.0f);
+     *g = cast64((_16161616 >> 16) & 0xffff) * (1/65535.0f);
+     *b = cast64((_16161616 >> 32) & 0xffff) * (1/65535.0f);

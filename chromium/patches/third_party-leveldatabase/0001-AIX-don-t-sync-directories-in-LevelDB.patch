@@ -1,0 +1,27 @@
+From 511d049721e10638e1b032d04a4ada89d1e5985b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 01:55:19 -0600
+Subject: [PATCH] AIX: don't sync directories in LevelDB
+
+fsync() of a directory fails there, so no database could be opened.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ env_chromium.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/env_chromium.cc b/env_chromium.cc
+index d8c644a..7e10675 100644
+--- a/env_chromium.cc
++++ b/env_chromium.cc
+@@ -334,7 +334,9 @@ ChromiumWritableFile::ChromiumWritableFile(const std::string& fname,
+ 
+ Status ChromiumWritableFile::SyncParent() {
+   TRACE_EVENT0("leveldb", "SyncParent");
+-#if defined(OS_POSIX) || defined(OS_FUCHSIA)
++  // AIX can't sync a directory: fsync() fails with EBADF. JFS2 has a journal
++  // for changes of directories.
++#if (defined(OS_POSIX) && !defined(_AIX)) || defined(OS_FUCHSIA)
+   FilePath path = FilePath::FromUTF8Unsafe(parent_dir_);
+   FileErrorOr<base::File> result = filesystem_->OpenFile(
+       path, base::File::FLAG_OPEN | base::File::FLAG_READ);

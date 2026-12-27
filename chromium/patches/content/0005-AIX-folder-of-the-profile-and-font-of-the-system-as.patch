@@ -1,0 +1,54 @@
+From b5f2fcd06bd5673b6605597b796a41bd8bfc450c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:11:55 -0600
+Subject: [PATCH] AIX: folder of the profile and font of the system as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/renderer_host/render_view_host_impl.cc | 3 +++
+ shell/common/shell_paths.cc                    | 4 ++--
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/browser/renderer_host/render_view_host_impl.cc b/browser/renderer_host/render_view_host_impl.cc
+index b819357..1c0b4a6 100644
+--- a/browser/renderer_host/render_view_host_impl.cc
++++ b/browser/renderer_host/render_view_host_impl.cc
+@@ -103,6 +103,7 @@
+ #include "ui/events/blink/blink_features.h"
+ #include "ui/gfx/animation/animation.h"
+ #include "ui/gfx/color_space.h"
++#include "ui/gfx/font.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/native_theme/features/native_theme_features.h"
+ #include "url/url_constants.h"
+@@ -283,6 +284,8 @@ void RenderViewHostImpl::GetPlatformSpecificPrefs(
+   } else {
+     prefs->system_font_family_name = gfx::Font().GetFontName();
+   }
++#elif BUILDFLAG(IS_AIX)
++  prefs->system_font_family_name = gfx::Font().GetFontName();
+ #elif BUILDFLAG(IS_FUCHSIA)
+   // Make Blink's "focus ring" invisible. The focus ring is a hairline border
+   // that's rendered around clickable targets.
+diff --git a/shell/common/shell_paths.cc b/shell/common/shell_paths.cc
+index a6cf42f..28cbe71 100644
+--- a/shell/common/shell_paths.cc
++++ b/shell/common/shell_paths.cc
+@@ -17,7 +17,7 @@
+ 
+ #if BUILDFLAG(IS_FUCHSIA)
+ #include "base/fuchsia/file_utils.h"
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ #include "base/nix/xdg_util.h"
+ #endif
+ 
+@@ -29,7 +29,7 @@ bool GetDefaultUserDataDirectory(base::FilePath* result) {
+ #if BUILDFLAG(IS_WIN)
+   CHECK(base::PathService::Get(base::DIR_LOCAL_APP_DATA, result));
+   *result = result->Append(std::wstring(L"content_shell"));
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+   std::unique_ptr<base::Environment> env(base::Environment::Create());
+   base::FilePath config_dir(base::nix::GetXDGDirectory(
+       env.get(), base::nix::kXdgConfigHomeEnvVar, base::nix::kDotConfigDir));

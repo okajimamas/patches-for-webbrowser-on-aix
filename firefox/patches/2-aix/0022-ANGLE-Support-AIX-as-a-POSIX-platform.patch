@@ -1,0 +1,97 @@
+From 3a32471c6570851e1ca3e78837242d310743ab5c Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:40:11 -0600
+Subject: [PATCH] ANGLE: Support AIX as a POSIX platform
+
+Not tested at run time yet.
+---
+ gfx/angle/checkout/src/common/platform.h      |  2 +-
+ .../src/common/system_utils_posix.cpp         | 39 +++++++++++++++++++
+ 2 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/gfx/angle/checkout/src/common/platform.h b/gfx/angle/checkout/src/common/platform.h
+index 77267ab680..d187330f75 100644
+--- a/gfx/angle/checkout/src/common/platform.h
++++ b/gfx/angle/checkout/src/common/platform.h
+@@ -28,7 +28,7 @@
+ #    define ANGLE_PLATFORM_POSIX 1
+ #elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) ||              \
+     defined(__DragonFly__) || defined(__sun) || defined(__GLIBC__) || defined(__GNU__) || \
+-    defined(__QNX__) || defined(__Fuchsia__) || defined(__HAIKU__)
++    defined(__QNX__) || defined(__Fuchsia__) || defined(__HAIKU__) || defined(_AIX)
+ #    define ANGLE_PLATFORM_POSIX 1
+ #else
+ #    error Unsupported platform.
+diff --git a/gfx/angle/checkout/src/common/system_utils_posix.cpp b/gfx/angle/checkout/src/common/system_utils_posix.cpp
+index ab0faee0bc..f29e462204 100644
+--- a/gfx/angle/checkout/src/common/system_utils_posix.cpp
++++ b/gfx/angle/checkout/src/common/system_utils_posix.cpp
+@@ -33,11 +33,45 @@
+ #    include <sys/resource.h>
+ #endif
+ 
++#if defined(_AIX)
++#    include <sys/ldr.h>
++#    include <vector>
++#endif
++
+ namespace angle
+ {
+ 
+ namespace
+ {
++#if defined(_AIX)
++// AIX has no dladdr().
++std::string GetModulePath(void *moduleOrSymbol)
++{
++    std::vector<char> buffer(256 * 1024);
++    if (loadquery(L_GETINFO, buffer.data(), buffer.size()) == -1)
++    {
++        return "";
++    }
++    const char *address = static_cast<const char *>(moduleOrSymbol);
++    const char *entry   = buffer.data();
++    while (true)
++    {
++        const ld_info *info = reinterpret_cast<const ld_info *>(entry);
++        const char *text    = static_cast<const char *>(info->ldinfo_textorg);
++        const char *data    = static_cast<const char *>(info->ldinfo_dataorg);
++        if ((address >= text && address < text + info->ldinfo_textsize) ||
++            (address >= data && address < data + info->ldinfo_datasize))
++        {
++            return info->ldinfo_filename;
++        }
++        if (info->ldinfo_next == 0)
++        {
++            return "";
++        }
++        entry += info->ldinfo_next;
++    }
++}
++#else
+ std::string GetModulePath(void *moduleOrSymbol)
+ {
+     Dl_info dlInfo;
+@@ -48,6 +82,7 @@ std::string GetModulePath(void *moduleOrSymbol)
+ 
+     return dlInfo.dli_fname;
+ }
++#endif
+ 
+ void *OpenPosixLibrary(const std::string &fullPath, int extraFlags, std::string *errorOut)
+ {
+@@ -201,7 +236,11 @@ void *OpenSystemLibraryWithExtensionAndGetError(const char *libraryName,
+     int extraFlags = 0;
+     if (searchType == SearchType::AlreadyLoaded)
+     {
++#if defined(_AIX)
++        // AIX has no RTLD_NOLOAD. dlopen() returns the loaded module, if there is one.
++#else
+         extraFlags = RTLD_NOLOAD;
++#endif
+     }
+ 
+     std::string fullPath = directory + libraryName;
+-- 
+2.51.2
+

@@ -1,0 +1,40 @@
+From 5627cd23112ce058d8b0902fbad90f4115e6fab5 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:29:33 -0600
+Subject: [PATCH] Use posix_madvise on AIX, like on Solaris
+
+AIX's madvise takes a caddr_t.
+---
+ js/src/gc/Memory.cpp | 2 +-
+ mfbt/Poison.cpp      | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/js/src/gc/Memory.cpp b/js/src/gc/Memory.cpp
+index 76dad23260..05c858b87f 100644
+--- a/js/src/gc/Memory.cpp
++++ b/js/src/gc/Memory.cpp
+@@ -1006,7 +1006,7 @@ bool MarkPagesUnusedSoft(void* region, size_t length) {
+     // work around a kernel bug on macOS Tahoe. We should change this back once
+     // that bug is fixed. See bug 2015359.
+     status = madvise(region, length, MADV_FREE);
+-#  elif defined(XP_SOLARIS)
++#  elif defined(XP_SOLARIS) || defined(XP_AIX)
+     status = posix_madvise(region, length, POSIX_MADV_DONTNEED);
+ #  else
+     status = madvise(region, length, MADV_DONTNEED);
+diff --git a/mfbt/Poison.cpp b/mfbt/Poison.cpp
+index b46c57ff05..4ee9969fda 100644
+--- a/mfbt/Poison.cpp
++++ b/mfbt/Poison.cpp
+@@ -118,7 +118,7 @@ static void ReleaseRegion(void* aRegion, uintptr_t aSize) {
+ }
+ 
+ static bool ProbeRegion(uintptr_t aRegion, uintptr_t aSize) {
+-#  ifdef XP_SOLARIS
++#  if defined(XP_SOLARIS) || defined(XP_AIX)
+   if (posix_madvise(reinterpret_cast<void*>(aRegion), aSize,
+                     POSIX_MADV_NORMAL)) {
+ #  else
+-- 
+2.51.2
+

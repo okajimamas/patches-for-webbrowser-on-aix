@@ -1,0 +1,99 @@
+From 7aee3d0b022142740114b8a122d3f29c203ec478 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 06:35:33 -0600
+Subject: [PATCH] AIX: Rust bindings of log_severity.h without bindgen
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                        | 32 ++++++++++++++++++++++----------
+ logging/log_severity_aix.rs     | 16 ++++++++++++++++
+ logging/rust_log_integration.cc |  6 ++++++
+ 3 files changed, 44 insertions(+), 10 deletions(-)
+ create mode 100644 logging/log_severity_aix.rs
+
+diff --git a/BUILD.gn b/BUILD.gn
+index d0317b2..c96455f 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -2604,16 +2604,28 @@ if (is_android) {
+   }
+ }
+ 
+-rust_bindgen("logging_log_severity_bindgen") {
+-  # TODO(danakj): Maybe combine all base bindgen targets, or all base/logging
+-  # ones even) into a single GN target? But the GN rule needs to handle multiple
+-  # headers then.
+-  header = "logging/log_severity.h"
+-  cpp = true
+-  visibility = [ ":*" ]
+-
+-  # Transitive generated header dependency.
+-  deps = [ ":debugging_buildflags" ]
++if (current_os == "aix") {
++  # There is no bindgen for AIX.
++  rust_static_library("logging_log_severity_bindgen") {
++    sources = [ "logging/log_severity_aix.rs" ]
++    crate_root = "logging/log_severity_aix.rs"
++    visibility = [ ":*" ]
++    rustflags = [ "-Adead_code" ]
++    no_allocator_crate = true
++    no_chromium_prelude = true
++  }
++} else {
++  rust_bindgen("logging_log_severity_bindgen") {
++    # TODO(danakj): Maybe combine all base bindgen targets, or all base/logging
++    # ones even) into a single GN target? But the GN rule needs to handle multiple
++    # headers then.
++    header = "logging/log_severity.h"
++    cpp = true
++    visibility = [ ":*" ]
++
++    # Transitive generated header dependency.
++    deps = [ ":debugging_buildflags" ]
++  }
+ }
+ 
+ rust_static_library("rust_logger") {
+diff --git a/logging/log_severity_aix.rs b/logging/log_severity_aix.rs
+new file mode 100644
+index 0000000..4ad37d9
+--- /dev/null
++++ b/logging/log_severity_aix.rs
+@@ -0,0 +1,16 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! The part of `log_severity.h` that `rust_logger.rs` needs, in the shape that
++//! bindgen gives it. There is no bindgen for AIX. `rust_log_integration.cc`
++//! checks that the values match the header.
++
++pub mod root {
++    pub mod logging {
++        pub type LogSeverity = ::std::os::raw::c_int;
++        pub const LOGGING_INFO: LogSeverity = 0;
++        pub const LOGGING_WARNING: LogSeverity = 1;
++        pub const LOGGING_ERROR: LogSeverity = 2;
++    }
++}
+diff --git a/logging/rust_log_integration.cc b/logging/rust_log_integration.cc
+index ba3b50b..ae252f6 100644
+--- a/logging/rust_log_integration.cc
++++ b/logging/rust_log_integration.cc
+@@ -9,10 +9,16 @@
+ #include "base/logging.h"
+ #include "base/logging/log_severity.h"
+ #include "base/logging/rust_logger.rs.h"
++#include "build/build_config.h"
+ #include "third_party/rust/cxx/v1/cxx.h"
+ 
+ namespace logging::internal {
+ 
++#if BUILDFLAG(IS_AIX)
++// Keep log_severity_aix.rs in step with log_severity.h.
++static_assert(LOGGING_INFO == 0 && LOGGING_WARNING == 1 && LOGGING_ERROR == 2);
++#endif
++
+ LogMessageRustWrapper::LogMessageRustWrapper(const char* file,
+                                              int line,
+                                              ::logging::LogSeverity severity)

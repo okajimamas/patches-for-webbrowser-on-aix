@@ -1,0 +1,65 @@
+From 3032171fc3067b1caccf225dcc8bd1e05a321e75 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:28 -0600
+Subject: [PATCH] AIX: web apps like Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/web_applications/web_app_dialogs.h      | 2 +-
+ browser/ui/webui/app_home/app_home_page_handler.cc | 2 +-
+ browser/ui/webui/app_home/app_home_page_handler.h  | 2 +-
+ browser/web_applications/web_app_install_info.h    | 2 +-
+ 4 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/browser/ui/web_applications/web_app_dialogs.h b/browser/ui/web_applications/web_app_dialogs.h
+index 43bec8446..dbeb5e7ab 100644
+--- a/browser/ui/web_applications/web_app_dialogs.h
++++ b/browser/ui/web_applications/web_app_dialogs.h
+@@ -24,7 +24,7 @@
+ #include "ui/base/interaction/element_identifier.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+-static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
++static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) ||
+               BUILDFLAG(IS_CHROMEOS));
+ 
+ class GURL;
+diff --git a/browser/ui/webui/app_home/app_home_page_handler.cc b/browser/ui/webui/app_home/app_home_page_handler.cc
+index da9d69607..bc1eff96c 100644
+--- a/browser/ui/webui/app_home/app_home_page_handler.cc
++++ b/browser/ui/webui/app_home/app_home_page_handler.cc
+@@ -62,7 +62,7 @@
+ #include "ui/base/window_open_disposition_utils.h"
+ #include "url/gurl.h"
+ 
+-static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX));
++static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)));
+ 
+ using content::WebUI;
+ using extensions::Extension;
+diff --git a/browser/ui/webui/app_home/app_home_page_handler.h b/browser/ui/webui/app_home/app_home_page_handler.h
+index f520b4107..aa386346a 100644
+--- a/browser/ui/webui/app_home/app_home_page_handler.h
++++ b/browser/ui/webui/app_home/app_home_page_handler.h
+@@ -23,7 +23,7 @@
+ #include "mojo/public/cpp/bindings/receiver.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+ 
+-static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX));
++static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)));
+ 
+ class Browser;
+ class ExtensionEnableFlow;
+diff --git a/browser/web_applications/web_app_install_info.h b/browser/web_applications/web_app_install_info.h
+index ce55c52d0..56a0e994f 100644
+--- a/browser/web_applications/web_app_install_info.h
++++ b/browser/web_applications/web_app_install_info.h
+@@ -41,7 +41,7 @@
+ #include "ui/gfx/geometry/size.h"
+ #include "url/gurl.h"
+ 
+-static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
++static_assert(BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) ||
+               BUILDFLAG(IS_CHROMEOS));
+ 
+ namespace web_app {

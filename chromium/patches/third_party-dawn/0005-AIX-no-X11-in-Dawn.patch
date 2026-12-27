@@ -1,0 +1,23 @@
+From 260643e0ff03f38c124aa936032b76ad6eea5d23 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: no X11 in Dawn
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ scripts/dawn_features.gni | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/dawn_features.gni b/scripts/dawn_features.gni
+index 7fef4bb..6a28b01 100644
+--- a/scripts/dawn_features.gni
++++ b/scripts/dawn_features.gni
+@@ -32,7 +32,7 @@ if (build_with_chromium) {
+   import("//build/config/ozone.gni")
+   import("//build/config/sanitizers/sanitizers.gni")
+ 
+-  dawn_use_x11 = ozone_platform_x11
++  dawn_use_x11 = ozone_platform_x11 && current_os != "aix"
+   dawn_use_wayland = false
+ } else {
+   declare_args() {

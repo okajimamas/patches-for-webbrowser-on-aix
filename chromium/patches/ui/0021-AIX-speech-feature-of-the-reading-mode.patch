@@ -1,0 +1,37 @@
+From a449ff75f9684582f995daf66bfde44917f8687a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:24 -0600
+Subject: [PATCH] AIX: speech feature of the reading mode
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ accessibility/accessibility_features.cc | 2 +-
+ accessibility/accessibility_features.h  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/accessibility/accessibility_features.cc b/accessibility/accessibility_features.cc
+index 1a29fd2..6068425 100644
+--- a/accessibility/accessibility_features.cc
++++ b/accessibility/accessibility_features.cc
+@@ -522,7 +522,7 @@ bool IsBlockRootWindowAccessibleNameChangeEventEnabled() {
+ }
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ BASE_FEATURE(kWasmTtsEngineAutoInstallDisabled,
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ bool IsWasmTtsEngineAutoInstallDisabled() {
+diff --git a/accessibility/accessibility_features.h b/accessibility/accessibility_features.h
+index 0f75317..8f65d68 100644
+--- a/accessibility/accessibility_features.h
++++ b/accessibility/accessibility_features.h
+@@ -410,7 +410,7 @@ AX_BASE_EXPORT BASE_DECLARE_FEATURE(kBlockRootWindowAccessibleNameChangeEvent);
+ AX_BASE_EXPORT bool IsBlockRootWindowAccessibleNameChangeEventEnabled();
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Disable the wasm tts engine component to use dev version local extension
+ // files.
+ AX_BASE_EXPORT BASE_DECLARE_FEATURE(kWasmTtsEngineAutoInstallDisabled);

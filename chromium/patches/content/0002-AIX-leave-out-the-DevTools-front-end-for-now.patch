@@ -1,0 +1,47 @@
+From 6fbac94b884b85a1ee94a8ac939b627dfe4bd686 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:33:38 -0600
+Subject: [PATCH] AIX: leave out the DevTools front end for now
+
+It needs esbuild, which has no AIX version.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/devtools/features.gni | 5 +++--
+ shell/BUILD.gn                | 3 ++-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/browser/devtools/features.gni b/browser/devtools/features.gni
+index 24c49b5..afbc78d 100644
+--- a/browser/devtools/features.gni
++++ b/browser/devtools/features.gni
+@@ -4,5 +4,6 @@
+ 
+ import("//build/config/chrome_build.gni")
+ 
+-# iOS and Fuchsia don't support DevTools front-end.
+-enable_devtools_frontend = !is_ios && !is_fuchsia
++# iOS and Fuchsia don't support DevTools front-end. On AIX it isn't built yet:
++# it needs esbuild, which has no AIX version.
++enable_devtools_frontend = !is_ios && !is_fuchsia && current_os != "aix"
+diff --git a/shell/BUILD.gn b/shell/BUILD.gn
+index cdab213..1dec60f 100644
+--- a/shell/BUILD.gn
++++ b/shell/BUILD.gn
+@@ -2,6 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//content/browser/devtools/features.gni")
+ import("//build/config/cast.gni")
+ import("//build/config/chromeos/ui_mode.gni")
+ import("//build/config/ozone.gni")
+@@ -612,7 +613,7 @@ repack("pak") {
+     sources +=
+         [ "$root_gen_dir/ui/views/resources/views_resources_100_percent.pak" ]
+   }
+-  if (!is_android && !is_fuchsia && !is_ios) {
++  if (!is_android && enable_devtools_frontend) {
+     sources +=
+         [ "$root_gen_dir/content/browser/devtools/devtools_resources.pak" ]
+     deps += [ "//content/browser/devtools:devtools_resources" ]

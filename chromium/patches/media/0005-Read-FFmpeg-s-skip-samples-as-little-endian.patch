@@ -1,0 +1,69 @@
+From b787d0d72b94a6c7bbbf016586fe5949876f2e0f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:47 -0600
+Subject: [PATCH] Read FFmpeg's skip samples as little endian
+
+The side data AV_PKT_DATA_SKIP_SAMPLES is little endian. On big endian the
+values were huge, and all audio was discarded.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ffmpeg/ffmpeg_common.cc           | 7 +++++--
+ filters/audio_decoder_unittest.cc | 5 ++++-
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/ffmpeg/ffmpeg_common.cc b/ffmpeg/ffmpeg_common.cc
+index d04d6e5..3284047 100644
+--- a/ffmpeg/ffmpeg_common.cc
++++ b/ffmpeg/ffmpeg_common.cc
+@@ -10,6 +10,7 @@
+ #include "base/logging.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/no_destructor.h"
++#include "base/numerics/byte_conversions.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+@@ -1086,7 +1087,8 @@ GetDiscardPaddingFromAVPacket(const AVPacket* packet, int samples_per_second) {
+     //
+     // NOTE: Large values may end up as negative here, but negatives are
+     // discarded below.
+-    auto discard_front_samples = static_cast<int>(skip_samples[0]);
++    auto discard_front_samples = static_cast<int>(
++        base::U32FromLittleEndian(base::byte_span_from_ref(skip_samples[0])));
+     if (discard_front_samples < 0) {
+       // See https://crbug.com/1189939 and https://trac.ffmpeg.org/ticket/9622
+       DLOG(ERROR) << "Negative skip samples are not allowed.";
+@@ -1096,7 +1098,8 @@ GetDiscardPaddingFromAVPacket(const AVPacket* packet, int samples_per_second) {
+     // NOTE: Large values may end up as negative here, which could lead to
+     // a negative timestamp. It's not clear if this is intentional.
+     const auto discard_end_samples =
+-        static_cast<int>(skip_samples[kSkipEndSamplesOffset]);
++        static_cast<int>(base::U32FromLittleEndian(
++            base::byte_span_from_ref(skip_samples[kSkipEndSamplesOffset])));
+ 
+     if (discard_front_samples || discard_end_samples) {
+       const auto front_discard = AudioTimestampHelper::FramesToTime(
+diff --git a/filters/audio_decoder_unittest.cc b/filters/audio_decoder_unittest.cc
+index b7c9e77..f6cdb14 100644
+--- a/filters/audio_decoder_unittest.cc
++++ b/filters/audio_decoder_unittest.cc
+@@ -13,6 +13,7 @@
+ #include "base/format_macros.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/numerics/byte_conversions.h"
+ #include "base/run_loop.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/test/task_environment.h"
+@@ -121,7 +122,9 @@ void SetDiscardPadding(AVPacket* packet,
+   if (skip_samples_size < 4)
+     return;
+   buffer->set_discard_padding(
+-      std::make_pair(base::Seconds(*skip_samples_ptr / samples_per_second),
++      std::make_pair(base::Seconds(base::U32FromLittleEndian(
++                                       base::byte_span_from_ref(*skip_samples_ptr)) /
++                                   samples_per_second),
+                      base::TimeDelta()));
+ }
+ 

@@ -1,0 +1,186 @@
+From 8ca9727a10c57d59a6ffb6ef928ac7cef094d828 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] AIX: threads
+
+Threads get a 4 MB stack because the default is 192 KB. The nice value belongs to the process, so thread priorities do nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ threading/platform_thread_aix.cc         | 69 ++++++++++++++++++++++++
+ threading/platform_thread_metrics.cc     |  2 +-
+ threading/platform_thread_metrics.h      |  5 +-
+ threading/platform_thread_metrics_aix.cc | 26 +++++++++
+ threading/platform_thread_posix.cc       |  7 ++-
+ 5 files changed, 105 insertions(+), 4 deletions(-)
+ create mode 100644 threading/platform_thread_aix.cc
+ create mode 100644 threading/platform_thread_metrics_aix.cc
+
+diff --git a/threading/platform_thread_aix.cc b/threading/platform_thread_aix.cc
+new file mode 100644
+index 0000000..66ec872
+--- /dev/null
++++ b/threading/platform_thread_aix.cc
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/threading/platform_thread.h"
++
++#include <pthread.h>
++
++#include <optional>
++#include <string>
++
++#include "base/threading/platform_thread_internal_posix.h"
++
++namespace base {
++
++void InitThreading() {}
++
++void TerminateOnThread() {}
++
++size_t GetDefaultThreadStackSize(const pthread_attr_t& attributes) {
++  // The system's default is 192 KB, which is too small for Chromium. Stack
++  // frames of ppc64 are also larger than those of other processors.
++  return 4 * (1 << 20);
++}
++
++// static
++void PlatformThreadBase::SetName(const std::string& name) {
++  SetNameCommon(name);
++}
++
++namespace internal {
++
++// The nice value belongs to the whole process on AIX. Changing it for one
++// thread would slow down all of them, so all threads have the same priority.
++const ThreadTypeToNiceValuePairForTest kThreadTypeToNiceValueMapForTest[7] = {
++    {ThreadType::kRealtimeAudio, 0}, {ThreadType::kAudioProcessing, 0},
++    {ThreadType::kPresentation, 0},  {ThreadType::kDefault, 0},
++    {ThreadType::kUtility, 0},       {ThreadType::kBackground, 0},
++};
++
++int ThreadTypeToNiceValue(ThreadType thread_type) {
++  return 0;
++}
++
++bool CanSetThreadTypeToRealtimeAudio() {
++  return false;
++}
++
++void SetCurrentThreadTypeImpl(ThreadType thread_type,
++                              MessagePumpType pump_type_hint) {}
++
++std::optional<ThreadType> GetCurrentEffectiveThreadTypeForPlatformForTest() {
++  return std::nullopt;
++}
++
++PlatformPriorityOverride SetThreadTypeOverride(
++    PlatformThreadHandle thread_handle,
++    ThreadType thread_type) {
++  return false;
++}
++
++void RemoveThreadTypeOverride(
++    PlatformThreadHandle thread_handle,
++    const PlatformPriorityOverride& priority_override_handle,
++    ThreadType initial_thread_type) {}
++
++}  // namespace internal
++
++}  // namespace base
+diff --git a/threading/platform_thread_metrics.cc b/threading/platform_thread_metrics.cc
+index 1e1ead4..7734bc2 100644
+--- a/threading/platform_thread_metrics.cc
++++ b/threading/platform_thread_metrics.cc
+@@ -54,7 +54,7 @@ PlatformThreadMetrics::CreateForCurrentThread() {
+ }
+ 
+ #elif BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS) || \
+-    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX)
++    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ 
+ // static
+ std::unique_ptr<PlatformThreadMetrics>
+diff --git a/threading/platform_thread_metrics.h b/threading/platform_thread_metrics.h
+index f51333e..25a9120 100644
+--- a/threading/platform_thread_metrics.h
++++ b/threading/platform_thread_metrics.h
+@@ -68,7 +68,8 @@ class BASE_EXPORT PlatformThreadMetrics {
+ #endif
+ 
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS) || \
+-    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) || \
++    BUILDFLAG(IS_AIX)
+   static std::unique_ptr<PlatformThreadMetrics> CreateFromId(
+       PlatformThreadId tid);
+ #endif
+@@ -109,7 +110,7 @@ class BASE_EXPORT PlatformThreadMetrics {
+ 
+   PlatformThreadHandle handle_;
+ #elif BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS) || \
+-    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX)
++    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+   explicit PlatformThreadMetrics(PlatformThreadId tid) : tid_(tid) {}
+ 
+   PlatformThreadId tid_;
+diff --git a/threading/platform_thread_metrics_aix.cc b/threading/platform_thread_metrics_aix.cc
+new file mode 100644
+index 0000000..bae1481
+--- /dev/null
++++ b/threading/platform_thread_metrics_aix.cc
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/threading/platform_thread_metrics.h"
++
++#include <procinfo.h>
++#include <unistd.h>
++
++#include <optional>
++
++#include "base/process/internal_aix.h"
++
++namespace base {
++
++std::optional<TimeDelta> PlatformThreadMetrics::GetCumulativeCPUUsage() {
++  struct thrdentry64 thread;
++  tid64_t index = tid_.raw();
++  if (getthrds64(getpid(), &thread, sizeof(thread), &index, 1) != 1 ||
++      thread.ti_tid != tid_.raw()) {
++    return std::nullopt;
++  }
++  return internalAIX::GetCpuTime(thread);
++}
++
++}  // namespace base
+diff --git a/threading/platform_thread_posix.cc b/threading/platform_thread_posix.cc
+index 620790a..8db0f71 100644
+--- a/threading/platform_thread_posix.cc
++++ b/threading/platform_thread_posix.cc
+@@ -39,6 +39,10 @@
+ #include <atomic>
+ #endif
+ 
++#if BUILDFLAG(IS_AIX)
++#include <sys/thread.h>
++#endif
++
+ #if BUILDFLAG(IS_FUCHSIA)
+ #include <lib/zx/thread.h>
+ 
+@@ -269,7 +273,8 @@ PlatformThreadId PlatformThreadBase::CurrentId() {
+   return PlatformThreadId(pthread_self());
+ 
+ #elif BUILDFLAG(IS_POSIX) && BUILDFLAG(IS_AIX)
+-  return PlatformThreadId(pthread_self());
++  // pthread_self() is a small number that every process uses again.
++  return PlatformThreadId(static_cast<pid_t>(thread_self()));
+ #elif BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_AIX)
+   return PlatformThreadId(reinterpret_cast<int64_t>(pthread_self()));
+ #endif

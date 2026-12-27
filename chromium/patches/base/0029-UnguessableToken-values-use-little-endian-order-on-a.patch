@@ -1,0 +1,66 @@
+From 322267b538d2f430ba0dd294c939c73d9445c570 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:05:02 -0600
+Subject: [PATCH] UnguessableToken values: use little-endian order on all
+ machines
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ json/values_util.cc | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/json/values_util.cc b/json/values_util.cc
+index 65ea200..a5f6825 100644
+--- a/json/values_util.cc
++++ b/json/values_util.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "base/json/values_util.h"
+ 
++#include <bit>
+ #include <optional>
+ 
+ #include "base/files/file_path.h"
+@@ -21,7 +22,7 @@ namespace {
+ 
+ // Helper to serialize/deserialize an UnguessableToken.
+ //
+-// It assumes a little-endian CPU, which is arguably a bug.
++// The values are stored in little-endian order.
+ union UnguessableTokenRepresentation {
+   struct Field {
+     uint64_t high;
+@@ -31,6 +32,11 @@ union UnguessableTokenRepresentation {
+   uint8_t buffer[sizeof(Field)];
+ };
+ 
++// Converts from or to little-endian order.
++constexpr uint64_t ToLittleEndianOrder(uint64_t value) {
++  return std::endian::native == std::endian::big ? std::byteswap(value) : value;
++}
++
+ }  // namespace
+ 
+ Value Int64ToValue(int64_t integer) {
+@@ -103,8 +109,8 @@ std::optional<FilePath> ValueToFilePath(const Value& value) {
+ 
+ Value UnguessableTokenToValue(UnguessableToken token) {
+   UnguessableTokenRepresentation repr;
+-  repr.field.high = token.GetHighForSerialization();
+-  repr.field.low = token.GetLowForSerialization();
++  repr.field.high = ToLittleEndianOrder(token.GetHighForSerialization());
++  repr.field.low = ToLittleEndianOrder(token.GetLowForSerialization());
+   return Value(HexEncode(repr.buffer, sizeof(repr.buffer)));
+ }
+ 
+@@ -121,7 +127,9 @@ std::optional<UnguessableToken> ValueToUnguessableToken(const Value& value) {
+     return std::nullopt;
+   }
+   std::optional<base::UnguessableToken> token =
+-      UnguessableToken::Deserialize(repr.field.high, repr.field.low);
++      UnguessableToken::Deserialize(
++          ToLittleEndianOrder(repr.field.high),
++          ToLittleEndianOrder(repr.field.low));
+   if (!token.has_value()) {
+     return std::nullopt;
+   }

@@ -1,0 +1,47 @@
+From 80f3962ec731191562bddc3e8a21d5a3f5a6262a Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:29:39 -0600
+Subject: [PATCH] Embed the ICU data without .incbin on AIX
+
+---
+ config/external/icu/data/icu_data_hash.py | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/config/external/icu/data/icu_data_hash.py b/config/external/icu/data/icu_data_hash.py
+index 69532edddb..3357f67cf6 100644
+--- a/config/external/icu/data/icu_data_hash.py
++++ b/config/external/icu/data/icu_data_hash.py
+@@ -3,9 +3,30 @@
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+ import hashlib
++import struct
++
++import buildconfig
++
++
++def write_xcoff(output, data_file):
++    # The AIX assembler has neither .incbin nor ELF sections, so write the data
++    # out as a read-only csect.
++    with open(data_file, "rb") as f:
++        data = f.read()
++    symbol = "icudt%s_dat[RO]" % buildconfig.substs["MOZ_ICU_VERSION"]
++    output.write(f"\t.globl {symbol}\n\t.csect {symbol},4\n")
++    end = len(data) // 8 * 8
++    for i in range(0, end, 64):
++        words = struct.unpack_from(">%dQ" % (min(64, end - i) // 8), data, i)
++        output.write("\t.llong " + ",".join("0x%x" % w for w in words) + "\n")
++    for b in data[end:]:
++        output.write("\t.byte 0x%x\n" % b)
+ 
+ 
+ def main(output, data_file, template):
++    if buildconfig.substs["OS_TARGET"] == "AIX":
++        write_xcoff(output, data_file)
++        return
+     # icu_data.S embeds the data with .incbin, which compiler caches can't see.
+     # Emitting the hash at the top of the compiled source makes it change with
+     # the data.
+-- 
+2.51.2
+

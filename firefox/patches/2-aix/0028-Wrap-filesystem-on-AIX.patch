@@ -1,0 +1,28 @@
+From b646b1473dba40a76dd898b8cee202883d66f5f9 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:44 -0600
+Subject: [PATCH] Wrap <filesystem> on AIX
+
+---
+ config/system-headers.mozbuild | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/config/system-headers.mozbuild b/config/system-headers.mozbuild
+index aa6b45fa12..6802a6898a 100644
+--- a/config/system-headers.mozbuild
++++ b/config/system-headers.mozbuild
+@@ -1387,8 +1387,10 @@ if CONFIG["OS_TARGET"] == "Linux" and CONFIG["TARGET_CPU"].startswith("mips"):
+     ]
+ 
+ if CONFIG["OS_TARGET"] == "AIX":
+-    # libc++ forward-declares std::error_condition without a visibility.
++    # libc++ forward-declares std::error_condition and std::filesystem::path's
++    # iterator without a visibility.
+     system_headers += [
++        "filesystem",
+         "system_error",
+     ]
+ 
+-- 
+2.51.2
+

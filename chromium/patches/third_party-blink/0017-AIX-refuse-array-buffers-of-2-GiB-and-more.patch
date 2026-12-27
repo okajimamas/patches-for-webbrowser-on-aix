@@ -1,0 +1,44 @@
+From 4ba897ef69dea83aacfe2efd316e8c5c01b76a5b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 18:49:52 -0600
+Subject: [PATCH] AIX: refuse array buffers of 2 GiB and more
+
+PartitionAlloc does the same. malloc() on AIX accepts any size, even if there is no memory for it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../array_buffer/array_buffer_contents.cc          | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/renderer/core/typed_arrays/array_buffer/array_buffer_contents.cc b/renderer/core/typed_arrays/array_buffer/array_buffer_contents.cc
+index 15afe5c6..a880cea4 100644
+--- a/renderer/core/typed_arrays/array_buffer/array_buffer_contents.cc
++++ b/renderer/core/typed_arrays/array_buffer/array_buffer_contents.cc
+@@ -33,6 +33,7 @@
+ #include "base/feature_list.h"
+ #include "base/memory/platform_shared_memory_region.h"
+ #include "base/system/sys_info.h"
++#include "build/build_config.h"
+ #include "gin/array_buffer.h"
+ #include "partition_alloc/oom.h"
+ #include "partition_alloc/partition_alloc.h"
+@@ -239,6 +240,19 @@ void* ArrayBufferContents::AllocateMemory(size_t size,
+ #else
+   constexpr auto new_flags = flags;
+ #endif
++#if BUILDFLAG(IS_AIX) && !PA_BUILDFLAG(USE_PARTITION_ALLOC)
++  // PartitionAlloc refuses allocations of 2 GiB and more. This build uses
++  // malloc(), which on AIX accepts any size, even without memory for it.
++  constexpr size_t kMaxSize = (size_t{1} << 31) - (size_t{1} << 21);
++  if (size > kMaxSize) {
++    if constexpr (partition_alloc::internal::ContainsFlags(
++                      flags, partition_alloc::AllocFlags::kReturnNull)) {
++      return nullptr;
++    }
++    OOM_CRASH(size);
++  }
++#endif
++
+   void* data;
+   if (policy == kZeroInitialize) {
+     data = Partitions::ArrayBufferPartition()

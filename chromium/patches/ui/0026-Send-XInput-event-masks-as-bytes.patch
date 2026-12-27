@@ -1,0 +1,75 @@
+From bec912625b9071aad58a907fc13ccfc33e602db5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:27 -0600
+Subject: [PATCH] Send XInput event masks as bytes
+
+The protocol defines these masks as byte strings. Writing them as 32-bit numbers selects the wrong events on big-endian machines, so a drag never saw the button go up.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/x/x11_pointer_grab.cc                    |  3 ++-
+ events/devices/x11/device_data_manager_x11.cc |  5 ++++-
+ events/devices/x11/xinput_util.h              | 13 +++++++++++++
+ 3 files changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/base/x/x11_pointer_grab.cc b/base/x/x11_pointer_grab.cc
+index b64b320..dc81850 100644
+--- a/base/x/x11_pointer_grab.cc
++++ b/base/x/x11_pointer_grab.cc
+@@ -10,6 +10,7 @@
+ #include "base/no_destructor.h"
+ #include "ui/base/x/x11_util.h"
+ #include "ui/events/devices/x11/device_data_manager_x11.h"
++#include "ui/events/devices/x11/xinput_util.h"
+ #include "ui/gfx/x/connection.h"
+ #include "ui/gfx/x/xinput.h"
+ #include "ui/gfx/x/xproto.h"
+@@ -58,7 +59,7 @@ x11::GrabStatus GrabPointerImpl(x11::Window window,
+           .paired_device_mode = x11::GrabMode::Async,
+           .owner_events = owner_events ? x11::Input::GrabOwner::Owner
+                                        : x11::Input::GrabOwner::NoOwner,
+-          .mask = {static_cast<uint32_t>(mask)},
++          .mask = {XinputMaskFromBits(static_cast<uint32_t>(mask))},
+       };
+       if (auto reply = connection->xinput().XIGrabDevice(req).Sync())
+         result = reply->status;
+diff --git a/events/devices/x11/device_data_manager_x11.cc b/events/devices/x11/device_data_manager_x11.cc
+index 0447e08..efb82cf 100644
+--- a/events/devices/x11/device_data_manager_x11.cc
++++ b/events/devices/x11/device_data_manager_x11.cc
+@@ -863,7 +863,10 @@ void DeviceDataManagerX11::OnKeyboardDevicesUpdated(
+ void DeviceDataManagerX11::SelectDeviceEvents(
+     x11::Input::XIEventMask event_mask) {
+   auto* connection = x11::Connection::Get();
+-  x11::Input::EventMask mask{x11::Input::DeviceId::All, {event_mask}};
++  x11::Input::EventMask mask{
++      x11::Input::DeviceId::All,
++      {static_cast<x11::Input::XIEventMask>(
++          XinputMaskFromBits(static_cast<uint32_t>(event_mask)))}};
+   connection->xinput().XISelectEvents({connection->default_root(), {mask}});
+ }
+ 
+diff --git a/events/devices/x11/xinput_util.h b/events/devices/x11/xinput_util.h
+index 2e597fa..eb2c688 100644
+--- a/events/devices/x11/xinput_util.h
++++ b/events/devices/x11/xinput_util.h
+@@ -24,6 +24,19 @@ inline bool IsXinputMaskSet(const void* mask, unsigned int opcode) {
+   return UNSAFE_TODO(static_cast<const uint8_t*>(mask)[opcode / 8]) & bit;
+ }
+ 
++// XInput2 masks are strings of bytes in the protocol: bit n is in byte n / 8 on
++// every machine. This converts a mask that was combined as a number.
++EVENTS_DEVICES_X11_EXPORT
++inline uint32_t XinputMaskFromBits(uint32_t bits) {
++  uint32_t mask = 0;
++  for (unsigned int i = 0; i < 32; ++i) {
++    if (bits & (uint32_t{1} << i)) {
++      SetXinputMask(&mask, i);
++    }
++  }
++  return mask;
++}
++
+ }  // namespace ui
+ 
+ #endif  // UI_EVENTS_DEVICES_X11_XINPUT_UTIL_H_

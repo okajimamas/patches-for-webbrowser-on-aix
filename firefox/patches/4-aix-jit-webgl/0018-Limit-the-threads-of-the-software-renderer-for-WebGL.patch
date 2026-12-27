@@ -1,0 +1,31 @@
+From 1f2cfbe3887e815c26849354ebe79fe23f8dfc99 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:14:48 -0600
+Subject: [PATCH] Limit the threads of the software renderer for WebGL
+ on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/gl/GLLibraryEGL.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/gfx/gl/GLLibraryEGL.cpp b/gfx/gl/GLLibraryEGL.cpp
+index 1e6f87ae6d..a3f0b189a9 100644
+--- a/gfx/gl/GLLibraryEGL.cpp
++++ b/gfx/gl/GLLibraryEGL.cpp
+@@ -500,6 +500,12 @@ bool GLLibraryEGL::Init(nsACString* const out_failureId) {
+   // Typed arrays are little-endian on all hosts, and WebGL passes them on as
+   // bytes. This makes our Mesa library swap the elements where it reads them.
+   PR_SetEnv("MESA_LITTLE_ENDIAN_DATA=1");
++  // The software renderer starts a thread for each logical processor by
++  // default. More than 16 aren't faster, and the rest of the browser needs
++  // some, too.
++  if (!PR_GetEnv("LP_NUM_THREADS")) {
++    PR_SetEnv("LP_NUM_THREADS=16");
++  }
+ #endif
+ 
+ #ifdef XP_WIN
+-- 
+2.51.2
+

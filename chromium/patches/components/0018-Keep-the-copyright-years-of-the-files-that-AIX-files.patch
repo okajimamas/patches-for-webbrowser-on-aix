@@ -1,0 +1,20 @@
+From 3326b524f0ad7c4558ab4f387710622eae8ca432 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:28 -0600
+Subject: [PATCH] Keep the copyright years of the files that AIX files follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crash/core/app/crashpad_aix.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crash/core/app/crashpad_aix.cc b/crash/core/app/crashpad_aix.cc
+index 9afd1730..940b78b0 100644
+--- a/crash/core/app/crashpad_aix.cc
++++ b/crash/core/app/crashpad_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2015 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 

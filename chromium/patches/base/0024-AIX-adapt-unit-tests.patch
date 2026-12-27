@@ -1,0 +1,77 @@
+From 2813d1bb4d63570d599a98ea70a4fda7a0a586e4 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:43:41 -0600
+Subject: [PATCH] AIX: adapt unit tests
+
+NAME_MAX isn't a constant, fileno() is a macro, and process start times have a resolution of 1 second.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ files/file_util_unittest.cc                     | 7 ++++++-
+ process/process_unittest.cc                     | 3 +++
+ task/thread_pool/environment_config_unittest.cc | 5 +++--
+ 3 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/files/file_util_unittest.cc b/files/file_util_unittest.cc
+index a5b10aa..87f8ea4 100644
+--- a/files/file_util_unittest.cc
++++ b/files/file_util_unittest.cc
+@@ -97,6 +97,10 @@
+ // This macro helps avoid wrapped lines in the test structs.
+ #define FPL(x) FILE_PATH_LITERAL(x)
+ 
++#if BUILDFLAG(IS_AIX)
++#undef fileno  // Also a macro there, which breaks "::fileno()".
++#endif
++
+ namespace base {
+ 
+ namespace {
+@@ -1768,8 +1772,9 @@ TEST_F(FileUtilTest, DeleteDeep) {
+         HANDLE_EINTR(open(dir_path.value().c_str(), O_DIRECTORY | O_CLOEXEC)));
+     ASSERT_TRUE(fd.is_valid()) << strerror(errno);
+ 
++    const size_t name_max = static_cast<size_t>(GetMaximumPathComponentLength(dir_path));
+     for (char c = 'a'; c <= 'z'; ++c) {
+-      const std::string name(NAME_MAX, c);
++      const std::string name(name_max, c);
+       ASSERT_EQ(HANDLE_EINTR(mkdirat(fd.get(), name.c_str(), 0777)), 0)
+           << strerror(errno);
+ 
+diff --git a/process/process_unittest.cc b/process/process_unittest.cc
+index 2a3657e..3795b28 100644
+--- a/process/process_unittest.cc
++++ b/process/process_unittest.cc
+@@ -152,6 +152,9 @@ TEST_F(ProcessTest, CreationTimeOtherProcess) {
+       // 1-second resolution. Tolerate 1 second for the imprecise boot time and
+       // 100 ms for the imprecise clock.
+       Milliseconds(1100);
++#elif BUILDFLAG(IS_AIX)
++      // On AIX, process creation time has a 1-second resolution.
++      Seconds(1);
+ #elif BUILDFLAG(IS_WIN)
+       // On Windows, process creation time is based on the system clock while
+       // Time::Now() is a combination of system clock and
+diff --git a/task/thread_pool/environment_config_unittest.cc b/task/thread_pool/environment_config_unittest.cc
+index 52b0fff..b03dac6 100644
+--- a/task/thread_pool/environment_config_unittest.cc
++++ b/task/thread_pool/environment_config_unittest.cc
+@@ -14,7 +14,7 @@ TEST(ThreadPoolEnvironmentConfig, CanUseBackgroundPriorityForWorker) {
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE)
+   EXPECT_TRUE(CanUseBackgroundThreadTypeForWorkerThread());
+ #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_ANDROID) || \
+-    BUILDFLAG(IS_CHROMEOS)
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+   EXPECT_FALSE(CanUseBackgroundThreadTypeForWorkerThread());
+ #else
+ #error Platform doesn't match any block
+@@ -22,7 +22,8 @@ TEST(ThreadPoolEnvironmentConfig, CanUseBackgroundPriorityForWorker) {
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_ANDROID)
+   EXPECT_TRUE(CanUseUtilityThreadTypeForWorkerThread());
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_CHROMEOS) || \
++    BUILDFLAG(IS_AIX)
+   EXPECT_FALSE(CanUseUtilityThreadTypeForWorkerThread());
+ #else
+ #error Platform doesn't match any block

@@ -1,0 +1,36 @@
+From 0d6692eacf880aa57447fcea30060b77dc75e685 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:12:29 -0600
+Subject: [PATCH] AIX: treat file names as UTF-8
+
+The system has no UTF-8 locale by default. In the C locale, names with other characters than ASCII became empty.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 7354984..5618702 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1207,7 +1207,8 @@ component("base") {
+ 
+   # Allow more direct string conversions on platforms with native utf8
+   # strings
+-  if (is_apple || is_chromeos || is_castos || is_cast_android || is_fuchsia) {
++  if (is_apple || is_chromeos || is_castos || is_cast_android || is_fuchsia ||
++      current_os == "aix") {
+     defines += [ "SYSTEM_NATIVE_UTF8" ]
+   }
+ 
+@@ -4158,7 +4159,8 @@ test("base_unittests") {
+ 
+   # Allow more direct string conversions on platforms with native utf8
+   # strings
+-  if (is_apple || is_chromeos || is_castos || is_cast_android || is_fuchsia) {
++  if (is_apple || is_chromeos || is_castos || is_cast_android || is_fuchsia ||
++      current_os == "aix") {
+     defines += [ "SYSTEM_NATIVE_UTF8" ]
+   }
+ 

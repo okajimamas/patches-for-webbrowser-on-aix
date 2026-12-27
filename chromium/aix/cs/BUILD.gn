@@ -1,0 +1,21 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# What is built with the settings of content_shell.
+group("mojo") {
+  testonly = true
+  deps = [
+    "//ipc:ipc_tests",
+    "//mojo:mojo_unittests",
+    "//third_party/ipcz/src:ipcz_tests",
+  ]
+}
+
+group("cs") {
+  testonly = true
+  deps = [
+    ":mojo",
+    "//content/shell:content_shell",
+  ]
+}

@@ -1,0 +1,55 @@
+From 3e543ad3d104e6739d0d1bdf9ecb0d732cffaa4b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:22 -0600
+Subject: [PATCH] AIX: the screen reader service without its sandbox type and
+ browser tests
+
+The sandbox types of Linux do not exist on AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ screen_ai/buildflags/features.gni              | 2 +-
+ screen_ai/public/mojom/screen_ai_factory.mojom | 8 ++++++--
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/screen_ai/buildflags/features.gni b/screen_ai/buildflags/features.gni
+index df366d6..4fa0298 100644
+--- a/screen_ai/buildflags/features.gni
++++ b/screen_ai/buildflags/features.gni
+@@ -11,7 +11,7 @@ declare_args() {
+   # Screen AI library is not available for browser tests on ChromeOS. Tast tests
+   # cover library's OCR functionality on ChromeOS.
+   enable_screen_ai_browsertests =
+-      (is_linux || current_os == "aix") || (is_mac && (target_cpu == "arm64" || target_cpu == "x64")) ||
++      is_linux || (is_mac && (target_cpu == "arm64" || target_cpu == "x64")) ||
+       (is_win && (target_cpu == "x64" || target_cpu == "x86"))
+ 
+   # Screen AI library is not available for MSAN and UBSAN.
+diff --git a/screen_ai/public/mojom/screen_ai_factory.mojom b/screen_ai/public/mojom/screen_ai_factory.mojom
+index 7ff8de1..98ecc58 100644
+--- a/screen_ai/public/mojom/screen_ai_factory.mojom
++++ b/screen_ai/public/mojom/screen_ai_factory.mojom
+@@ -10,9 +10,13 @@ import "sandbox/policy/mojom/sandbox.mojom";
+ import "services/screen_ai/public/mojom/screen_ai_service.mojom";
+ import "ui/accessibility/ax_features.mojom";
+ 
++[EnableIf=is_chromeos|is_linux|is_mac|is_win]
++const sandbox.mojom.Sandbox kScreenAISandbox = sandbox.mojom.Sandbox.kScreenAI;
++[EnableIfNot=is_chromeos|is_linux|is_mac|is_win]
++const sandbox.mojom.Sandbox kScreenAISandbox = sandbox.mojom.Sandbox.kService;
+ 
+ // An interface to handle shutdowns of ScreenAI service.
+-[ServiceSandbox=sandbox.mojom.Sandbox.kScreenAI]
++[ServiceSandbox=kScreenAISandbox]
+ interface ScreenAIServiceShutdownHandler {
+   // Called to inform that the service is shutting down since it was idle.
+   ShuttingDownOnIdle();
+@@ -27,7 +31,7 @@ interface ScreenAIServiceShutdownHandler {
+ // The services require initialization before running. This factory interface
+ // binds interfaces to the actual services after library load and initialization
+ // for each of them.
+-[ServiceSandbox=sandbox.mojom.Sandbox.kScreenAI]
++[ServiceSandbox=kScreenAISandbox]
+ interface ScreenAIServiceFactory {
+   // Triggers the service to load and initialize the Screen AI library at
+   // |library_path| for OCR. Model files are read from |library_path| folder.

@@ -1,0 +1,164 @@
+From ff9b07aea45520229e5935e02701c29adc50984e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:57:42 -0600
+Subject: [PATCH] Handle little-endian WebGL data on big-endian hosts
+
+The pages prepare the data for WebGL with typed arrays, which are little-endian
+on all hosts now. The GL library reads the contents of buffers and textures that
+way. Do the same in the places where Firefox reads or creates such data itself:
+the index range check, the emulated vertex attribute 0, the texel conversions
+and the rectangle that GLBlitHelper draws.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/canvas/WebGLBuffer.cpp           |  5 +++-
+ dom/canvas/WebGLContextDraw.cpp      |  6 +++++
+ dom/canvas/WebGLTexelConversions.cpp | 37 +++++++++++++++++++++++++++-
+ gfx/gl/GLBlitHelper.cpp              |  8 +++++-
+ 4 files changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/dom/canvas/WebGLBuffer.cpp b/dom/canvas/WebGLBuffer.cpp
+index c26ae2f027..cd22aaf8d3 100644
+--- a/dom/canvas/WebGLBuffer.cpp
++++ b/dom/canvas/WebGLBuffer.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "WebGLBuffer.h"
+ 
++#include "mozilla/EndianUtils.h"
++
+ #include "GLContext.h"
+ #include "WebGLContext.h"
+ #include "mozilla/dom/WebGLRenderingContextBinding.h"
+@@ -303,7 +305,8 @@ static Maybe<uint32_t> MaxForRange(const void* const start,
+   const auto end = itr + count;
+ 
+   for (; itr != end; ++itr) {
+-    const auto& val = *itr;
++    // The page's indices are little-endian on all hosts.
++    const T val = NativeEndian::swapFromLittleEndian(*itr);
+     if (ignoredVal && val == ignoredVal.value()) continue;
+ 
+     if (maxVal && val <= maxVal.value()) continue;
+diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
+index aa452d5eee..09fdd12bea 100644
+--- a/dom/canvas/WebGLContextDraw.cpp
++++ b/dom/canvas/WebGLContextDraw.cpp
+@@ -17,6 +17,7 @@
+ #include "WebGLTexture.h"
+ #include "WebGLTransformFeedback.h"
+ #include "WebGLVertexArray.h"
++#include "mozilla/EndianUtils.h"
+ #include "mozilla/CheckedInt.h"
+ #include "mozilla/ProfilerLabels.h"
+ #include "mozilla/ScopeExit.h"
+@@ -1290,6 +1291,11 @@ bool WebGLContext::DoFakeVertexAttrib0(
+     const auto uploadMutSpan = Span{uploadData.get(), vertCount};
+     for (auto& vert : uploadMutSpan) {
+       memcpy(&vert, mFakeVertexAttrib0Data, bytesPerVert);
++#if MOZ_BIG_ENDIAN()
++      // The contents of buffers are little-endian on all hosts.
++      NativeEndian::swapToLittleEndianInPlace(
++          reinterpret_cast<uint32_t*>(&vert), bytesPerVert / sizeof(uint32_t));
++#endif
+     }
+ 
+     {
+diff --git a/dom/canvas/WebGLTexelConversions.cpp b/dom/canvas/WebGLTexelConversions.cpp
+index 3166f5b321..f7031961f4 100644
+--- a/dom/canvas/WebGLTexelConversions.cpp
++++ b/dom/canvas/WebGLTexelConversions.cpp
+@@ -4,6 +4,10 @@
+ 
+ #include "WebGLTexelConversions.h"
+ 
++#include <type_traits>
++
++#include "mozilla/EndianUtils.h"
++
+ #include "GLBlitHelper.h"
+ #include "WebGLContext.h"
+ 
+@@ -78,6 +82,20 @@ class WebGLImageConverter {
+     }
+   }
+ 
++#if MOZ_BIG_ENDIAN()
++  template <typename T>
++  static void SwapElements(const T* aSrc, T* aDst, size_t aCount) {
++    static_assert(sizeof(T) == 2 || sizeof(T) == 4);
++    using Bits = std::conditional_t<sizeof(T) == 2, uint16_t, uint32_t>;
++    for (size_t i = 0; i < aCount; ++i) {
++      Bits bits;
++      memcpy(&bits, aSrc + i, sizeof(bits));
++      bits = NativeEndian::swapToLittleEndian(bits);
++      memcpy(aDst + i, &bits, sizeof(bits));
++    }
++  }
++#endif
++
+   /*
+    * This is the completely format-specific templatized conversion function,
+    * that will be instantiated hundreds of times for all different combinations.
+@@ -227,7 +245,18 @@ class WebGLImageConverter {
+ 
+         // unpack a src texel to corresponding intermediate src format.
+         // for example, unpack RGB565 to RGBA8
+-        unpack<SrcFormat>(srcPtr, unpackedSrc);
++#if MOZ_BIG_ENDIAN()
++        // Typed arrays are little-endian on all hosts. As noted above, the
++        // formats are the same only for these.
++        if constexpr (SrcFormat == DstFormat && sizeof(SrcType) > 1) {
++          SrcType srcTexel[MaxElementsPerTexel];
++          SwapElements(srcPtr, srcTexel, NumElementsPerSrcTexel);
++          unpack<SrcFormat>(srcTexel, unpackedSrc);
++        } else
++#endif
++        {
++          unpack<SrcFormat>(srcPtr, unpackedSrc);
++        }
+ 
+         if (!sameColorSpace) {
+           // do colorSpace conversion, which leaves alpha untouched
+@@ -248,6 +277,12 @@ class WebGLImageConverter {
+         // pack the destination texel.
+         // for example, pack RGBA32F to RGB32F
+         pack<DstFormat, PremultiplicationOp>(unpackedDst, dstPtr);
++#if MOZ_BIG_ENDIAN()
++        // Uploads are little-endian on all hosts.
++        if constexpr (sizeof(DstType) > 1) {
++          SwapElements(dstPtr, dstPtr, NumElementsPerDstTexel);
++        }
++#endif
+ 
+         srcPtr += NumElementsPerSrcTexel;
+         dstPtr += NumElementsPerDstTexel;
+diff --git a/gfx/gl/GLBlitHelper.cpp b/gfx/gl/GLBlitHelper.cpp
+index 374488c6e3..1b00df1e2f 100644
+--- a/gfx/gl/GLBlitHelper.cpp
++++ b/gfx/gl/GLBlitHelper.cpp
+@@ -13,6 +13,7 @@
+ #include "ImageContainer.h"
+ #include "ScopedGLHelpers.h"
+ #include "GLUploadHelpers.h"
++#include "mozilla/EndianUtils.h"
+ #include "mozilla/Casting.h"
+ #include "mozilla/Preferences.h"
+ #include "mozilla/StaticPrefs_gfx.h"
+@@ -705,7 +706,12 @@ GLBlitHelper::GLBlitHelper(GLContext* const gl)
+   {
+     const ScopedBindArrayBuffer bindVBO(mGL, mQuadVBO);
+ 
+-    const float quadData[] = {0, 0, 1, 0, 0, 1, 1, 1};
++    float quadData[] = {0, 0, 1, 0, 0, 1, 1, 1};
++#if defined(XP_AIX) && MOZ_BIG_ENDIAN()
++    // The contents of buffers are little-endian. See GLLibraryEGL::Init().
++    NativeEndian::swapToLittleEndianInPlace(
++        reinterpret_cast<uint32_t*>(quadData), std::size(quadData));
++#endif
+     const HeapCopyOfStackArray<float> heapQuadData(quadData);
+     mGL->fBufferData(LOCAL_GL_ARRAY_BUFFER, heapQuadData.ByteLength(),
+                      heapQuadData.Data(), LOCAL_GL_STATIC_DRAW);
+-- 
+2.51.2
+

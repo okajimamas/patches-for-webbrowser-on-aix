@@ -1,0 +1,28 @@
+From b9f9f50c0765f197974de3d1cc43b08d52dd630d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:06 -0600
+Subject: [PATCH] Don't inline imdct36 on AIX
+
+clang 22 fails with 'Cannot scavenge register without an emergency spill slot'.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ libavcodec/mpegaudiodsp_template.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/libavcodec/mpegaudiodsp_template.c b/libavcodec/mpegaudiodsp_template.c
+index 6e8b846..17ad6e1 100644
+--- a/libavcodec/mpegaudiodsp_template.c
++++ b/libavcodec/mpegaudiodsp_template.c
+@@ -271,6 +271,11 @@ static const INTFLOAT icos36h[9] = {
+ };
+ 
+ /* using Lee like decomposition followed by hand coded 9 points DCT */
++#if defined(_AIX)
++/* clang 22 runs out of registers for the spills of ff_imdct36_blocks_float
++ * when this is inlined there. */
++av_noinline
++#endif
+ static void imdct36(INTFLOAT *out, INTFLOAT *buf, SUINTFLOAT *in, INTFLOAT *win)
+ {
+     int i, j;

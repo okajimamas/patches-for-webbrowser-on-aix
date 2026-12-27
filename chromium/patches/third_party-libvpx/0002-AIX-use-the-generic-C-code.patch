@@ -1,0 +1,56 @@
+From d06dbb6df2565061d80983571e072c88604345f3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 23:56:08 -0600
+Subject: [PATCH] AIX: use the generic C code
+
+The ppc64 configuration refers to VSX functions that aren't in the source list; that code is for little endian.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                                 | 7 ++++---
+ source/config/linux/generic/vpx_config.h | 4 ++++
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 9d77f0a..5443807 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -36,7 +36,8 @@ if (current_cpu == "x86") {
+   } else {
+     cpu_arch_full = "arm64"
+   }
+-} else if (current_cpu == "riscv64") {
++} else if (current_cpu == "riscv64" || current_os == "aix") {
++  # The VSX code of libvpx is only for little endian.
+   cpu_arch_full = "generic"
+ } else if (current_cpu == "loong64") {
+   cpu_arch_full = "loongarch"
+@@ -534,10 +535,10 @@ static_library("libvpx") {
+       sources = libvpx_srcs_arm64
+       public_deps = [ ":libvpx_arm64_headers" ]
+     }
+-  } else if (current_cpu == "ppc64") {
++  } else if (current_cpu == "ppc64" && current_os != "aix") {
+     sources = libvpx_srcs_ppc64
+     public_deps = [ ":libvpx_ppc64_headers" ]
+-  } else if (current_cpu == "riscv64") {
++  } else if (current_cpu == "riscv64" || current_os == "aix") {
+     sources = libvpx_srcs_generic
+     public_deps = [ ":libvpx_generic_headers" ]
+   } else if (current_cpu == "loong64") {
+diff --git a/source/config/linux/generic/vpx_config.h b/source/config/linux/generic/vpx_config.h
+index c72044b..b5898a9 100644
+--- a/source/config/linux/generic/vpx_config.h
++++ b/source/config/linux/generic/vpx_config.h
+@@ -65,7 +65,11 @@
+ #define CONFIG_GCC 1
+ #define CONFIG_MSVS 0
+ #define CONFIG_PIC 0
++#if defined(__BIG_ENDIAN__)
++#define CONFIG_BIG_ENDIAN 1
++#else
+ #define CONFIG_BIG_ENDIAN 0
++#endif
+ #define CONFIG_CODEC_SRCS 0
+ #define CONFIG_DEBUG_LIBS 0
+ #define CONFIG_DEQUANT_TOKENS 0

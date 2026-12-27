@@ -1,0 +1,63 @@
+From 0d1dbd9485596f0ae3b7b54b9a39795805e98f42 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:03:32 -0600
+Subject: [PATCH] AIX: check the peer and read without waiting
+
+getpeereid() exists. There is no MSG_DONTWAIT, so look for data with poll() first; there is only one reader.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ public/cpp/platform/socket_utils_posix.cc | 24 ++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/public/cpp/platform/socket_utils_posix.cc b/public/cpp/platform/socket_utils_posix.cc
+index 259a5a7..15370a9 100644
+--- a/public/cpp/platform/socket_utils_posix.cc
++++ b/public/cpp/platform/socket_utils_posix.cc
+@@ -20,6 +20,10 @@
+ #include "base/posix/eintr_wrapper.h"
+ #include "build/build_config.h"
+ 
++#if BUILDFLAG(IS_AIX)
++#include <poll.h>
++#endif
++
+ namespace mojo {
+ 
+ namespace {
+@@ -30,7 +34,8 @@ bool IsRecoverableError() {
+ }
+ 
+ bool GetPeerEuid(base::PlatformFile fd, uid_t* peer_euid) {
+-#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OPENBSD) || BUILDFLAG(IS_FREEBSD)
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OPENBSD) || BUILDFLAG(IS_FREEBSD) || \
++    BUILDFLAG(IS_AIX)
+   uid_t socket_euid;
+   gid_t socket_gid;
+   if (getpeereid(fd, &socket_euid, &socket_gid) < 0) {
+@@ -112,8 +117,25 @@ ssize_t SocketRecvmsg(base::PlatformFile socket,
+   msg.msg_iovlen = 1;
+   msg.msg_control = cmsg_buf;
+   msg.msg_controllen = sizeof(cmsg_buf);
++#if BUILDFLAG(IS_AIX)
++  // There is no MSG_DONTWAIT. Only one thread reads from the socket, so it's
++  // enough to look for data first.
++  if (!block) {
++    struct pollfd pfd = {socket, POLLIN, 0};
++    const int ready = HANDLE_EINTR(poll(&pfd, 1, 0));
++    if (ready < 0) {
++      return -1;
++    }
++    if (ready == 0) {
++      errno = EAGAIN;
++      return -1;
++    }
++  }
++  ssize_t result = HANDLE_EINTR(recvmsg(socket, &msg, 0));
++#else
+   ssize_t result =
+       HANDLE_EINTR(recvmsg(socket, &msg, block ? 0 : MSG_DONTWAIT));
++#endif
+   if (result < 0) {
+     return result;
+   }

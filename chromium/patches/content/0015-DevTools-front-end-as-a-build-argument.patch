@@ -1,0 +1,31 @@
+From 1cd52d9bbee1a8c230289e23c3c628d42107f31e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:16:21 -0600
+Subject: [PATCH] DevTools front end as a build argument
+
+content_shell on AIX is built without it, chrome with it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/devtools/features.gni | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/browser/devtools/features.gni b/browser/devtools/features.gni
+index afbc78d..be5272e 100644
+--- a/browser/devtools/features.gni
++++ b/browser/devtools/features.gni
+@@ -1,9 +1,11 @@
+ # Copyright 2025 The Chromium Authors
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
++# iOS and Fuchsia don't support DevTools front-end.
+ 
+ import("//build/config/chrome_build.gni")
+ 
+-# iOS and Fuchsia don't support DevTools front-end. On AIX it isn't built yet:
+-# it needs esbuild, which has no AIX version.
+-enable_devtools_frontend = !is_ios && !is_fuchsia && current_os != "aix"
++declare_args() {
++  # content_shell on AIX is built without the DevTools front end.
++  enable_devtools_frontend = !is_ios && !is_fuchsia && current_os != "aix"
++}

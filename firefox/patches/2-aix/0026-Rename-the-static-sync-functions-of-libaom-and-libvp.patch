@@ -1,0 +1,79 @@
+From e3e33d0b9b8fd4ce730a0bbe31df99d518f5e8aa Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:41 -0600
+Subject: [PATCH] Rename the static sync() functions of libaom and
+ libvpx
+
+AIX declares sync() in <unistd.h>, which they include. No functional change.
+---
+ media/libvpx/libvpx/vpx_util/vpx_thread.c | 7 ++++---
+ third_party/aom/aom_util/aom_thread.c     | 7 ++++---
+ 2 files changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/media/libvpx/libvpx/vpx_util/vpx_thread.c b/media/libvpx/libvpx/vpx_util/vpx_thread.c
+index fe703c2dca..606c3024aa 100644
+--- a/media/libvpx/libvpx/vpx_util/vpx_thread.c
++++ b/media/libvpx/libvpx/vpx_util/vpx_thread.c
+@@ -122,7 +122,8 @@ static void init(VPxWorker *const worker) {
+   worker->status_ = VPX_WORKER_STATUS_NOT_OK;
+ }
+ 
+-static int sync(VPxWorker *const worker) {
++// Not called sync(), because AIX declares that function in <unistd.h>.
++static int sync_worker(VPxWorker *const worker) {
+ #if CONFIG_MULTITHREAD
+   change_state(worker, VPX_WORKER_STATUS_OK);
+ #endif
+@@ -162,7 +163,7 @@ static int reset(VPxWorker *const worker) {
+     worker->status_ = VPX_WORKER_STATUS_OK;
+ #endif
+   } else if (worker->status_ > VPX_WORKER_STATUS_OK) {
+-    ok = sync(worker);
++    ok = sync_worker(worker);
+   }
+   assert(!ok || (worker->status_ == VPX_WORKER_STATUS_OK));
+   return ok;
+@@ -201,7 +202,7 @@ static void end(VPxWorker *const worker) {
+ 
+ //------------------------------------------------------------------------------
+ 
+-static VPxWorkerInterface g_worker_interface = { init,   reset,   sync,
++static VPxWorkerInterface g_worker_interface = { init,   reset,   sync_worker,
+                                                  launch, execute, end };
+ 
+ int vpx_set_worker_interface(const VPxWorkerInterface *const winterface) {
+diff --git a/third_party/aom/aom_util/aom_thread.c b/third_party/aom/aom_util/aom_thread.c
+index c4b3bf7d2e..4a3a583c51 100644
+--- a/third_party/aom/aom_util/aom_thread.c
++++ b/third_party/aom/aom_util/aom_thread.c
+@@ -127,7 +127,8 @@ static void init(AVxWorker *const worker) {
+   worker->status_ = AVX_WORKER_STATUS_NOT_OK;
+ }
+ 
+-static int sync(AVxWorker *const worker) {
++// Not called sync(), because AIX declares that function in <unistd.h>.
++static int sync_worker(AVxWorker *const worker) {
+ #if CONFIG_MULTITHREAD
+   change_state(worker, AVX_WORKER_STATUS_OK);
+ #endif
+@@ -188,7 +189,7 @@ static int reset(AVxWorker *const worker) {
+     worker->status_ = AVX_WORKER_STATUS_OK;
+ #endif
+   } else if (worker->status_ > AVX_WORKER_STATUS_OK) {
+-    ok = sync(worker);
++    ok = sync_worker(worker);
+   }
+   assert(!ok || (worker->status_ == AVX_WORKER_STATUS_OK));
+   return ok;
+@@ -227,7 +228,7 @@ static void end(AVxWorker *const worker) {
+ 
+ //------------------------------------------------------------------------------
+ 
+-static AVxWorkerInterface g_worker_interface = { init,   reset,   sync,
++static AVxWorkerInterface g_worker_interface = { init,   reset,   sync_worker,
+                                                  launch, execute, end };
+ 
+ int aom_set_worker_interface(const AVxWorkerInterface *const winterface) {
+-- 
+2.51.2
+

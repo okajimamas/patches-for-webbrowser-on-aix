@@ -1,0 +1,2694 @@
+From fe56a71ac44af2b822deb7bcf1bd8fe224b4e7e3 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:17:47 -0600
+Subject: [PATCH] Add initial AIX port
+
+---
+ build/moz.configure/flags.configure           |    2 +
+ build/moz.configure/init.configure            |   14 +
+ build/moz.configure/toolchain.configure       |   13 +-
+ config/external/nspr/pr/moz.build             |   12 +
+ config/external/nspr/prcpucfg.h               |    2 +
+ dom/canvas/CanvasRenderingContext2D.cpp       |    4 +-
+ gfx/2d/DrawTargetSkia.cpp                     |    2 +-
+ gfx/config/gfxConfigManager.cpp               |    2 +-
+ gfx/layers/BufferTexture.cpp                  |    2 +-
+ gfx/layers/BufferTexture.h                    |    2 +-
+ gfx/layers/PersistentBufferProvider.cpp       |    4 +-
+ gfx/layers/ShareableCanvasRenderer.cpp        |    2 +-
+ gfx/layers/client/TextureClient.cpp           |    6 +-
+ gfx/layers/composite/TextureHost.cpp          |    2 +-
+ gfx/thebes/gfxPlatform.cpp                    |    6 +-
+ gfx/webrender_bindings/Moz2DImageRenderer.cpp |    4 +-
+ ipc/chromium/moz.build                        |    2 +-
+ ipc/chromium/src/base/platform_thread.h       |    2 +-
+ .../src/base/platform_thread_posix.cc         |    7 +-
+ js/src/util/NativeStack.cpp                   |    4 +-
+ .../mozbuild/action/generate_symbols_file.py  |    4 +
+ .../mozbuild/mozbuild/configure/constants.py  |    3 +
+ python/mozbuild/mozbuild/frontend/data.py     |    2 +
+ toolkit/moz.configure                         |    4 +
+ xpcom/reflect/xptcall/md/unix/moz.build       |    8 +
+ .../md/unix/xptcinvoke_asm_ppc64_aix.s        |   74 +
+ .../md/unix/xptcinvoke_ppc64_linux.cpp        |    3 +-
+ .../xptcall/md/unix/xptcstubs_asm_ppc64_aix.s | 2022 +++++++++++++++++
+ .../xptcall/md/unix/xptcstubs_ppc64_linux.cpp |    8 +-
+ 29 files changed, 2193 insertions(+), 29 deletions(-)
+ create mode 100644 xpcom/reflect/xptcall/md/unix/xptcinvoke_asm_ppc64_aix.s
+ create mode 100644 xpcom/reflect/xptcall/md/unix/xptcstubs_asm_ppc64_aix.s
+
+diff --git a/build/moz.configure/flags.configure b/build/moz.configure/flags.configure
+index 38914baaca..29cf9b6429 100644
+--- a/build/moz.configure/flags.configure
++++ b/build/moz.configure/flags.configure
+@@ -456,6 +456,8 @@ def moz_fix_link_paths(target, build_env):
+         return []
+     if target.kernel == "SunOS":
+         return [f"-L{dist}/bin", "-Wl,-R,$ORIGIN"]
++    if target.kernel == "AIX":
++        return [f"-L{dist}/bin"]
+     if target.os == "WASI":
+         return []
+ 
+diff --git a/build/moz.configure/init.configure b/build/moz.configure/init.configure
+index a4e6ed9b24..9a2c5144bb 100644
+--- a/build/moz.configure/init.configure
++++ b/build/moz.configure/init.configure
+@@ -527,6 +527,8 @@ def split_triplet(triplet, allow_wasi=False):
+         canonical_os = canonical_kernel = "OpenBSD"
+     elif os.startswith("solaris"):
+         canonical_os = canonical_kernel = "SunOS"
++    elif os.startswith("aix"):
++        canonical_os = canonical_kernel = "AIX"
+     elif os.startswith("wasi") and allow_wasi:
+         canonical_os = canonical_kernel = "WASI"
+     else:
+@@ -597,6 +599,9 @@ def split_triplet(triplet, allow_wasi=False):
+ 
+     if os.startswith(("darwin", "ios")):
+         toolchain = "%s-apple-%s" % (cpu, os)
++    elif canonical_os == "AIX":
++        # clang and rustc only recognize the "ibm" vendor.
++        toolchain = "%s-ibm-%s" % (cpu, os)
+     else:
+         toolchain = "%s-%s" % (cpu, os)
+ 
+@@ -975,6 +980,15 @@ def target_is_solaris(target):
+ set_define("XP_SOLARIS", target_is_solaris)
+ 
+ 
++@depends(target)
++def target_is_aix(target):
++    if target.kernel == "AIX":
++        return True
++
++
++set_define("XP_AIX", target_is_aix)
++
++
+ @depends(target)
+ def target_is_sparc(target):
+     if target.cpu == "sparc64":
+diff --git a/build/moz.configure/toolchain.configure b/build/moz.configure/toolchain.configure
+index 8bd10d6a18..7d9184d8df 100644
+--- a/build/moz.configure/toolchain.configure
++++ b/build/moz.configure/toolchain.configure
+@@ -1754,6 +1754,8 @@ def select_linker_tmpl(host_or_target):
+         def is_valid_linker(linker):
+             if target.kernel == "Darwin":
+                 valid_linkers = ("ld64", "lld")
++            elif target.kernel == "AIX":
++                valid_linkers = ("aix",)
+             else:
+                 valid_linkers = ("bfd", "gold", "lld", "mold")
+             if linker in valid_linkers:
+@@ -1766,6 +1768,11 @@ def select_linker_tmpl(host_or_target):
+             # Check that we are trying to use a supported linker
+             die("Unsupported linker " + linker)
+ 
++        if target.kernel == "AIX":
++            # Only the native ld produces XCOFF. It doesn't understand
++            # --version, so there is nothing to probe.
++            return namespace(KIND="aix", LINKER_FLAG=[])
++
+         # Check the kind of linker
+         version_check = ["-Wl,--version"]
+         cmd_base = c_compiler.wrapper + [c_compiler.compiler] + c_compiler.flags
+@@ -2713,7 +2720,7 @@ def security_hardening_cflags(
+         # fstack-protector ------------------------------------
+         # Enable only if hardening is not disabled and ASAN is
+         # not on as ASAN will catch the crashes for us
+-        if compiler_is_gccish and not asan:
++        if compiler_is_gccish and not asan and target.os != "AIX":
+             flags.append("-fstack-protector-strong")
+             ldflags.append("-fstack-protector-strong")
+ 
+@@ -2725,7 +2732,7 @@ def security_hardening_cflags(
+ 
+             if (
+                 c_compiler.type == "clang"
+-                and target.os not in ("WINNT", "OSX", "OpenBSD", "iOS")
++                and target.os not in ("WINNT", "OSX", "OpenBSD", "iOS", "AIX")
+                 and ((c_compiler.version >= "11.0.1" and target.cpu in ("x86", "x86_64", "ppc64", "s390x"))
+                     or
+                      (c_compiler.version >= "18.1.0" and target.cpu == "aarch64"))
+@@ -3435,7 +3442,7 @@ def make_shared_library(target, compiler):
+     flags = ["$(DSO_LDOPTS)"]
+     output = ["-o", "$@"]
+ 
+-    if target.kernel == "Darwin":
++    if target.kernel in ("Darwin", "AIX"):
+         soname = []
+     elif target.os == "NetBSD":
+         soname = ["-Wl,-soname,$(DSO_SONAME)"]
+diff --git a/config/external/nspr/pr/moz.build b/config/external/nspr/pr/moz.build
+index 170ed6d13a..b363a39214 100644
+--- a/config/external/nspr/pr/moz.build
++++ b/config/external/nspr/pr/moz.build
+@@ -78,6 +78,18 @@ elif CONFIG["OS_TARGET"] == "SunOS":
+         # macros (ENTRY/SET_SIZE); without preprocessing it won't build.
+         ASFLAGS += ["-D_ASM", "-x", "assembler-with-cpp"]
+         SOURCES += ["/nsprpub/pr/src/md/unix/os_SunOS_sparcv9.s"]
++elif CONFIG["OS_TARGET"] == "AIX":
++    # Same defines as the default *-aix* case of nsprpub/configure.in.
++    DEFINES["AIX"] = True
++    DEFINES["SYSV"] = True
++    DEFINES["AIX_TIMERS"] = True
++    DEFINES["AIX4_3_PLUS"] = True
++    DEFINES["AIX_HAVE_ATOMIC_OP_H"] = True
++    DEFINES["HAVE_FCNTL_FILE_LOCKING"] = True
++    DEFINES["HAVE_SOCKLEN_T"] = True
++    DEFINES["_PR_HAVE_OFF64_T"] = True
++    DEFINES["_PR_INET6"] = True
++    SOURCES += ["/nsprpub/pr/src/md/unix/aix.c"]
+ elif CONFIG["OS_TARGET"] == "WINNT":
+     OS_LIBS += [
+         "advapi32",
+diff --git a/config/external/nspr/prcpucfg.h b/config/external/nspr/prcpucfg.h
+index 8e978afd98..155c39bac8 100644
+--- a/config/external/nspr/prcpucfg.h
++++ b/config/external/nspr/prcpucfg.h
+@@ -21,6 +21,8 @@
+ #  include "md/_openbsd.cfg"
+ #elif defined(__linux__)
+ #  include "md/_linux.cfg"
++#elif defined(_AIX) && defined(__64BIT__)
++#  include "md/_aix64.cfg"
+ #elif defined(__sun__)
+ #  include "md/_solaris.cfg"
+ #else
+diff --git a/dom/canvas/CanvasRenderingContext2D.cpp b/dom/canvas/CanvasRenderingContext2D.cpp
+index bba2c59115..d1847a7c41 100644
+--- a/dom/canvas/CanvasRenderingContext2D.cpp
++++ b/dom/canvas/CanvasRenderingContext2D.cpp
+@@ -2055,7 +2055,7 @@ bool CanvasRenderingContext2D::TryBasicTarget(
+ }
+ 
+ PersistentBufferProvider* CanvasRenderingContext2D::GetBufferProvider() {
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   if (mTarget && mBufferProvider && mTarget != sErrorTarget.get()) {
+     // The compositor may request the provider before the stable-state callback
+     // has returned the current draw target. Return it now so shared providers
+@@ -2082,7 +2082,7 @@ Maybe<SurfaceDescriptor> CanvasRenderingContext2D::GetFrontBuffer(
+ already_AddRefed<layers::FwdTransactionTracker>
+ CanvasRenderingContext2D::UseCompositableForwarder(
+     layers::CompositableForwarder* aForwarder) {
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   if (auto* provider = GetBufferProvider()) {
+     return provider->UseCompositableForwarder(aForwarder);
+   }
+diff --git a/gfx/2d/DrawTargetSkia.cpp b/gfx/2d/DrawTargetSkia.cpp
+index 41fdd3b9bc..0b906015d7 100644
+--- a/gfx/2d/DrawTargetSkia.cpp
++++ b/gfx/2d/DrawTargetSkia.cpp
+@@ -174,7 +174,7 @@ static IntRect CalculateSurfaceBounds(const IntSize& aSize, const Rect* aBounds,
+   return surfaceBounds.Intersect(bounds);
+ }
+ 
+-#if __sparc
++#if __sparc || defined(_AIX)
+ static const int kARGBAlphaOffset = 0;
+ #else
+ static const int kARGBAlphaOffset =
+diff --git a/gfx/config/gfxConfigManager.cpp b/gfx/config/gfxConfigManager.cpp
+index dd4eaf40d3..83d31096e4 100644
+--- a/gfx/config/gfxConfigManager.cpp
++++ b/gfx/config/gfxConfigManager.cpp
+@@ -193,7 +193,7 @@ void gfxConfigManager::ConfigureWebRender() {
+ 
+   ConfigureFromBlocklist(nsIGfxInfo::FEATURE_WEBRENDER, mFeatureWr);
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   // WebRender backends are still not reliable on big-endian SPARC.
+   // Disable WR at feature selection time so GTK falls back cleanly to the
+   // non-WebRender compositor path instead of failing during renderer startup.
+diff --git a/gfx/layers/BufferTexture.cpp b/gfx/layers/BufferTexture.cpp
+index c2576fd39f..d526cace4a 100644
+--- a/gfx/layers/BufferTexture.cpp
++++ b/gfx/layers/BufferTexture.cpp
+@@ -354,7 +354,7 @@ already_AddRefed<gfx::DrawTarget> BufferTextureData::BorrowDrawTarget() {
+   return dt.forget();
+ }
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+ already_AddRefed<gfx::SourceSurface> BufferTextureData::BorrowSnapshot() {
+   if (mDescriptor.type() != BufferDescriptor::TRGBDescriptor) {
+     return nullptr;
+diff --git a/gfx/layers/BufferTexture.h b/gfx/layers/BufferTexture.h
+index 019412ce3c..98c6c8d211 100644
+--- a/gfx/layers/BufferTexture.h
++++ b/gfx/layers/BufferTexture.h
+@@ -65,7 +65,7 @@ class BufferTextureData : public TextureData {
+ 
+   already_AddRefed<gfx::DrawTarget> BorrowDrawTarget() override;
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   already_AddRefed<gfx::SourceSurface> BorrowSnapshot() override;
+ #endif
+ 
+diff --git a/gfx/layers/PersistentBufferProvider.cpp b/gfx/layers/PersistentBufferProvider.cpp
+index 943ad006af..5087f57786 100644
+--- a/gfx/layers/PersistentBufferProvider.cpp
++++ b/gfx/layers/PersistentBufferProvider.cpp
+@@ -210,7 +210,7 @@ bool PersistentBufferProviderAccelerated::ReturnDrawTarget(
+     if (!mDrawTarget) {
+       return false;
+     }
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+     mDrawTarget->Flush();
+ #endif
+     mDrawTarget = nullptr;
+@@ -597,7 +597,7 @@ bool PersistentBufferProviderShared::ReturnDrawTarget(
+   TextureClient* back = GetTexture(mBack);
+   MOZ_ASSERT(back);
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   if (dt) {
+     dt->Flush();
+     dt->DetachAllSnapshots();
+diff --git a/gfx/layers/ShareableCanvasRenderer.cpp b/gfx/layers/ShareableCanvasRenderer.cpp
+index beb6dddb70..8cb1470cb6 100644
+--- a/gfx/layers/ShareableCanvasRenderer.cpp
++++ b/gfx/layers/ShareableCanvasRenderer.cpp
+@@ -205,7 +205,7 @@ void ShareableCanvasRenderer::UpdateCompositableClient() {
+ 
+     EnsurePipeline();
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+     const bool snapshotSharedProvider = provider && provider->IsShared();
+ #else
+     const bool snapshotSharedProvider = false;
+diff --git a/gfx/layers/client/TextureClient.cpp b/gfx/layers/client/TextureClient.cpp
+index 3b20810645..0f4723abf0 100644
+--- a/gfx/layers/client/TextureClient.cpp
++++ b/gfx/layers/client/TextureClient.cpp
+@@ -1026,7 +1026,7 @@ void TextureData::ReturnDrawTarget(already_AddRefed<gfx::DrawTarget> aDT) {
+ already_AddRefed<gfx::SourceSurface> TextureClient::BorrowSnapshot() {
+   MOZ_ASSERT(mIsLocked);
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   if (mBorrowedDrawTarget) {
+     mBorrowedDrawTarget->Flush();
+   }
+@@ -1441,7 +1441,7 @@ bool TextureClient::InitIPDLActor(KnowsCompositor* aKnowsCompositor,
+ 
+ PTextureChild* TextureClient::GetIPDLActor() { return mActor; }
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+ static SurfaceFormat FormatForTextureClient(SurfaceFormat aFormat) {
+   switch (aFormat) {
+     case SurfaceFormat::A8R8G8B8:
+@@ -1585,7 +1585,7 @@ already_AddRefed<TextureClient> TextureClient::CreateForRawBufferAccess(
+                        "Unsupported TextureClient backend type");
+ 
+   gfx::BackendType textureBackend = gfx::BackendType::SKIA;
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   textureBackend = gfx::BackendType::CAIRO;
+ #endif
+ 
+diff --git a/gfx/layers/composite/TextureHost.cpp b/gfx/layers/composite/TextureHost.cpp
+index b5a287d353..a4a54d4638 100644
+--- a/gfx/layers/composite/TextureHost.cpp
++++ b/gfx/layers/composite/TextureHost.cpp
+@@ -619,7 +619,7 @@ void BufferTextureHost::PushDisplayItems(wr::DisplayListBuilder& aBuilder,
+       aFlags.contains(PushDisplayItemFlag::PREFER_COMPOSITOR_SURFACE);
+   bool useExternalSurface =
+       aFlags.contains(PushDisplayItemFlag::SUPPORTS_EXTERNAL_BUFFER_TEXTURES);
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   // BufferTextureHost wraps CPU memory owned by shared canvas/image buffers.
+   // On big-endian SPARC with SWGL, compositor-surface promotion can cull the
+   // async canvas primitive into a surface that is not populated correctly,
+diff --git a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
+index c3c48d89f9..e60b5f7761 100644
+--- a/gfx/thebes/gfxPlatform.cpp
++++ b/gfx/thebes/gfxPlatform.cpp
+@@ -1953,7 +1953,7 @@ BackendPrefsData gfxPlatform::GetBackendPrefs() const {
+   data.mCanvasDefault = BackendType::SKIA;
+   data.mContentDefault = BackendType::SKIA;
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   // Skia still assumes little-endian BGRA in several software readback and
+   // recording paths. Keep SPARC on Cairo at the platform backend boundary so
+   // offscreen snapshots, canvas extraction, and replayed surfaces agree on
+@@ -1990,12 +1990,12 @@ void gfxPlatform::InitBackendPrefs(BackendPrefsData&& aPrefsData) {
+ #ifdef MOZ_WIDGET_GTK
+   swBackendBits |= BackendTypeBit(BackendType::CAIRO);
+ #endif
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   swBackendBits = BackendTypeBit(BackendType::CAIRO);
+ #endif
+   mSoftwareBackend = GetContentBackendPref(swBackendBits);
+   if (mSoftwareBackend == BackendType::NONE) {
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+     mSoftwareBackend = BackendType::CAIRO;
+ #else
+     mSoftwareBackend = BackendType::SKIA;
+diff --git a/gfx/webrender_bindings/Moz2DImageRenderer.cpp b/gfx/webrender_bindings/Moz2DImageRenderer.cpp
+index 5f80df1fdd..412210dd23 100644
+--- a/gfx/webrender_bindings/Moz2DImageRenderer.cpp
++++ b/gfx/webrender_bindings/Moz2DImageRenderer.cpp
+@@ -391,7 +391,7 @@ static bool Moz2DRenderCallback(const Range<const uint8_t> aBlob,
+   bool uninitialized = false;
+ 
+   gfx::BackendType backend = gfx::BackendType::SKIA;
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   backend = gfx::BackendType::CAIRO;
+ #endif
+   RefPtr<gfx::DrawTarget> dt = gfx::Factory::CreateDrawTargetForData(
+@@ -527,7 +527,7 @@ static bool Moz2DRenderCallback(const Range<const uint8_t> aBlob,
+   gfxUtils::WriteAsPNG(dt, filename);
+ #endif
+ 
+-#if defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))
++#if (defined(XP_AIX) || (defined(XP_SOLARIS) && (defined(__sparc) || defined(__sparc__))))
+   dt->Flush();
+ #endif
+   return ret;
+diff --git a/ipc/chromium/moz.build b/ipc/chromium/moz.build
+index eee352ed8b..dabfb00d2f 100644
+--- a/ipc/chromium/moz.build
++++ b/ipc/chromium/moz.build
+@@ -125,7 +125,7 @@ if CONFIG["TARGET_KERNEL"] == "Linux":
+         DEFINES["ANDROID"] = True
+         DEFINES["_POSIX_MONOTONIC_CLOCK"] = 0
+ 
+-if CONFIG["TARGET_KERNEL"] == "SunOS":
++if CONFIG["TARGET_KERNEL"] in ("SunOS", "AIX"):
+     SOURCES += [
+         "src/base/process_util_linux.cc",
+         "src/base/time_posix.cc",
+diff --git a/ipc/chromium/src/base/platform_thread.h b/ipc/chromium/src/base/platform_thread.h
+index 2817cc9703..413277e3ce 100644
+--- a/ipc/chromium/src/base/platform_thread.h
++++ b/ipc/chromium/src/base/platform_thread.h
+@@ -23,7 +23,7 @@ typedef void* PlatformThreadHandle;  // HANDLE
+ #  include <pthread.h>
+ typedef pthread_t PlatformThreadHandle;
+ #  if defined(XP_LINUX) || defined(XP_OPENBSD) || defined(XP_SOLARIS) || \
+-      defined(__GLIBC__)
++      defined(XP_AIX) || defined(__GLIBC__)
+ #    include <unistd.h>
+ typedef pid_t PlatformThreadId;
+ #  elif defined(__DragonFly__) || defined(XP_FREEBSD) || defined(XP_NETBSD)
+diff --git a/ipc/chromium/src/base/platform_thread_posix.cc b/ipc/chromium/src/base/platform_thread_posix.cc
+index 01fd9c9061..67da04b404 100644
+--- a/ipc/chromium/src/base/platform_thread_posix.cc
++++ b/ipc/chromium/src/base/platform_thread_posix.cc
+@@ -5,6 +5,9 @@
+ #include "base/platform_thread.h"
+ 
+ #include <errno.h>
++#if defined(XP_AIX)
++#  include <sys/thread.h>
++#endif
+ #include <sched.h>
+ 
+ #if defined(XP_DARWIN)
+@@ -44,7 +47,9 @@ static void* ThreadFunc(void* closure) {
+ PlatformThreadId PlatformThread::CurrentId() {
+   // Pthreads doesn't have the concept of a thread ID, so we have to reach down
+   // into the kernel.
+-#if defined(XP_DARWIN)
++#if defined(XP_AIX)
++  return static_cast<PlatformThreadId>(thread_self());
++#elif defined(XP_DARWIN)
+   mach_port_t port = mach_thread_self();
+   mach_port_deallocate(mach_task_self(), port);
+   return port;
+diff --git a/js/src/util/NativeStack.cpp b/js/src/util/NativeStack.cpp
+index ab0f9a1b94..a45c9b2e62 100644
+--- a/js/src/util/NativeStack.cpp
++++ b/js/src/util/NativeStack.cpp
+@@ -15,7 +15,7 @@
+ #  if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+ #    include <pthread_np.h>
+ #  endif
+-#  if defined(SOLARIS) || defined(AIX)
++#  if defined(SOLARIS) || defined(AIX) || defined(_AIX)
+ #    include <ucontext.h>
+ #  endif
+ #  if defined(ANDROID) && !defined(__aarch64__)
+@@ -52,7 +52,7 @@ void* js::GetNativeStackBaseImpl() {
+   return static_cast<char*>(st.ss_sp) + st.ss_size;
+ }
+ 
+-#elif defined(AIX)
++#elif defined(AIX) || defined(_AIX)
+ 
+ static_assert(JS_STACK_GROWTH_DIRECTION < 0);
+ 
+diff --git a/python/mozbuild/mozbuild/action/generate_symbols_file.py b/python/mozbuild/mozbuild/action/generate_symbols_file.py
+index 955a676c08..ac81ae482b 100644
+--- a/python/mozbuild/mozbuild/action/generate_symbols_file.py
++++ b/python/mozbuild/mozbuild/action/generate_symbols_file.py
+@@ -92,4 +92,8 @@ def generate_symbols_file(output, *args):
+         # symbols, with an underscore prefix.
+         output.write("".join("_%s\n" % s for s in symbols))
+ 
++    elif buildconfig.substs["OS_TARGET"] == "AIX":
++        # An AIX export file (-bE:) is a plain list of symbols.
++        output.write("".join("%s\n" % s for s in symbols))
++
+     return set(pp.includes)
+diff --git a/python/mozbuild/mozbuild/configure/constants.py b/python/mozbuild/mozbuild/configure/constants.py
+index 4e60004080..c1a3db0ee8 100644
+--- a/python/mozbuild/mozbuild/configure/constants.py
++++ b/python/mozbuild/mozbuild/configure/constants.py
+@@ -32,6 +32,7 @@ class CompilerType(EnumString):
+ 
+ class OS(EnumString):
+     POSSIBLE_VALUES = (
++        "AIX",
+         "Android",
+         "DragonFly",
+         "FreeBSD",
+@@ -48,6 +49,7 @@ class OS(EnumString):
+ 
+ class Kernel(EnumString):
+     POSSIBLE_VALUES = (
++        "AIX",
+         "Darwin",
+         "DragonFly",
+         "FreeBSD",
+@@ -137,6 +139,7 @@ CPU_preprocessor_checks = OrderedDict((
+ assert sorted(CPU_preprocessor_checks.keys()) == sorted(CPU.POSSIBLE_VALUES)
+ 
+ kernel_preprocessor_checks = {
++    "AIX": "_AIX",
+     "Darwin": "__APPLE__",
+     "DragonFly": "__DragonFly__",
+     "FreeBSD": "__FreeBSD__",
+diff --git a/python/mozbuild/mozbuild/frontend/data.py b/python/mozbuild/mozbuild/frontend/data.py
+index cb0492f67c..0a5728a5b5 100644
+--- a/python/mozbuild/mozbuild/frontend/data.py
++++ b/python/mozbuild/mozbuild/frontend/data.py
+@@ -893,6 +893,8 @@ class SharedLibrary(Library):
+                 self.symbols_link_arg = (
+                     "-Wl,-exported_symbols_list," + self.symbols_file
+                 )
++            elif os_target == "AIX":
++                self.symbols_link_arg = "-Wl,-bE:" + self.symbols_file
+             elif os_target == "SunOS":
+                 self.symbols_link_arg = (
+                     "-z gnu-version-script-compat -Wl,--version-script,"
+diff --git a/toolkit/moz.configure b/toolkit/moz.configure
+index 593f8b9b9c..b2257d1b57 100644
+--- a/toolkit/moz.configure
++++ b/toolkit/moz.configure
+@@ -265,6 +265,10 @@ def audio_backends_default(target):
+         )
+     elif target.os in ("DragonFly", "FreeBSD", "SunOS"):
+         return ("oss",)
++    elif target.os == "AIX":
++        # No cubeb backend exists for AIX audio; PulseAudio can be selected
++        # explicitly when a server is available.
++        return ()
+     elif target.os == "OpenBSD":
+         return ("sndio",)
+     elif target.kernel == "Darwin":
+diff --git a/xpcom/reflect/xptcall/md/unix/moz.build b/xpcom/reflect/xptcall/md/unix/moz.build
+index 7cbe99b976..585fdaca48 100644
+--- a/xpcom/reflect/xptcall/md/unix/moz.build
++++ b/xpcom/reflect/xptcall/md/unix/moz.build
+@@ -141,6 +141,14 @@ if CONFIG["TARGET_CPU"] == "ppc64":
+                 "-fno-integrated-as",
+             ]
+ 
++if CONFIG["OS_ARCH"] == "AIX" and CONFIG["TARGET_CPU"] == "ppc64":
++    SOURCES += [
++        "xptcinvoke_asm_ppc64_aix.s",
++        "xptcinvoke_ppc64_linux.cpp",
++        "xptcstubs_asm_ppc64_aix.s",
++        "xptcstubs_ppc64_linux.cpp",
++    ]
++
+ if CONFIG["OS_ARCH"] == "OpenBSD" and CONFIG["TARGET_CPU"] == "ppc":
+     SOURCES += [
+         "xptcinvoke_asm_ppc_openbsd.S",
+diff --git a/xpcom/reflect/xptcall/md/unix/xptcinvoke_asm_ppc64_aix.s b/xpcom/reflect/xptcall/md/unix/xptcinvoke_asm_ppc64_aix.s
+new file mode 100644
+index 0000000000..7f519a4893
+--- /dev/null
++++ b/xpcom/reflect/xptcall/md/unix/xptcinvoke_asm_ppc64_aix.s
+@@ -0,0 +1,74 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++# 64-bit AIX (XCOFF) port of xptcinvoke_asm_ppc64_linux.S.
++# The AIX 64-bit ABI uses the ELFv1 stack layout: a 48-byte linkage area with
++# the TOC save slot at 40(1), then a parameter save area of at least 64 bytes.
++
++        .set STACK_TOC, 40
++        .set STACK_PARAMS, 112
++        .extern .invoke_copy_to_stack
++        .globl NS_InvokeByIndex[DS]
++        .globl .NS_InvokeByIndex
++        .csect NS_InvokeByIndex[DS],3
++        .llong .NS_InvokeByIndex, TOC[tc0], 0
++        .csect .text[PR],5
++.NS_InvokeByIndex:
++        mflr 0
++        std 0,16(1)
++        std 29,-24(1)
++        std 30,-16(1)
++        std 31,-8(1)
++        mr 29,3
++        mr 30,4
++        mr 31,1
++        addi 7,5,((STACK_PARAMS/8)-7+7+13+3+1)
++        rldicr 7,7,3,59
++        neg 7,7
++        stdux 1,1,7
++        addi 3,31,-(23*8)
++        addi 4,31,-(16*8)
++        addi 7,1,STACK_PARAMS
++        bl .invoke_copy_to_stack
++        nop
++        ld 9,0(29)
++        mr 3,29
++        rldicl 30,30,0,32
++        sldi 30,30,3
++        ldx 12,9,30
++        std 2,STACK_TOC(1)
++        ld 0,0(12)
++        mtctr 0
++        ld 11,16(12)
++        ld 2,8(12)
++        ld 4,-(23*8)(31)
++        ld 5,-(22*8)(31)
++        ld 6,-(21*8)(31)
++        ld 7,-(20*8)(31)
++        ld 8,-(19*8)(31)
++        ld 9,-(18*8)(31)
++        ld 10,-(17*8)(31)
++        lfd 1,-(16*8)(31)
++        lfd 2,-(15*8)(31)
++        lfd 3,-(14*8)(31)
++        lfd 4,-(13*8)(31)
++        lfd 5,-(12*8)(31)
++        lfd 6,-(11*8)(31)
++        lfd 7,-(10*8)(31)
++        lfd 8,-(9*8)(31)
++        lfd 9,-(8*8)(31)
++        lfd 10,-(7*8)(31)
++        lfd 11,-(6*8)(31)
++        lfd 12,-(5*8)(31)
++        lfd 13,-(4*8)(31)
++        bctrl
++        ld 2,STACK_TOC(1)
++        ld 1,0(1)
++        ld 0,16(1)
++        mtlr 0
++        ld 29,-24(1)
++        ld 30,-16(1)
++        ld 31,-8(1)
++        blr
++        .toc
+diff --git a/xpcom/reflect/xptcall/md/unix/xptcinvoke_ppc64_linux.cpp b/xpcom/reflect/xptcall/md/unix/xptcinvoke_ppc64_linux.cpp
+index 4a820e355f..053eead523 100644
+--- a/xpcom/reflect/xptcall/md/unix/xptcinvoke_ppc64_linux.cpp
++++ b/xpcom/reflect/xptcall/md/unix/xptcinvoke_ppc64_linux.cpp
+@@ -112,7 +112,8 @@ extern "C" void invoke_copy_to_stack(uint64_t* gpregs, double* fpregs,
+                     d++;
+                 }
+             } else {
+-#ifdef __LITTLE_ENDIAN__
++#if defined(__LITTLE_ENDIAN__) || defined(_AIX)
++                // AIX stores a float in the first word of its doubleword.
+                 *((float *)d) = s->val.f;
+ #else
+                 // Big endian needs adjustment to point to the least
+diff --git a/xpcom/reflect/xptcall/md/unix/xptcstubs_asm_ppc64_aix.s b/xpcom/reflect/xptcall/md/unix/xptcstubs_asm_ppc64_aix.s
+new file mode 100644
+index 0000000000..57de207690
+--- /dev/null
++++ b/xpcom/reflect/xptcall/md/unix/xptcstubs_asm_ppc64_aix.s
+@@ -0,0 +1,2022 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++# 64-bit AIX (XCOFF) port of xptcstubs_asm_ppc64_linux.S and its stubs.
++# The AIX 64-bit ABI uses the ELFv1 stack layout: a 48-byte linkage area with
++# the TOC save slot at 40(1), then a parameter save area of at least 64 bytes.
++
++        .set STACK_PARAMS, 112
++        .extern .PrepareAndDispatch
++        .csect .text[PR],5
++SharedStub:
++        mflr 0
++        std 4,-56(1)
++        std 5,-48(1)
++        std 6,-40(1)
++        std 7,-32(1)
++        std 8,-24(1)
++        std 9,-16(1)
++        std 10,-8(1)
++        stfd 13,-64(1)
++        stfd 12,-72(1)
++        stfd 11,-80(1)
++        stfd 10,-88(1)
++        stfd 9,-96(1)
++        stfd 8,-104(1)
++        stfd 7,-112(1)
++        stfd 6,-120(1)
++        stfd 5,-128(1)
++        stfd 4,-136(1)
++        stfd 3,-144(1)
++        stfd 2,-152(1)
++        stfd 1,-160(1)
++        addi 6,1,-56
++        addi 7,1,-160
++        addi 5,1,STACK_PARAMS
++        std 0,16(1)
++        stdu 1,-288(1)
++        mr 4,11
++        bl .PrepareAndDispatch
++        nop
++        ld 1,0(1)
++        ld 0,16(1)
++        mtlr 0
++        blr
++        .globl _ZN14nsXPTCStubBase5Stub3Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub3Ev
++        .csect _ZN14nsXPTCStubBase5Stub3Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub3Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub3Ev:
++        li 11,3
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase5Stub4Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub4Ev
++        .csect _ZN14nsXPTCStubBase5Stub4Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub4Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub4Ev:
++        li 11,4
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase5Stub5Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub5Ev
++        .csect _ZN14nsXPTCStubBase5Stub5Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub5Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub5Ev:
++        li 11,5
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase5Stub6Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub6Ev
++        .csect _ZN14nsXPTCStubBase5Stub6Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub6Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub6Ev:
++        li 11,6
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase5Stub7Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub7Ev
++        .csect _ZN14nsXPTCStubBase5Stub7Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub7Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub7Ev:
++        li 11,7
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase5Stub8Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub8Ev
++        .csect _ZN14nsXPTCStubBase5Stub8Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub8Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub8Ev:
++        li 11,8
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase5Stub9Ev[DS]
++        .globl ._ZN14nsXPTCStubBase5Stub9Ev
++        .csect _ZN14nsXPTCStubBase5Stub9Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase5Stub9Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase5Stub9Ev:
++        li 11,9
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub10Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub10Ev
++        .csect _ZN14nsXPTCStubBase6Stub10Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub10Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub10Ev:
++        li 11,10
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub11Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub11Ev
++        .csect _ZN14nsXPTCStubBase6Stub11Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub11Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub11Ev:
++        li 11,11
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub12Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub12Ev
++        .csect _ZN14nsXPTCStubBase6Stub12Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub12Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub12Ev:
++        li 11,12
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub13Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub13Ev
++        .csect _ZN14nsXPTCStubBase6Stub13Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub13Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub13Ev:
++        li 11,13
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub14Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub14Ev
++        .csect _ZN14nsXPTCStubBase6Stub14Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub14Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub14Ev:
++        li 11,14
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub15Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub15Ev
++        .csect _ZN14nsXPTCStubBase6Stub15Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub15Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub15Ev:
++        li 11,15
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub16Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub16Ev
++        .csect _ZN14nsXPTCStubBase6Stub16Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub16Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub16Ev:
++        li 11,16
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub17Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub17Ev
++        .csect _ZN14nsXPTCStubBase6Stub17Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub17Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub17Ev:
++        li 11,17
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub18Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub18Ev
++        .csect _ZN14nsXPTCStubBase6Stub18Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub18Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub18Ev:
++        li 11,18
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub19Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub19Ev
++        .csect _ZN14nsXPTCStubBase6Stub19Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub19Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub19Ev:
++        li 11,19
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub20Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub20Ev
++        .csect _ZN14nsXPTCStubBase6Stub20Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub20Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub20Ev:
++        li 11,20
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub21Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub21Ev
++        .csect _ZN14nsXPTCStubBase6Stub21Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub21Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub21Ev:
++        li 11,21
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub22Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub22Ev
++        .csect _ZN14nsXPTCStubBase6Stub22Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub22Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub22Ev:
++        li 11,22
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub23Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub23Ev
++        .csect _ZN14nsXPTCStubBase6Stub23Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub23Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub23Ev:
++        li 11,23
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub24Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub24Ev
++        .csect _ZN14nsXPTCStubBase6Stub24Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub24Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub24Ev:
++        li 11,24
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub25Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub25Ev
++        .csect _ZN14nsXPTCStubBase6Stub25Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub25Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub25Ev:
++        li 11,25
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub26Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub26Ev
++        .csect _ZN14nsXPTCStubBase6Stub26Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub26Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub26Ev:
++        li 11,26
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub27Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub27Ev
++        .csect _ZN14nsXPTCStubBase6Stub27Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub27Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub27Ev:
++        li 11,27
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub28Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub28Ev
++        .csect _ZN14nsXPTCStubBase6Stub28Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub28Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub28Ev:
++        li 11,28
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub29Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub29Ev
++        .csect _ZN14nsXPTCStubBase6Stub29Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub29Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub29Ev:
++        li 11,29
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub30Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub30Ev
++        .csect _ZN14nsXPTCStubBase6Stub30Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub30Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub30Ev:
++        li 11,30
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub31Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub31Ev
++        .csect _ZN14nsXPTCStubBase6Stub31Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub31Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub31Ev:
++        li 11,31
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub32Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub32Ev
++        .csect _ZN14nsXPTCStubBase6Stub32Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub32Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub32Ev:
++        li 11,32
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub33Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub33Ev
++        .csect _ZN14nsXPTCStubBase6Stub33Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub33Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub33Ev:
++        li 11,33
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub34Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub34Ev
++        .csect _ZN14nsXPTCStubBase6Stub34Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub34Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub34Ev:
++        li 11,34
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub35Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub35Ev
++        .csect _ZN14nsXPTCStubBase6Stub35Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub35Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub35Ev:
++        li 11,35
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub36Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub36Ev
++        .csect _ZN14nsXPTCStubBase6Stub36Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub36Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub36Ev:
++        li 11,36
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub37Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub37Ev
++        .csect _ZN14nsXPTCStubBase6Stub37Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub37Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub37Ev:
++        li 11,37
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub38Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub38Ev
++        .csect _ZN14nsXPTCStubBase6Stub38Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub38Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub38Ev:
++        li 11,38
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub39Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub39Ev
++        .csect _ZN14nsXPTCStubBase6Stub39Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub39Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub39Ev:
++        li 11,39
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub40Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub40Ev
++        .csect _ZN14nsXPTCStubBase6Stub40Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub40Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub40Ev:
++        li 11,40
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub41Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub41Ev
++        .csect _ZN14nsXPTCStubBase6Stub41Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub41Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub41Ev:
++        li 11,41
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub42Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub42Ev
++        .csect _ZN14nsXPTCStubBase6Stub42Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub42Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub42Ev:
++        li 11,42
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub43Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub43Ev
++        .csect _ZN14nsXPTCStubBase6Stub43Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub43Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub43Ev:
++        li 11,43
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub44Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub44Ev
++        .csect _ZN14nsXPTCStubBase6Stub44Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub44Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub44Ev:
++        li 11,44
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub45Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub45Ev
++        .csect _ZN14nsXPTCStubBase6Stub45Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub45Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub45Ev:
++        li 11,45
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub46Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub46Ev
++        .csect _ZN14nsXPTCStubBase6Stub46Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub46Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub46Ev:
++        li 11,46
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub47Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub47Ev
++        .csect _ZN14nsXPTCStubBase6Stub47Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub47Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub47Ev:
++        li 11,47
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub48Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub48Ev
++        .csect _ZN14nsXPTCStubBase6Stub48Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub48Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub48Ev:
++        li 11,48
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub49Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub49Ev
++        .csect _ZN14nsXPTCStubBase6Stub49Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub49Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub49Ev:
++        li 11,49
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub50Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub50Ev
++        .csect _ZN14nsXPTCStubBase6Stub50Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub50Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub50Ev:
++        li 11,50
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub51Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub51Ev
++        .csect _ZN14nsXPTCStubBase6Stub51Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub51Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub51Ev:
++        li 11,51
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub52Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub52Ev
++        .csect _ZN14nsXPTCStubBase6Stub52Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub52Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub52Ev:
++        li 11,52
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub53Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub53Ev
++        .csect _ZN14nsXPTCStubBase6Stub53Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub53Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub53Ev:
++        li 11,53
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub54Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub54Ev
++        .csect _ZN14nsXPTCStubBase6Stub54Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub54Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub54Ev:
++        li 11,54
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub55Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub55Ev
++        .csect _ZN14nsXPTCStubBase6Stub55Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub55Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub55Ev:
++        li 11,55
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub56Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub56Ev
++        .csect _ZN14nsXPTCStubBase6Stub56Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub56Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub56Ev:
++        li 11,56
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub57Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub57Ev
++        .csect _ZN14nsXPTCStubBase6Stub57Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub57Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub57Ev:
++        li 11,57
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub58Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub58Ev
++        .csect _ZN14nsXPTCStubBase6Stub58Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub58Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub58Ev:
++        li 11,58
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub59Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub59Ev
++        .csect _ZN14nsXPTCStubBase6Stub59Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub59Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub59Ev:
++        li 11,59
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub60Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub60Ev
++        .csect _ZN14nsXPTCStubBase6Stub60Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub60Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub60Ev:
++        li 11,60
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub61Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub61Ev
++        .csect _ZN14nsXPTCStubBase6Stub61Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub61Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub61Ev:
++        li 11,61
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub62Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub62Ev
++        .csect _ZN14nsXPTCStubBase6Stub62Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub62Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub62Ev:
++        li 11,62
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub63Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub63Ev
++        .csect _ZN14nsXPTCStubBase6Stub63Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub63Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub63Ev:
++        li 11,63
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub64Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub64Ev
++        .csect _ZN14nsXPTCStubBase6Stub64Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub64Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub64Ev:
++        li 11,64
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub65Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub65Ev
++        .csect _ZN14nsXPTCStubBase6Stub65Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub65Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub65Ev:
++        li 11,65
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub66Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub66Ev
++        .csect _ZN14nsXPTCStubBase6Stub66Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub66Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub66Ev:
++        li 11,66
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub67Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub67Ev
++        .csect _ZN14nsXPTCStubBase6Stub67Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub67Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub67Ev:
++        li 11,67
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub68Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub68Ev
++        .csect _ZN14nsXPTCStubBase6Stub68Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub68Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub68Ev:
++        li 11,68
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub69Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub69Ev
++        .csect _ZN14nsXPTCStubBase6Stub69Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub69Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub69Ev:
++        li 11,69
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub70Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub70Ev
++        .csect _ZN14nsXPTCStubBase6Stub70Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub70Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub70Ev:
++        li 11,70
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub71Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub71Ev
++        .csect _ZN14nsXPTCStubBase6Stub71Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub71Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub71Ev:
++        li 11,71
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub72Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub72Ev
++        .csect _ZN14nsXPTCStubBase6Stub72Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub72Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub72Ev:
++        li 11,72
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub73Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub73Ev
++        .csect _ZN14nsXPTCStubBase6Stub73Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub73Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub73Ev:
++        li 11,73
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub74Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub74Ev
++        .csect _ZN14nsXPTCStubBase6Stub74Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub74Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub74Ev:
++        li 11,74
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub75Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub75Ev
++        .csect _ZN14nsXPTCStubBase6Stub75Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub75Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub75Ev:
++        li 11,75
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub76Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub76Ev
++        .csect _ZN14nsXPTCStubBase6Stub76Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub76Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub76Ev:
++        li 11,76
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub77Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub77Ev
++        .csect _ZN14nsXPTCStubBase6Stub77Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub77Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub77Ev:
++        li 11,77
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub78Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub78Ev
++        .csect _ZN14nsXPTCStubBase6Stub78Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub78Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub78Ev:
++        li 11,78
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub79Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub79Ev
++        .csect _ZN14nsXPTCStubBase6Stub79Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub79Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub79Ev:
++        li 11,79
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub80Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub80Ev
++        .csect _ZN14nsXPTCStubBase6Stub80Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub80Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub80Ev:
++        li 11,80
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub81Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub81Ev
++        .csect _ZN14nsXPTCStubBase6Stub81Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub81Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub81Ev:
++        li 11,81
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub82Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub82Ev
++        .csect _ZN14nsXPTCStubBase6Stub82Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub82Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub82Ev:
++        li 11,82
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub83Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub83Ev
++        .csect _ZN14nsXPTCStubBase6Stub83Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub83Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub83Ev:
++        li 11,83
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub84Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub84Ev
++        .csect _ZN14nsXPTCStubBase6Stub84Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub84Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub84Ev:
++        li 11,84
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub85Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub85Ev
++        .csect _ZN14nsXPTCStubBase6Stub85Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub85Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub85Ev:
++        li 11,85
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub86Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub86Ev
++        .csect _ZN14nsXPTCStubBase6Stub86Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub86Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub86Ev:
++        li 11,86
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub87Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub87Ev
++        .csect _ZN14nsXPTCStubBase6Stub87Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub87Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub87Ev:
++        li 11,87
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub88Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub88Ev
++        .csect _ZN14nsXPTCStubBase6Stub88Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub88Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub88Ev:
++        li 11,88
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub89Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub89Ev
++        .csect _ZN14nsXPTCStubBase6Stub89Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub89Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub89Ev:
++        li 11,89
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub90Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub90Ev
++        .csect _ZN14nsXPTCStubBase6Stub90Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub90Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub90Ev:
++        li 11,90
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub91Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub91Ev
++        .csect _ZN14nsXPTCStubBase6Stub91Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub91Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub91Ev:
++        li 11,91
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub92Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub92Ev
++        .csect _ZN14nsXPTCStubBase6Stub92Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub92Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub92Ev:
++        li 11,92
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub93Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub93Ev
++        .csect _ZN14nsXPTCStubBase6Stub93Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub93Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub93Ev:
++        li 11,93
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub94Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub94Ev
++        .csect _ZN14nsXPTCStubBase6Stub94Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub94Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub94Ev:
++        li 11,94
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub95Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub95Ev
++        .csect _ZN14nsXPTCStubBase6Stub95Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub95Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub95Ev:
++        li 11,95
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub96Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub96Ev
++        .csect _ZN14nsXPTCStubBase6Stub96Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub96Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub96Ev:
++        li 11,96
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub97Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub97Ev
++        .csect _ZN14nsXPTCStubBase6Stub97Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub97Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub97Ev:
++        li 11,97
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub98Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub98Ev
++        .csect _ZN14nsXPTCStubBase6Stub98Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub98Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub98Ev:
++        li 11,98
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase6Stub99Ev[DS]
++        .globl ._ZN14nsXPTCStubBase6Stub99Ev
++        .csect _ZN14nsXPTCStubBase6Stub99Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase6Stub99Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase6Stub99Ev:
++        li 11,99
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub100Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub100Ev
++        .csect _ZN14nsXPTCStubBase7Stub100Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub100Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub100Ev:
++        li 11,100
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub101Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub101Ev
++        .csect _ZN14nsXPTCStubBase7Stub101Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub101Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub101Ev:
++        li 11,101
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub102Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub102Ev
++        .csect _ZN14nsXPTCStubBase7Stub102Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub102Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub102Ev:
++        li 11,102
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub103Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub103Ev
++        .csect _ZN14nsXPTCStubBase7Stub103Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub103Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub103Ev:
++        li 11,103
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub104Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub104Ev
++        .csect _ZN14nsXPTCStubBase7Stub104Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub104Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub104Ev:
++        li 11,104
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub105Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub105Ev
++        .csect _ZN14nsXPTCStubBase7Stub105Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub105Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub105Ev:
++        li 11,105
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub106Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub106Ev
++        .csect _ZN14nsXPTCStubBase7Stub106Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub106Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub106Ev:
++        li 11,106
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub107Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub107Ev
++        .csect _ZN14nsXPTCStubBase7Stub107Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub107Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub107Ev:
++        li 11,107
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub108Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub108Ev
++        .csect _ZN14nsXPTCStubBase7Stub108Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub108Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub108Ev:
++        li 11,108
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub109Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub109Ev
++        .csect _ZN14nsXPTCStubBase7Stub109Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub109Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub109Ev:
++        li 11,109
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub110Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub110Ev
++        .csect _ZN14nsXPTCStubBase7Stub110Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub110Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub110Ev:
++        li 11,110
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub111Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub111Ev
++        .csect _ZN14nsXPTCStubBase7Stub111Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub111Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub111Ev:
++        li 11,111
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub112Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub112Ev
++        .csect _ZN14nsXPTCStubBase7Stub112Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub112Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub112Ev:
++        li 11,112
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub113Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub113Ev
++        .csect _ZN14nsXPTCStubBase7Stub113Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub113Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub113Ev:
++        li 11,113
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub114Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub114Ev
++        .csect _ZN14nsXPTCStubBase7Stub114Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub114Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub114Ev:
++        li 11,114
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub115Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub115Ev
++        .csect _ZN14nsXPTCStubBase7Stub115Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub115Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub115Ev:
++        li 11,115
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub116Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub116Ev
++        .csect _ZN14nsXPTCStubBase7Stub116Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub116Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub116Ev:
++        li 11,116
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub117Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub117Ev
++        .csect _ZN14nsXPTCStubBase7Stub117Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub117Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub117Ev:
++        li 11,117
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub118Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub118Ev
++        .csect _ZN14nsXPTCStubBase7Stub118Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub118Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub118Ev:
++        li 11,118
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub119Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub119Ev
++        .csect _ZN14nsXPTCStubBase7Stub119Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub119Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub119Ev:
++        li 11,119
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub120Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub120Ev
++        .csect _ZN14nsXPTCStubBase7Stub120Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub120Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub120Ev:
++        li 11,120
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub121Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub121Ev
++        .csect _ZN14nsXPTCStubBase7Stub121Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub121Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub121Ev:
++        li 11,121
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub122Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub122Ev
++        .csect _ZN14nsXPTCStubBase7Stub122Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub122Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub122Ev:
++        li 11,122
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub123Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub123Ev
++        .csect _ZN14nsXPTCStubBase7Stub123Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub123Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub123Ev:
++        li 11,123
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub124Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub124Ev
++        .csect _ZN14nsXPTCStubBase7Stub124Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub124Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub124Ev:
++        li 11,124
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub125Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub125Ev
++        .csect _ZN14nsXPTCStubBase7Stub125Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub125Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub125Ev:
++        li 11,125
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub126Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub126Ev
++        .csect _ZN14nsXPTCStubBase7Stub126Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub126Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub126Ev:
++        li 11,126
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub127Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub127Ev
++        .csect _ZN14nsXPTCStubBase7Stub127Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub127Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub127Ev:
++        li 11,127
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub128Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub128Ev
++        .csect _ZN14nsXPTCStubBase7Stub128Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub128Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub128Ev:
++        li 11,128
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub129Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub129Ev
++        .csect _ZN14nsXPTCStubBase7Stub129Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub129Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub129Ev:
++        li 11,129
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub130Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub130Ev
++        .csect _ZN14nsXPTCStubBase7Stub130Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub130Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub130Ev:
++        li 11,130
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub131Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub131Ev
++        .csect _ZN14nsXPTCStubBase7Stub131Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub131Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub131Ev:
++        li 11,131
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub132Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub132Ev
++        .csect _ZN14nsXPTCStubBase7Stub132Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub132Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub132Ev:
++        li 11,132
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub133Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub133Ev
++        .csect _ZN14nsXPTCStubBase7Stub133Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub133Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub133Ev:
++        li 11,133
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub134Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub134Ev
++        .csect _ZN14nsXPTCStubBase7Stub134Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub134Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub134Ev:
++        li 11,134
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub135Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub135Ev
++        .csect _ZN14nsXPTCStubBase7Stub135Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub135Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub135Ev:
++        li 11,135
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub136Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub136Ev
++        .csect _ZN14nsXPTCStubBase7Stub136Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub136Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub136Ev:
++        li 11,136
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub137Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub137Ev
++        .csect _ZN14nsXPTCStubBase7Stub137Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub137Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub137Ev:
++        li 11,137
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub138Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub138Ev
++        .csect _ZN14nsXPTCStubBase7Stub138Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub138Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub138Ev:
++        li 11,138
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub139Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub139Ev
++        .csect _ZN14nsXPTCStubBase7Stub139Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub139Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub139Ev:
++        li 11,139
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub140Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub140Ev
++        .csect _ZN14nsXPTCStubBase7Stub140Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub140Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub140Ev:
++        li 11,140
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub141Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub141Ev
++        .csect _ZN14nsXPTCStubBase7Stub141Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub141Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub141Ev:
++        li 11,141
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub142Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub142Ev
++        .csect _ZN14nsXPTCStubBase7Stub142Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub142Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub142Ev:
++        li 11,142
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub143Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub143Ev
++        .csect _ZN14nsXPTCStubBase7Stub143Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub143Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub143Ev:
++        li 11,143
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub144Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub144Ev
++        .csect _ZN14nsXPTCStubBase7Stub144Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub144Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub144Ev:
++        li 11,144
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub145Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub145Ev
++        .csect _ZN14nsXPTCStubBase7Stub145Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub145Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub145Ev:
++        li 11,145
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub146Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub146Ev
++        .csect _ZN14nsXPTCStubBase7Stub146Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub146Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub146Ev:
++        li 11,146
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub147Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub147Ev
++        .csect _ZN14nsXPTCStubBase7Stub147Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub147Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub147Ev:
++        li 11,147
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub148Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub148Ev
++        .csect _ZN14nsXPTCStubBase7Stub148Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub148Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub148Ev:
++        li 11,148
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub149Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub149Ev
++        .csect _ZN14nsXPTCStubBase7Stub149Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub149Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub149Ev:
++        li 11,149
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub150Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub150Ev
++        .csect _ZN14nsXPTCStubBase7Stub150Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub150Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub150Ev:
++        li 11,150
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub151Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub151Ev
++        .csect _ZN14nsXPTCStubBase7Stub151Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub151Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub151Ev:
++        li 11,151
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub152Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub152Ev
++        .csect _ZN14nsXPTCStubBase7Stub152Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub152Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub152Ev:
++        li 11,152
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub153Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub153Ev
++        .csect _ZN14nsXPTCStubBase7Stub153Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub153Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub153Ev:
++        li 11,153
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub154Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub154Ev
++        .csect _ZN14nsXPTCStubBase7Stub154Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub154Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub154Ev:
++        li 11,154
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub155Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub155Ev
++        .csect _ZN14nsXPTCStubBase7Stub155Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub155Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub155Ev:
++        li 11,155
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub156Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub156Ev
++        .csect _ZN14nsXPTCStubBase7Stub156Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub156Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub156Ev:
++        li 11,156
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub157Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub157Ev
++        .csect _ZN14nsXPTCStubBase7Stub157Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub157Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub157Ev:
++        li 11,157
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub158Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub158Ev
++        .csect _ZN14nsXPTCStubBase7Stub158Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub158Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub158Ev:
++        li 11,158
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub159Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub159Ev
++        .csect _ZN14nsXPTCStubBase7Stub159Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub159Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub159Ev:
++        li 11,159
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub160Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub160Ev
++        .csect _ZN14nsXPTCStubBase7Stub160Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub160Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub160Ev:
++        li 11,160
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub161Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub161Ev
++        .csect _ZN14nsXPTCStubBase7Stub161Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub161Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub161Ev:
++        li 11,161
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub162Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub162Ev
++        .csect _ZN14nsXPTCStubBase7Stub162Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub162Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub162Ev:
++        li 11,162
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub163Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub163Ev
++        .csect _ZN14nsXPTCStubBase7Stub163Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub163Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub163Ev:
++        li 11,163
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub164Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub164Ev
++        .csect _ZN14nsXPTCStubBase7Stub164Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub164Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub164Ev:
++        li 11,164
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub165Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub165Ev
++        .csect _ZN14nsXPTCStubBase7Stub165Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub165Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub165Ev:
++        li 11,165
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub166Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub166Ev
++        .csect _ZN14nsXPTCStubBase7Stub166Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub166Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub166Ev:
++        li 11,166
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub167Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub167Ev
++        .csect _ZN14nsXPTCStubBase7Stub167Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub167Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub167Ev:
++        li 11,167
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub168Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub168Ev
++        .csect _ZN14nsXPTCStubBase7Stub168Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub168Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub168Ev:
++        li 11,168
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub169Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub169Ev
++        .csect _ZN14nsXPTCStubBase7Stub169Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub169Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub169Ev:
++        li 11,169
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub170Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub170Ev
++        .csect _ZN14nsXPTCStubBase7Stub170Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub170Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub170Ev:
++        li 11,170
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub171Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub171Ev
++        .csect _ZN14nsXPTCStubBase7Stub171Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub171Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub171Ev:
++        li 11,171
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub172Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub172Ev
++        .csect _ZN14nsXPTCStubBase7Stub172Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub172Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub172Ev:
++        li 11,172
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub173Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub173Ev
++        .csect _ZN14nsXPTCStubBase7Stub173Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub173Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub173Ev:
++        li 11,173
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub174Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub174Ev
++        .csect _ZN14nsXPTCStubBase7Stub174Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub174Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub174Ev:
++        li 11,174
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub175Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub175Ev
++        .csect _ZN14nsXPTCStubBase7Stub175Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub175Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub175Ev:
++        li 11,175
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub176Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub176Ev
++        .csect _ZN14nsXPTCStubBase7Stub176Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub176Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub176Ev:
++        li 11,176
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub177Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub177Ev
++        .csect _ZN14nsXPTCStubBase7Stub177Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub177Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub177Ev:
++        li 11,177
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub178Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub178Ev
++        .csect _ZN14nsXPTCStubBase7Stub178Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub178Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub178Ev:
++        li 11,178
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub179Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub179Ev
++        .csect _ZN14nsXPTCStubBase7Stub179Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub179Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub179Ev:
++        li 11,179
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub180Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub180Ev
++        .csect _ZN14nsXPTCStubBase7Stub180Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub180Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub180Ev:
++        li 11,180
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub181Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub181Ev
++        .csect _ZN14nsXPTCStubBase7Stub181Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub181Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub181Ev:
++        li 11,181
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub182Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub182Ev
++        .csect _ZN14nsXPTCStubBase7Stub182Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub182Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub182Ev:
++        li 11,182
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub183Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub183Ev
++        .csect _ZN14nsXPTCStubBase7Stub183Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub183Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub183Ev:
++        li 11,183
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub184Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub184Ev
++        .csect _ZN14nsXPTCStubBase7Stub184Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub184Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub184Ev:
++        li 11,184
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub185Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub185Ev
++        .csect _ZN14nsXPTCStubBase7Stub185Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub185Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub185Ev:
++        li 11,185
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub186Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub186Ev
++        .csect _ZN14nsXPTCStubBase7Stub186Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub186Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub186Ev:
++        li 11,186
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub187Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub187Ev
++        .csect _ZN14nsXPTCStubBase7Stub187Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub187Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub187Ev:
++        li 11,187
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub188Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub188Ev
++        .csect _ZN14nsXPTCStubBase7Stub188Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub188Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub188Ev:
++        li 11,188
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub189Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub189Ev
++        .csect _ZN14nsXPTCStubBase7Stub189Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub189Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub189Ev:
++        li 11,189
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub190Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub190Ev
++        .csect _ZN14nsXPTCStubBase7Stub190Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub190Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub190Ev:
++        li 11,190
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub191Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub191Ev
++        .csect _ZN14nsXPTCStubBase7Stub191Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub191Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub191Ev:
++        li 11,191
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub192Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub192Ev
++        .csect _ZN14nsXPTCStubBase7Stub192Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub192Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub192Ev:
++        li 11,192
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub193Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub193Ev
++        .csect _ZN14nsXPTCStubBase7Stub193Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub193Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub193Ev:
++        li 11,193
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub194Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub194Ev
++        .csect _ZN14nsXPTCStubBase7Stub194Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub194Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub194Ev:
++        li 11,194
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub195Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub195Ev
++        .csect _ZN14nsXPTCStubBase7Stub195Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub195Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub195Ev:
++        li 11,195
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub196Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub196Ev
++        .csect _ZN14nsXPTCStubBase7Stub196Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub196Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub196Ev:
++        li 11,196
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub197Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub197Ev
++        .csect _ZN14nsXPTCStubBase7Stub197Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub197Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub197Ev:
++        li 11,197
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub198Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub198Ev
++        .csect _ZN14nsXPTCStubBase7Stub198Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub198Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub198Ev:
++        li 11,198
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub199Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub199Ev
++        .csect _ZN14nsXPTCStubBase7Stub199Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub199Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub199Ev:
++        li 11,199
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub200Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub200Ev
++        .csect _ZN14nsXPTCStubBase7Stub200Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub200Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub200Ev:
++        li 11,200
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub201Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub201Ev
++        .csect _ZN14nsXPTCStubBase7Stub201Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub201Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub201Ev:
++        li 11,201
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub202Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub202Ev
++        .csect _ZN14nsXPTCStubBase7Stub202Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub202Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub202Ev:
++        li 11,202
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub203Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub203Ev
++        .csect _ZN14nsXPTCStubBase7Stub203Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub203Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub203Ev:
++        li 11,203
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub204Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub204Ev
++        .csect _ZN14nsXPTCStubBase7Stub204Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub204Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub204Ev:
++        li 11,204
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub205Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub205Ev
++        .csect _ZN14nsXPTCStubBase7Stub205Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub205Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub205Ev:
++        li 11,205
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub206Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub206Ev
++        .csect _ZN14nsXPTCStubBase7Stub206Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub206Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub206Ev:
++        li 11,206
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub207Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub207Ev
++        .csect _ZN14nsXPTCStubBase7Stub207Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub207Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub207Ev:
++        li 11,207
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub208Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub208Ev
++        .csect _ZN14nsXPTCStubBase7Stub208Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub208Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub208Ev:
++        li 11,208
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub209Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub209Ev
++        .csect _ZN14nsXPTCStubBase7Stub209Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub209Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub209Ev:
++        li 11,209
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub210Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub210Ev
++        .csect _ZN14nsXPTCStubBase7Stub210Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub210Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub210Ev:
++        li 11,210
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub211Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub211Ev
++        .csect _ZN14nsXPTCStubBase7Stub211Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub211Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub211Ev:
++        li 11,211
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub212Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub212Ev
++        .csect _ZN14nsXPTCStubBase7Stub212Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub212Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub212Ev:
++        li 11,212
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub213Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub213Ev
++        .csect _ZN14nsXPTCStubBase7Stub213Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub213Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub213Ev:
++        li 11,213
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub214Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub214Ev
++        .csect _ZN14nsXPTCStubBase7Stub214Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub214Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub214Ev:
++        li 11,214
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub215Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub215Ev
++        .csect _ZN14nsXPTCStubBase7Stub215Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub215Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub215Ev:
++        li 11,215
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub216Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub216Ev
++        .csect _ZN14nsXPTCStubBase7Stub216Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub216Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub216Ev:
++        li 11,216
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub217Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub217Ev
++        .csect _ZN14nsXPTCStubBase7Stub217Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub217Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub217Ev:
++        li 11,217
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub218Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub218Ev
++        .csect _ZN14nsXPTCStubBase7Stub218Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub218Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub218Ev:
++        li 11,218
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub219Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub219Ev
++        .csect _ZN14nsXPTCStubBase7Stub219Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub219Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub219Ev:
++        li 11,219
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub220Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub220Ev
++        .csect _ZN14nsXPTCStubBase7Stub220Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub220Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub220Ev:
++        li 11,220
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub221Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub221Ev
++        .csect _ZN14nsXPTCStubBase7Stub221Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub221Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub221Ev:
++        li 11,221
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub222Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub222Ev
++        .csect _ZN14nsXPTCStubBase7Stub222Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub222Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub222Ev:
++        li 11,222
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub223Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub223Ev
++        .csect _ZN14nsXPTCStubBase7Stub223Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub223Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub223Ev:
++        li 11,223
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub224Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub224Ev
++        .csect _ZN14nsXPTCStubBase7Stub224Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub224Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub224Ev:
++        li 11,224
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub225Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub225Ev
++        .csect _ZN14nsXPTCStubBase7Stub225Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub225Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub225Ev:
++        li 11,225
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub226Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub226Ev
++        .csect _ZN14nsXPTCStubBase7Stub226Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub226Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub226Ev:
++        li 11,226
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub227Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub227Ev
++        .csect _ZN14nsXPTCStubBase7Stub227Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub227Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub227Ev:
++        li 11,227
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub228Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub228Ev
++        .csect _ZN14nsXPTCStubBase7Stub228Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub228Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub228Ev:
++        li 11,228
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub229Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub229Ev
++        .csect _ZN14nsXPTCStubBase7Stub229Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub229Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub229Ev:
++        li 11,229
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub230Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub230Ev
++        .csect _ZN14nsXPTCStubBase7Stub230Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub230Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub230Ev:
++        li 11,230
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub231Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub231Ev
++        .csect _ZN14nsXPTCStubBase7Stub231Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub231Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub231Ev:
++        li 11,231
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub232Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub232Ev
++        .csect _ZN14nsXPTCStubBase7Stub232Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub232Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub232Ev:
++        li 11,232
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub233Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub233Ev
++        .csect _ZN14nsXPTCStubBase7Stub233Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub233Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub233Ev:
++        li 11,233
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub234Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub234Ev
++        .csect _ZN14nsXPTCStubBase7Stub234Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub234Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub234Ev:
++        li 11,234
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub235Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub235Ev
++        .csect _ZN14nsXPTCStubBase7Stub235Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub235Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub235Ev:
++        li 11,235
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub236Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub236Ev
++        .csect _ZN14nsXPTCStubBase7Stub236Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub236Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub236Ev:
++        li 11,236
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub237Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub237Ev
++        .csect _ZN14nsXPTCStubBase7Stub237Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub237Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub237Ev:
++        li 11,237
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub238Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub238Ev
++        .csect _ZN14nsXPTCStubBase7Stub238Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub238Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub238Ev:
++        li 11,238
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub239Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub239Ev
++        .csect _ZN14nsXPTCStubBase7Stub239Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub239Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub239Ev:
++        li 11,239
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub240Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub240Ev
++        .csect _ZN14nsXPTCStubBase7Stub240Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub240Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub240Ev:
++        li 11,240
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub241Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub241Ev
++        .csect _ZN14nsXPTCStubBase7Stub241Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub241Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub241Ev:
++        li 11,241
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub242Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub242Ev
++        .csect _ZN14nsXPTCStubBase7Stub242Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub242Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub242Ev:
++        li 11,242
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub243Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub243Ev
++        .csect _ZN14nsXPTCStubBase7Stub243Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub243Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub243Ev:
++        li 11,243
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub244Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub244Ev
++        .csect _ZN14nsXPTCStubBase7Stub244Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub244Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub244Ev:
++        li 11,244
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub245Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub245Ev
++        .csect _ZN14nsXPTCStubBase7Stub245Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub245Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub245Ev:
++        li 11,245
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub246Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub246Ev
++        .csect _ZN14nsXPTCStubBase7Stub246Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub246Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub246Ev:
++        li 11,246
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub247Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub247Ev
++        .csect _ZN14nsXPTCStubBase7Stub247Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub247Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub247Ev:
++        li 11,247
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub248Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub248Ev
++        .csect _ZN14nsXPTCStubBase7Stub248Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub248Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub248Ev:
++        li 11,248
++        b SharedStub
++        .globl _ZN14nsXPTCStubBase7Stub249Ev[DS]
++        .globl ._ZN14nsXPTCStubBase7Stub249Ev
++        .csect _ZN14nsXPTCStubBase7Stub249Ev[DS],3
++        .llong ._ZN14nsXPTCStubBase7Stub249Ev, TOC[tc0], 0
++        .csect .text[PR],5
++._ZN14nsXPTCStubBase7Stub249Ev:
++        li 11,249
++        b SharedStub
++        .toc
+diff --git a/xpcom/reflect/xptcall/md/unix/xptcstubs_ppc64_linux.cpp b/xpcom/reflect/xptcall/md/unix/xptcstubs_ppc64_linux.cpp
+index b5d50ce22c..668e4f109e 100644
+--- a/xpcom/reflect/xptcall/md/unix/xptcstubs_ppc64_linux.cpp
++++ b/xpcom/reflect/xptcall/md/unix/xptcstubs_ppc64_linux.cpp
+@@ -124,7 +124,8 @@ PrepareAndDispatch(nsXPTCStubBase * self, uint32_t methodIndex,
+                     ap++;
+                 }
+             } else {
+-#ifdef __LITTLE_ENDIAN__
++#if defined(__LITTLE_ENDIAN__) || defined(_AIX)
++                // AIX stores a float in the first word of its doubleword.
+                 dp->val.f = *(float*)ap++;
+ #else
+                 // Big endian needs adjustment to point to the least
+@@ -188,7 +189,10 @@ PrepareAndDispatch(nsXPTCStubBase * self, uint32_t methodIndex,
+ // etc.
+ // Use assembler directives to get the names right.
+ 
+-#if _CALL_ELF == 2
++#if defined(_AIX)
++// Defined in xptcstubs_asm_ppc64_aix.s.
++# define STUB_ENTRY(n)
++#elif _CALL_ELF == 2
+ # define STUB_ENTRY(n)                                                  \
+ __asm__ (                                                               \
+         ".section \".text\" \n\t"                                       \
+-- 
+2.51.2
+

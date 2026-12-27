@@ -1,0 +1,104 @@
+From 0aaf388a3e8ec75ec8ff50af0ec913e8fca2218e Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:40:14 -0600
+Subject: [PATCH] Port the IPC code and nsZipArchive to AIX
+
+AIX has no timegm(), struct tm.tm_gmtoff, MSG_DONTWAIT or MAP_NORESERVE.
+---
+ ipc/chromium/src/base/time_posix.cc           | 25 ++++++++++++++++++-
+ .../src/chrome/common/ipc_channel_posix.cc    |  5 ++++
+ ipc/glue/SharedMemoryPlatform_posix.cpp       |  2 +-
+ modules/libjar/nsZipArchive.cpp               |  4 +++
+ 4 files changed, 34 insertions(+), 2 deletions(-)
+
+diff --git a/ipc/chromium/src/base/time_posix.cc b/ipc/chromium/src/base/time_posix.cc
+index 45547db72c..f41d2b4000 100644
+--- a/ipc/chromium/src/base/time_posix.cc
++++ b/ipc/chromium/src/base/time_posix.cc
+@@ -47,6 +47,29 @@ Time Time::Now() {
+   return Time(tv.tv_sec * kMicrosecondsPerSecond + tv.tv_usec);
+ }
+ 
++#ifdef XP_AIX
++// AIX has no timegm().
++static time_t timegm(const struct tm* t) {
++  int64_t year = int64_t(t->tm_year) + 1900 + t->tm_mon / 12;
++  int month = t->tm_mon % 12;
++  if (month < 0) {
++    month += 12;
++    year--;
++  }
++  // Count the days since 0000-03-01, with years that start in March.
++  if (month < 2) {
++    year--;
++  }
++  const int64_t era = (year >= 0 ? year : year - 399) / 400;
++  const int64_t yearOfEra = year - era * 400;
++  const int64_t dayOfYear = (153 * ((month + 10) % 12) + 2) / 5;
++  const int64_t days = era * 146097 + yearOfEra * 365 + yearOfEra / 4 -
++                       yearOfEra / 100 + dayOfYear - 719468 + t->tm_mday - 1;
++  return days * 86400 + int64_t(t->tm_hour) * 3600 + int64_t(t->tm_min) * 60 +
++         t->tm_sec;
++}
++#endif
++
+ // static
+ Time Time::NowFromSystemTime() {
+   // Just use Now() because Now() returns the system time.
+@@ -65,7 +88,7 @@ Time Time::FromExploded(bool is_local, const Exploded& exploded) {
+   timestruct.tm_wday = exploded.day_of_week;  // mktime/timegm ignore this
+   timestruct.tm_yday = 0;                     // mktime/timegm ignore this
+   timestruct.tm_isdst = -1;                   // attempt to figure it out
+-#ifndef XP_SOLARIS
++#if !defined(XP_SOLARIS) && !defined(XP_AIX)
+   timestruct.tm_gmtoff = 0;      // not a POSIX field, so mktime/timegm ignore
+   timestruct.tm_zone = nullptr;  // not a POSIX field, so mktime/timegm ignore
+ #endif
+diff --git a/ipc/chromium/src/chrome/common/ipc_channel_posix.cc b/ipc/chromium/src/chrome/common/ipc_channel_posix.cc
+index bfa6d607d3..eccb08f141 100644
+--- a/ipc/chromium/src/chrome/common/ipc_channel_posix.cc
++++ b/ipc/chromium/src/chrome/common/ipc_channel_posix.cc
+@@ -50,6 +50,11 @@ static const size_t kMaxIOVecSize = 16;
+ 
+ using namespace mozilla::ipc;
+ 
++#if defined(XP_AIX) && !defined(MSG_DONTWAIT)
++// AIX has no MSG_DONTWAIT. CreateRawPipe() makes the sockets non-blocking.
++#  define MSG_DONTWAIT 0
++#endif
++
+ namespace IPC {
+ 
+ //------------------------------------------------------------------------------
+diff --git a/ipc/glue/SharedMemoryPlatform_posix.cpp b/ipc/glue/SharedMemoryPlatform_posix.cpp
+index 3f13592cbc..0f40a983f3 100644
+--- a/ipc/glue/SharedMemoryPlatform_posix.cpp
++++ b/ipc/glue/SharedMemoryPlatform_posix.cpp
+@@ -446,7 +446,7 @@ bool Platform::Protect(char* aAddr, size_t aSize, Access aAccess) {
+ }
+ 
+ void* Platform::FindFreeAddressSpace(size_t aSize) {
+-#ifndef __FreeBSD__
++#if !defined(__FreeBSD__) && !defined(XP_AIX)
+   constexpr int flags = MAP_ANONYMOUS | MAP_NORESERVE | MAP_PRIVATE;
+ #else
+   constexpr int flags = MAP_ANONYMOUS | MAP_PRIVATE;
+diff --git a/modules/libjar/nsZipArchive.cpp b/modules/libjar/nsZipArchive.cpp
+index e6b559ad1c..0dda8a2257 100644
+--- a/modules/libjar/nsZipArchive.cpp
++++ b/modules/libjar/nsZipArchive.cpp
+@@ -218,7 +218,11 @@ nsresult nsZipHandle::Init(nsIFile* file, nsZipHandle** ret, PRFileDesc** aFd) {
+ #if defined(XP_UNIX)
+   // Prefetch the archive into the page cache ahead of the ZIP directory scan
+   // and entry reads at startup.
++#  ifdef XP_AIX
++  posix_madvise(buf, (size_t)size, POSIX_MADV_WILLNEED);
++#  else
+   madvise(buf, (size_t)size, MADV_WILLNEED);
++#  endif
+ #  if defined(XP_LINUX)
+   // Exclude large archive mappings from core dumps; the file is on disk.
+   madvise(buf, (size_t)size, MADV_DONTDUMP);
+-- 
+2.51.2
+

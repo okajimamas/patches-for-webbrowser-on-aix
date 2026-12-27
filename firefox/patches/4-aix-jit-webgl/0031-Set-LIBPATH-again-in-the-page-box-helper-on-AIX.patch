@@ -1,0 +1,70 @@
+From 27af80380623d25bc41b127346525dfff560429e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 23:24:24 -0600
+Subject: [PATCH] Set LIBPATH again in the page box helper on AIX
+
+AIX removes LIBPATH from the environment when an ordinary user starts a setuid
+program. The page process then found none of the browser's own libraries and
+ended at once, so no page opened. As root it worked, because there LIBPATH
+stays. Set it to the directories of the browser that is started, after all
+permissions are gone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ipc/glue/aix/pagebox.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/ipc/glue/aix/pagebox.c b/ipc/glue/aix/pagebox.c
+index f27ae589f5..04605a73e7 100644
+--- a/ipc/glue/aix/pagebox.c
++++ b/ipc/glue/aix/pagebox.c
+@@ -24,6 +24,10 @@
+  * locked into that directory, which should hold only what page processes need,
+  * mounted read-only and nosuid.
+  *
++ * AIX removes LIBPATH from the environment when an ordinary user starts a setuid
++ * program. So it is set again, to the directories of the browser that is
++ * started, after all permissions are gone.
++ *
+  * Any user may run any program with it, because a program started this way can
+  * do less than its caller. It isn't built with the rest of Firefox, so that it
+  * depends on nothing but the C library:
+@@ -36,6 +40,7 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <grp.h>
++#include <limits.h>
+ #include <signal.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -86,6 +91,19 @@ static void CleanEnvironment(void) {
+   }
+ }
+ 
++/* For DIR/firefox: DIR/../lib and DIR, then the system. */
++static void SetLibraryPath(const char* aProgram) {
++  char path[2 * PATH_MAX + 64];
++  const int dir = (int)(strrchr(aProgram, '/') - aProgram);
++  const int len = snprintf(path, sizeof(path), "%.*s/../lib:%.*s:/usr/lib:/lib",
++                           dir, aProgram, dir, aProgram);
++  if (len < 0 || (size_t)len >= sizeof(path)) {
++    errno = ENAMETOOLONG;
++    Fail("library path");
++  }
++  if (setenv("LIBPATH", path, 1)) Fail("setenv");
++}
++
+ /* Gives up everything but the user and group number aId, for good. */
+ static void DropTo(uid_t aId) {
+   privg_t empty;
+@@ -140,6 +158,7 @@ static int Run(char** aArgs) {
+   /* From here on nothing in the environment can do harm. */
+   if (chdir("/")) Fail("chdir");
+   CleanEnvironment();
++  SetLibraryPath(aArgs[0]);
+   execv(aArgs[0], aArgs);
+   Fail(aArgs[0]);
+   return 126;
+-- 
+2.51.2
+

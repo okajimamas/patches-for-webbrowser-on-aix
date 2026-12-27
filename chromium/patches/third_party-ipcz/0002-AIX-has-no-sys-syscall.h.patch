@@ -1,0 +1,24 @@
+From 34d351ad4b2194f2f363d0bb63189ab633ea1e72 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:24:04 -0600
+Subject: [PATCH] AIX has no <sys/syscall.h>
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/standalone/base/logging.cc | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/standalone/base/logging.cc b/src/standalone/base/logging.cc
+index f578bc2..940bf0f 100644
+--- a/src/standalone/base/logging.cc
++++ b/src/standalone/base/logging.cc
+@@ -16,7 +16,9 @@
+ #include "third_party/abseil-cpp/absl/base/log_severity.h"
+ 
+ #if BUILDFLAG(IS_POSIX)
++#if !BUILDFLAG(IS_AIX)
+ #include <sys/syscall.h>
++#endif
+ #include <sys/types.h>
+ #include <unistd.h>
+ #endif

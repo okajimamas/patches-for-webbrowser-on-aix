@@ -1,0 +1,48 @@
+From 12e9ddf96991f23feebdc1bdf75ae8ef6894a568 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 01:36:08 -0600
+Subject: [PATCH] Ask for the visual state after the input on AIX
+
+The input method asks after each key whether the focus is still where it was. The question could overtake the text sent before it, so that a letter of the next field went to the input method.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../renderer_host/render_widget_host_impl.cc  | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/browser/renderer_host/render_widget_host_impl.cc b/browser/renderer_host/render_widget_host_impl.cc
+index 5f820ec..0fcddc1 100644
+--- a/browser/renderer_host/render_widget_host_impl.cc
++++ b/browser/renderer_host/render_widget_host_impl.cc
+@@ -2122,9 +2122,31 @@ void RenderWidgetHostImpl::InsertVisualStateCallback(
+             GetUIThreadTaskRunner({BrowserTaskType::kUserInput})));
+   }
+ 
++#if BUILDFLAG(IS_AIX)
++  // The input method waits for the callback to learn what the text it has just
++  // sent did to the page. The text and this request take different ways to the
++  // renderer, so ask only when the renderer has handled the text.
++  GetWidgetInputHandler()->PingMainThread(
++      mojo::WrapCallbackWithDefaultInvokeIfNotRun(base::BindOnce(
++          [](base::WeakPtr<RenderWidgetHostImpl> host,
++             VisualStateCallback callback) {
++            if (!host || !host->widget_compositor_) {
++              std::move(callback).Run(false);
++              return;
++            }
++            host->widget_compositor_->VisualStateRequest(base::BindOnce(
++                [](VisualStateCallback callback) {
++                  std::move(callback).Run(true);
++                },
++                mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback),
++                                                            false)));
++          },
++          weak_factory_.GetWeakPtr(), std::move(callback))));
++#else
+   widget_compositor_->VisualStateRequest(base::BindOnce(
+       [](VisualStateCallback callback) { std::move(callback).Run(true); },
+       mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback), false)));
++#endif
+ }
+ 
+ void RenderWidgetHostImpl::SetHungRendererDelay(const base::TimeDelta& delay) {

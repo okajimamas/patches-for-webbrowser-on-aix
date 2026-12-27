@@ -1,0 +1,180 @@
+From f17b6b97be80455a8526cef86495e4a9d39a0061 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] PartitionAlloc: compile its shared parts on AIX
+
+PartitionAlloc itself stays off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/partition_alloc/BUILD.gn              |  5 ++
+ .../page_allocator_internals_posix.h          |  2 +-
+ .../debug/stack_trace_aix.cc                  | 58 +++++++++++++++++++
+ .../partition_alloc_base/rand_util_posix.cc   |  5 +-
+ .../partition_alloc/partition_alloc_forward.h |  5 ++
+ .../pointers/instance_tracer.cc               |  2 +
+ 6 files changed, 75 insertions(+), 2 deletions(-)
+ create mode 100644 allocator/partition_allocator/src/partition_alloc/partition_alloc_base/debug/stack_trace_aix.cc
+
+diff --git a/allocator/partition_allocator/src/partition_alloc/BUILD.gn b/allocator/partition_allocator/src/partition_alloc/BUILD.gn
+index 8b706f0..22c1ab0 100644
+--- a/allocator/partition_allocator/src/partition_alloc/BUILD.gn
++++ b/allocator/partition_allocator/src/partition_alloc/BUILD.gn
+@@ -731,6 +731,11 @@ if (is_clang_or_gcc) {
+         sources += [ "partition_alloc_base/debug/stack_trace_linux.cc" ]
+       }
+ 
++      if (current_os == "aix") {
++        sources -= [ "partition_alloc_base/debug/stack_trace_posix.cc" ]
++        sources += [ "partition_alloc_base/debug/stack_trace_aix.cc" ]
++      }
++
+       if (is_apple) {
+         # Request <dlfcn.h> to provide the `dladdr()` function. This is used to
+         # translate address to symbolic information.
+diff --git a/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h b/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
+index d3ae5c5..90085c1 100644
+--- a/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
++++ b/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_posix.h
+@@ -6,7 +6,6 @@
+ #define PARTITION_ALLOC_PAGE_ALLOCATOR_INTERNALS_POSIX_H_
+ 
+ #include <sys/mman.h>
+-#include <sys/syscall.h>
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -30,6 +29,7 @@
+ 
+ #if PA_BUILDFLAG(IS_LINUX) || PA_BUILDFLAG(IS_CHROMEOS)
+ #include <sys/resource.h>
++#include <sys/syscall.h>
+ #endif
+ 
+ #ifndef MAP_ANONYMOUS
+diff --git a/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/debug/stack_trace_aix.cc b/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/debug/stack_trace_aix.cc
+new file mode 100644
+index 0000000..62f1359
+--- /dev/null
++++ b/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/debug/stack_trace_aix.cc
+@@ -0,0 +1,58 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <unwind.h>
++
++#include "partition_alloc/partition_alloc_base/compiler_specific.h"
++#include "partition_alloc/partition_alloc_base/debug/stack_trace.h"
++#include "partition_alloc/partition_alloc_base/logging.h"
++#include "partition_alloc/partition_alloc_base/strings/safe_sprintf.h"
++
++namespace partition_alloc::internal::base::debug {
++
++namespace {
++
++struct State {
++  const void** trace;
++  size_t capacity;
++  size_t count;
++};
++
++_Unwind_Reason_Code AddFrame(_Unwind_Context* context, void* arg) {
++  State* state = static_cast<State*>(arg);
++  if (state->count >= state->capacity) {
++    return _URC_END_OF_STACK;
++  }
++  PA_UNSAFE_TODO(state->trace[state->count++]) =
++      reinterpret_cast<const void*>(_Unwind_GetIP(context));
++  return _URC_NO_REASON;
++}
++
++}  // namespace
++
++size_t CollectStackTrace(const void** trace, size_t count) {
++  State state = {trace, count, 0};
++  _Unwind_Backtrace(&AddFrame, &state);
++  return state.count;
++}
++
++void PrintStackTrace(const void** trace, size_t count) {
++  for (size_t i = 0; i < count; ++i) {
++    OutputStackTrace(static_cast<unsigned>(i),
++                     reinterpret_cast<uintptr_t>(PA_UNSAFE_TODO(trace[i])), 0u,
++                     "", 0u);
++  }
++}
++
++void OutputStackTrace(unsigned index,
++                      uintptr_t address,
++                      uintptr_t,
++                      const char*,
++                      uintptr_t) {
++  char buffer[64];
++  strings::SafeSPrintf(buffer, "#%02d 0x%0x\n", index, address);
++  PA_RAW_LOG(INFO, buffer);
++}
++
++}  // namespace partition_alloc::internal::base::debug
+diff --git a/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc b/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc
+index db79a65..7427176 100644
+--- a/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc
++++ b/allocator/partition_allocator/src/partition_alloc/partition_alloc_base/rand_util_posix.cc
+@@ -5,7 +5,6 @@
+ #include "partition_alloc/partition_alloc_base/rand_util.h"
+ 
+ #include <fcntl.h>
+-#include <sys/syscall.h>
+ #include <unistd.h>
+ 
+ #include <cerrno>
+@@ -20,6 +19,10 @@
+ #include "partition_alloc/partition_alloc_base/no_destructor.h"
+ #include "partition_alloc/partition_alloc_base/posix/eintr_wrapper.h"
+ 
++#if PA_BUILDFLAG(IS_LINUX) || PA_BUILDFLAG(IS_CHROMEOS)
++#include <sys/syscall.h>
++#endif
++
+ #if PA_BUILDFLAG(IS_MAC)
+ // TODO(crbug.com/40641285): Waiting for this header to appear in the iOS SDK.
+ // (See below.)
+diff --git a/allocator/partition_allocator/src/partition_alloc/partition_alloc_forward.h b/allocator/partition_allocator/src/partition_alloc/partition_alloc_forward.h
+index 1dd0513..4659669 100644
+--- a/allocator/partition_allocator/src/partition_alloc/partition_alloc_forward.h
++++ b/allocator/partition_allocator/src/partition_alloc/partition_alloc_forward.h
+@@ -29,9 +29,14 @@ namespace internal {
+ // the second one 16. We could technically return something different for
+ // malloc() and operator new(), but this would complicate things, and most of
+ // our allocations are presumably coming from operator new() anyway.
++#if PA_BUILDFLAG(IS_AIX)
++// Both are 8, but malloc() returns 16-byte aligned memory for vector types.
++constexpr inline size_t kAlignment = 16;
++#else
+ constexpr inline size_t kAlignment =
+     std::max(alignof(max_align_t),
+              static_cast<size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__));
++#endif
+ static_assert(base::bits::HasSingleBit(kAlignment),
+               "Alignment must be power of two.");
+ static_assert(kAlignment <= 16,
+diff --git a/allocator/partition_allocator/src/partition_alloc/pointers/instance_tracer.cc b/allocator/partition_allocator/src/partition_alloc/pointers/instance_tracer.cc
+index fecc2c3..60ad986 100644
+--- a/allocator/partition_allocator/src/partition_alloc/pointers/instance_tracer.cc
++++ b/allocator/partition_allocator/src/partition_alloc/pointers/instance_tracer.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "partition_alloc/pointers/instance_tracer.h"
+ 
++#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_INSTANCE_TRACER)
+ #include <atomic>
+ #include <map>
+ #include <mutex>
+@@ -13,6 +14,7 @@
+ #include "partition_alloc/partition_alloc_base/debug/stack_trace.h"
+ #include "partition_alloc/partition_alloc_base/no_destructor.h"
+ #include "partition_alloc/partition_root.h"
++#endif
+ 
+ namespace base::internal {
+ 

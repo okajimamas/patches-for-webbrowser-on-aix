@@ -1,0 +1,135 @@
+From c8f655c5465de7f6833986829192e420bfa7a902 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: X11 events that XCB has already read
+
+A task that waits for a reply can move events from the socket to XCB's queue. The socket isn't readable then, and the message loop slept with events pending: windows stayed white after the first frame. Look at the queue after each task, as the GLib watcher does before it polls.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../platform/x11/x11_event_watcher_fdwatch.cc | 34 ++++++++++++++++++-
+ .../platform/x11/x11_event_watcher_fdwatch.h  | 12 ++++++-
+ gfx/x/connection.cc                           |  2 ++
+ 3 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/events/platform/x11/x11_event_watcher_fdwatch.cc b/events/platform/x11/x11_event_watcher_fdwatch.cc
+index d5f10ae..1df5797 100644
+--- a/events/platform/x11/x11_event_watcher_fdwatch.cc
++++ b/events/platform/x11/x11_event_watcher_fdwatch.cc
+@@ -8,7 +8,9 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ 
++#include "base/files/file_util.h"
+ #include "base/task/current_thread.h"
++#include "build/build_config.h"
+ 
+ namespace ui {
+ 
+@@ -31,9 +33,16 @@ void X11EventWatcherFdWatch::StartWatching() {
+   base::CurrentUIThread::Get()->WatchFileDescriptor(
+       fd, true, base::MessagePumpForUI::WATCH_READ, &connection_watcher_, this);
+ 
++#if BUILDFLAG(IS_AIX)
++  PCHECK(base::CreateLocalNonBlockingPipe(pipe_));
++#else
+   PCHECK(pipe2(pipe_, O_CLOEXEC | O_NONBLOCK) != -1);
++#endif
+   base::CurrentUIThread::Get()->WatchFileDescriptor(
+       pipe_[0], true, base::MessagePumpForUI::WATCH_READ, &pipe_watcher_, this);
++#if BUILDFLAG(IS_AIX)
++  base::CurrentThread::Get()->AddTaskObserver(this);
++#endif
+   started_ = true;
+ }
+ 
+@@ -41,6 +50,11 @@ void X11EventWatcherFdWatch::StopWatching() {
+   if (!started_)
+     return;
+ 
++#if BUILDFLAG(IS_AIX)
++  if (base::CurrentThread::IsSet()) {
++    base::CurrentThread::Get()->RemoveTaskObserver(this);
++  }
++#endif
+   connection_watcher_.StopWatchingFileDescriptor();
+   pipe_watcher_.StopWatchingFileDescriptor();
+   for (int& pfd : pipe_) {
+@@ -70,8 +84,26 @@ void X11EventWatcherFdWatch::OnFileCanReadWithoutBlocking(int fd) {
+   // loop will wake up and dispatch the event. This will cause the event to be
+   // dispatched with the same priority instead of being delayed if PostTask was
+   // used.
+-  if (connection->HasPendingResponses())
++  WakeUpIfResponsesPending();
++}
++
++void X11EventWatcherFdWatch::WakeUpIfResponsesPending() {
++  if (event_source_->connection()->HasPendingResponses()) {
+     PCHECK(write(pipe_[1], "a", 1) != -1 || errno == EAGAIN);
++  }
++}
++
++void X11EventWatcherFdWatch::WillProcessTask(
++    const base::PendingTask& pending_task,
++    bool was_blocked_or_low_priority) {}
++
++void X11EventWatcherFdWatch::DidProcessTask(
++    const base::PendingTask& pending_task) {
++  // A task that waited for a reply can have moved events from the socket to
++  // XCB's queue. The socket isn't readable then, so look at the queue before
++  // the message loop sleeps. The GLib watcher does this in XSourcePrepare().
++  event_source_->connection()->Flush();
++  WakeUpIfResponsesPending();
+ }
+ 
+ void X11EventWatcherFdWatch::OnFileCanWriteWithoutBlocking(int fd) {
+diff --git a/events/platform/x11/x11_event_watcher_fdwatch.h b/events/platform/x11/x11_event_watcher_fdwatch.h
+index 0ade96f..23ee073 100644
+--- a/events/platform/x11/x11_event_watcher_fdwatch.h
++++ b/events/platform/x11/x11_event_watcher_fdwatch.h
+@@ -7,6 +7,7 @@
+ 
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "base/message_loop/message_pump_for_ui.h"
++#include "base/task/task_observer.h"
+ #include "ui/events/platform/x11/x11_event_source.h"
+ 
+ namespace ui {
+@@ -14,7 +15,8 @@ namespace ui {
+ // X11EventWatcher implementation which uses MessagePumpForUI::FdWatcher
+ // API to be notified about incoming XEvents.
+ class X11EventWatcherFdWatch : public X11EventWatcher,
+-                               public base::MessagePumpForUI::FdWatcher {
++                               public base::MessagePumpForUI::FdWatcher,
++                               public base::TaskObserver {
+  public:
+   explicit X11EventWatcherFdWatch(X11EventSource* source);
+ 
+@@ -32,6 +34,14 @@ class X11EventWatcherFdWatch : public X11EventWatcher,
+   void OnFileCanReadWithoutBlocking(int fd) override;
+   void OnFileCanWriteWithoutBlocking(int fd) override;
+ 
++  // base::TaskObserver:
++  void WillProcessTask(const base::PendingTask& pending_task,
++                       bool was_blocked_or_low_priority) override;
++  void DidProcessTask(const base::PendingTask& pending_task) override;
++
++  // Wakes the message loop if there are events that were already read.
++  void WakeUpIfResponsesPending();
++
+   raw_ptr<X11EventSource> event_source_;
+ 
+   int pipe_[2] = {-1, -1};
+diff --git a/gfx/x/connection.cc b/gfx/x/connection.cc
+index 22c7974..80404fe 100644
+--- a/gfx/x/connection.cc
++++ b/gfx/x/connection.cc
+@@ -413,6 +413,8 @@ bool Connection::HasNextEvent() {
+ #if BUILDFLAG(IS_LINUX)
+   // Move an event from XCB's internal queue to our queue, if available.
+   return ReadResponse(/*queued=*/false);
++#elif BUILDFLAG(IS_AIX)
++  return ReadResponse(/*queued=*/true);
+ #else
+   // linux-chromeos-rel has a failing browser test, but should also eventually
+   // read XCB-queued events.

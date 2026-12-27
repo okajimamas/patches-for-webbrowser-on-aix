@@ -1,0 +1,42 @@
+From 0d0982199ad6aba2674cef7925f0d20669d01ae1 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:50:38 -0600
+Subject: [PATCH] AIX: collect GPU information as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/BUILD.gn            | 5 +++--
+ config/gpu_control_list.cc | 2 +-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/config/BUILD.gn b/config/BUILD.gn
+index 09bedb0..fdc46b3 100644
+--- a/config/BUILD.gn
++++ b/config/BUILD.gn
+@@ -197,10 +197,11 @@ component("config") {
+   if (is_ios) {
+     sources += [ "gpu_info_collector_ios.mm" ]
+   }
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [ "gpu_info_collector_linux.cc" ]
+   }
+-  if (is_linux || is_chromeos || is_apple || is_fuchsia || is_android) {
++  if (is_linux || is_chromeos || is_apple || is_fuchsia || is_android ||
++      current_os == "aix") {
+     deps += [ "//third_party/angle:angle_gpu_info_util" ]
+   }
+   if (use_ozone) {
+diff --git a/config/gpu_control_list.cc b/config/gpu_control_list.cc
+index 8fa4369..c24fa4e 100644
+--- a/config/gpu_control_list.cc
++++ b/config/gpu_control_list.cc
+@@ -854,7 +854,7 @@ GpuControlList::OsType GpuControlList::GetOsType() {
+   return kOsAndroid;
+ #elif BUILDFLAG(IS_FUCHSIA)
+   return kOsFuchsia;
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_OPENBSD)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_OPENBSD) || BUILDFLAG(IS_AIX)
+   return kOsLinux;
+ #elif BUILDFLAG(IS_MAC)
+   return kOsMacosx;

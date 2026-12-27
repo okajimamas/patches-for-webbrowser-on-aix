@@ -1,0 +1,45 @@
+From 9b8798900876cd8fdaef9572f262b56d507161b2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 07:30:46 -0600
+Subject: [PATCH] Never return null for fallible new of 0 bytes on AIX
+
+malloc(0) returns null on AIX. The fallible operator new passed that on, and
+the HTML parser took it for out of memory when it copied an empty comment
+(<!---->): it stopped, and the page stayed blank. Pages made with Vue or Nuxt
+have many empty comments.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ memory/mozalloc/cxxalloc.h | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/memory/mozalloc/cxxalloc.h b/memory/mozalloc/cxxalloc.h
+index f39d3fc39a..2dbdcc1978 100644
+--- a/memory/mozalloc/cxxalloc.h
++++ b/memory/mozalloc/cxxalloc.h
+@@ -35,6 +35,10 @@ MOZALLOC_EXPORT_NEW void* operator new(size_t size) noexcept(false) {
+ 
+ MOZALLOC_EXPORT_NEW void* operator new(size_t size,
+                                        const std::nothrow_t&) noexcept(true) {
++#ifdef _AIX
++  // malloc(0) returns null on AIX, which callers take for out of memory.
++  size = size ? size : 1;
++#endif
+   return malloc_impl(size);
+ }
+ 
+@@ -45,6 +49,11 @@ MOZALLOC_EXPORT_NEW void* operator new[](size_t size) noexcept(false) {
+ // Inlining `new` like this is technically against C++ spec, but we crave perf.
+ MOZALLOC_EXPORT_NEW void* operator new[](size_t size,
+                                          const std::nothrow_t&) noexcept(true) {
++#ifdef _AIX
++  // malloc(0) returns null on AIX, which callers take for out of memory.
++  size = size ? size : 1;
++#endif
++
+ #if defined(__GNUC__) && !defined(__clang__)
+ // GCC-14 codegen at -O2 causes false positive due to converting
+ // `new A[n]` to `malloc(-1)` when `n > PTRDIFF_MAX/sizeof(A)`.
+-- 
+2.51.2
+

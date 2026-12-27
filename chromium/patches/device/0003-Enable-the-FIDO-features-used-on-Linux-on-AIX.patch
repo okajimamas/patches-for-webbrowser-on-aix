@@ -1,0 +1,37 @@
+From 14d9fe57066a90a2744e33448b1cbb00ec34c61a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Enable the FIDO features used on Linux on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ fido/public/features.cc | 2 +-
+ fido/public/features.h  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/fido/public/features.cc b/fido/public/features.cc
+index 2be9123..e5f7bce 100644
+--- a/fido/public/features.cc
++++ b/fido/public/features.cc
+@@ -39,7 +39,7 @@ namespace device {
+ // default-enabled for long enough, based on the removal milestone in their
+ // comment.
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_CHROMEOS)
+ // Enabled in M146. Remove in or after M149.
+ BASE_FEATURE(kPasskeyUnlockManager, base::FEATURE_ENABLED_BY_DEFAULT);
+diff --git a/fido/public/features.h b/fido/public/features.h
+index 2449f3b..fe76fe5 100644
+--- a/fido/public/features.h
++++ b/fido/public/features.h
+@@ -12,7 +12,7 @@
+ 
+ namespace device {
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_CHROMEOS)
+ // Enables the Passkey Unlock Manager.
+ COMPONENT_EXPORT(FIDO_PUBLIC)

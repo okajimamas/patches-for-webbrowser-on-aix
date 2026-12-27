@@ -1,0 +1,28 @@
+Don't hold back requests of grab-impervious clients.
+
+When a client grabbed the server, every other client that already had a
+request waiting was put on the saved list, also clients that asked with
+XTestGrabControl to be impervious to grabs. Their request was then only
+answered after the grab. x11vnc hung in that case, and so never delivered the
+button release that the window manager waited for.
+
+--- a/dix/dispatch.c
++++ b/dix/dispatch.c
+@@ -301,6 +301,8 @@
+     xorg_list_del(&client->ready);
+ }
+ 
++extern Bool listen_to_client(ClientPtr client); /* os/connection.c */
++
+ static void
+ mark_client_grab(ClientPtr grab)
+ {
+@@ -307,7 +309,7 @@
+     ClientPtr   client, tmp;
+ 
+     xorg_list_for_each_entry_safe(client, tmp, &ready_clients, ready) {
+-        if (client != grab) {
++        if (client != grab && !listen_to_client(client)) {
+             xorg_list_del(&client->ready);
+             xorg_list_append(&client->ready, &saved_ready_clients);
+         }

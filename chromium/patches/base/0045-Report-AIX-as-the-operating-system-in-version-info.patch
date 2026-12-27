@@ -1,0 +1,23 @@
+From c06bc6c570272f49bfd4045be7ae4a45204c06aa Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Report AIX as the operating system in version_info
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ version_info/version_info.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/version_info/version_info.h b/version_info/version_info.h
+index 1f54eef..c30411b 100644
+--- a/version_info/version_info.h
++++ b/version_info/version_info.h
+@@ -70,6 +70,8 @@ constexpr std::string_view GetOSType() {
+   return "Android";
+ #elif BUILDFLAG(IS_LINUX)
+   return "Linux";
++#elif BUILDFLAG(IS_AIX)
++  return "AIX";
+ #elif BUILDFLAG(IS_FREEBSD)
+   return "FreeBSD";
+ #elif BUILDFLAG(IS_OPENBSD)

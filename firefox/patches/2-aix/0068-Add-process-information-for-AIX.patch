@@ -1,0 +1,143 @@
+From 9618759a0daf8ab1ac2990766e2599bbb8cdc49b Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 22:44:57 -0600
+Subject: [PATCH] Add process information for AIX
+
+Reads /proc/<pid>/psinfo. AIX has neither names nor CPU times of threads in /proc, so only thread ids are reported. Used by about:support and about:processes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../components/processtools/ProcInfo_aix.cpp  | 107 ++++++++++++++++++
+ toolkit/components/processtools/moz.build     |   2 +
+ 2 files changed, 109 insertions(+)
+ create mode 100644 toolkit/components/processtools/ProcInfo_aix.cpp
+
+diff --git a/toolkit/components/processtools/ProcInfo_aix.cpp b/toolkit/components/processtools/ProcInfo_aix.cpp
+new file mode 100644
+index 0000000000..aaf2f06d7d
+--- /dev/null
++++ b/toolkit/components/processtools/ProcInfo_aix.cpp
+@@ -0,0 +1,107 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "mozilla/ProcInfo.h"
++#include "mozilla/ScopeExit.h"
++#include "mozilla/ipc/GeckoChildProcessHost.h"
++#include "nsPrintfCString.h"
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <stdlib.h>
++#include <sys/procfs.h>
++#include <time.h>
++#include <unistd.h>
++
++namespace mozilla {
++
++static bool ReadPsinfo(base::ProcessId aPid, psinfo_t* aInfo) {
++  int fd = open(nsPrintfCString("/proc/%d/psinfo", int(aPid)).get(), O_RDONLY);
++  if (fd == -1) {
++    return false;
++  }
++  ssize_t n = read(fd, aInfo, sizeof(*aInfo));
++  close(fd);
++  return n == ssize_t(sizeof(*aInfo));
++}
++
++nsresult GetCurrentProcessMemoryUsage(uint64_t* aResult) {
++  psinfo_t psinfo;
++  if (!ReadPsinfo(getpid(), &psinfo)) {
++    return NS_ERROR_FAILURE;
++  }
++  *aResult = psinfo.pr_rssize * 1024;
++  return NS_OK;
++}
++
++int GetCycleTimeFrequencyMHz() { return 0; }
++
++nsresult GetCpuTimeSinceProcessStartInMs(uint64_t* aResult) {
++  timespec t;
++  if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t) == 0) {
++    *aResult = uint64_t(t.tv_sec) * 1000 + uint64_t(t.tv_nsec) / 1000000;
++    return NS_OK;
++  }
++  return NS_ERROR_FAILURE;
++}
++
++nsresult GetGpuTimeSinceProcessStartInMs(uint64_t* aResult) {
++  return NS_ERROR_NOT_IMPLEMENTED;
++}
++
++ProcInfoPromise::ResolveOrRejectValue GetProcInfoSync(
++    nsTArray<ProcInfoRequest>&& aRequests) {
++  ProcInfoPromise::ResolveOrRejectValue result;
++
++  HashMap<base::ProcessId, ProcInfo> gathered;
++  if (!gathered.reserve(aRequests.Length())) {
++    result.SetReject(NS_ERROR_OUT_OF_MEMORY);
++    return result;
++  }
++  for (const auto& request : aRequests) {
++    psinfo_t psinfo;
++    if (!ReadPsinfo(request.pid, &psinfo)) {
++      // The process may have exited in the meantime.
++      continue;
++    }
++
++    ProcInfo info;
++    info.cpuTime = uint64_t(psinfo.pr_time.tv_sec) * 1'000'000'000u +
++                   uint64_t(psinfo.pr_time.tv_nsec);
++    info.memory = psinfo.pr_rssize * 1024;
++    info.pid = request.pid;
++    info.childId = request.childId;
++    info.type = request.processType;
++    info.origin = request.origin;
++    info.windows = std::move(request.windowInfo);
++    info.utilityActors = std::move(request.utilityInfo);
++
++    // AIX has neither names nor CPU times for the threads in /proc, so only
++    // report their ids.
++    if (DIR* dir =
++            opendir(nsPrintfCString("/proc/%d/lwp", int(request.pid)).get())) {
++      auto cleanup = MakeScopeExit([&] { closedir(dir); });
++      while (dirent* entry = readdir(dir)) {
++        char* end;
++        unsigned long tid = strtoul(entry->d_name, &end, 10);
++        if (end == entry->d_name || *end) {
++          continue;
++        }
++        ThreadInfo thread;
++        thread.tid = base::ProcessId(tid);
++        info.threads.AppendElement(thread);
++      }
++    }
++
++    if (!gathered.put(request.pid, std::move(info))) {
++      result.SetReject(NS_ERROR_OUT_OF_MEMORY);
++      return result;
++    }
++  }
++
++  result.SetResolve(std::move(gathered));
++  return result;
++}
++
++}  // namespace mozilla
+diff --git a/toolkit/components/processtools/moz.build b/toolkit/components/processtools/moz.build
+index 60da6f2370..5ab6eac76d 100644
+--- a/toolkit/components/processtools/moz.build
++++ b/toolkit/components/processtools/moz.build
+@@ -41,6 +41,8 @@ if toolkit == "gtk" or toolkit == "android":
+         UNIFIED_SOURCES += ["ProcInfo_bsd.cpp"]
+     elif CONFIG["OS_TARGET"] == "SunOS":
+         UNIFIED_SOURCES += ["ProcInfo_solaris.cpp"]
++    elif CONFIG["OS_TARGET"] == "AIX":
++        UNIFIED_SOURCES += ["ProcInfo_aix.cpp"]
+     else:
+         UNIFIED_SOURCES += ["ProcInfo_linux.cpp"]
+ elif toolkit == "windows":
+-- 
+2.51.2
+

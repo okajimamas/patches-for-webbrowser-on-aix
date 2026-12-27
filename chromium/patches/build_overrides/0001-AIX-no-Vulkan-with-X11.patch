@@ -1,0 +1,23 @@
+From 6873eed471bcf050ea1af04c67ff5f5641a3a269 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: no Vulkan with X11
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ vulkan_headers.gni | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/vulkan_headers.gni b/vulkan_headers.gni
+index b861b87..bee71f8 100644
+--- a/vulkan_headers.gni
++++ b/vulkan_headers.gni
+@@ -5,7 +5,7 @@
+ import("//build/config/ozone.gni")
+ import("//build_overrides/wayland.gni")
+ 
+-vulkan_use_x11 = ozone_platform_x11
++vulkan_use_x11 = ozone_platform_x11 && current_os != "aix"
+ vulkan_use_wayland = ozone_platform_wayland
+ 
+ if (vulkan_use_wayland && !use_system_libwayland) {

@@ -1,0 +1,698 @@
+From 67a57686352f291899d72e91fc6e72667a75750d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:43:31 +0000
+Subject: [PATCH] Remove spare instructions from the PPC64 JIT's code
+
+A conditional branch to a label that isn't bound yet was followed by an
+instruction that held the link to the label's previous use, and left room for a
+long branch. It became a nop that was executed whenever the branch wasn't taken.
+Keep the links in a vector instead, and use the short-range branch support of
+AssemblerBufferWithConstantPools: when a label gets out of reach of a
+conditional branch, the branch goes through a veneer.
+
+Don't create veneers for all unbound branches when a pool is flushed because of a
+wasm trap site.
+
+Loading a 64-bit constant from a pool on POWER10 always had a nop, in case the
+prefixed instruction had to be aligned. Use addpcis + ld in that case instead.
+
+Compare tags with xoris + cmpldi instead of materializing the tag.
+
+Octane's DeltaBlue executes 12% fewer instructions, and Richards 13%.
+
+To test veneers, build with -DJS_PPC64_SHORT_BRANCH_STRESS=1024.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/jit/ppc64/Assembler-ppc64.cpp          | 198 ++++++++++--------
+ js/src/jit/ppc64/Assembler-ppc64.h            | 100 +++++++--
+ js/src/jit/ppc64/MacroAssembler-ppc64.cpp     |  31 ++-
+ js/src/jit/ppc64/MacroAssembler-ppc64.h       |  31 ++-
+ .../IonAssemblerBufferWithConstantPools.h     |  11 +
+ 5 files changed, 228 insertions(+), 143 deletions(-)
+
+diff --git a/js/src/jit/ppc64/Assembler-ppc64.cpp b/js/src/jit/ppc64/Assembler-ppc64.cpp
+index 0e13e347b0..e5f049813e 100644
+--- a/js/src/jit/ppc64/Assembler-ppc64.cpp
++++ b/js/src/jit/ppc64/Assembler-ppc64.cpp
+@@ -9,6 +9,8 @@
+ #include "mozilla/DebugOnly.h"
+ #include "mozilla/Maybe.h"
+ 
++#include <algorithm>
++
+ #include "gc/Marking.h"
+ #include "jit/AutoWritableJitCode.h"
+ #include "jit/ExecutableAllocator.h"
+@@ -292,7 +294,7 @@ void Assembler::executableCopy(uint8_t* buffer) {
+ size_t Assembler::size() const {
+   // AssemblerBufferWithConstantPools::size() asserts pool is empty.
+   // Flush pending pool entries first.
+-  const_cast<PPCBufferWithExecutableCopy&>(m_buffer).flushPool();
++  const_cast<PPCBufferWithExecutableCopy&>(m_buffer).flushPoolEntries();
+   return m_buffer.size();
+ }
+ 
+@@ -2388,81 +2390,75 @@ static bool IsAddpcisLoad64Stanza(uint32_t enc0);
+ static uint8_t Load64StanzaDestReg(Instruction* inst0);
+ static uint64_t* PoolEntryFromGPR64Load(Instruction* inst0);
+ 
+-InstImm Assembler::invertBranch(InstImm branch, BOffImm16 skipOffset) {
+-  // Flip the BO condition-true/condition-false bit (bit 24).
+-  uint32_t data = branch.encode();
+-  data = (data ^ 0x01000000) & 0xFFFF0003;
+-  data |= skipOffset.encode();
+-  branch.setData(data);
+-  return branch;
+-}
+-
+-void Assembler::bind(InstImm* inst, uintptr_t branch, uintptr_t target) {
+-  intptr_t offset = target - branch;
+-  Instruction* i0 = (Instruction*)inst;
+-
+-  if (i0->next()->encode() == PPC_bcl_always_plus4 ||
+-      IsAddpcisLoad64Stanza(i0->encode())) {
+-    // Pre-existing long stanza, either P8 (mflr + bcl marker at [1]) or
+-    // P9+ (addpcis at [0]; major opcode 19). Either way, just register
+-    // the long jump — the stanza's .quad at [6..7] gets patched later
+-    // via UpdateLoad64Value.
+-    addLongJump(BufferOffset(branch), BufferOffset(target));
+-    return;
++PPCBufferWithExecutableCopy::LabelUse& PPCBufferWithExecutableCopy::getLabelUse(
++    int32_t branch) {
++  // Most uses are bound soon after they were added.
++  size_t end = labelUses_.length();
++  size_t step = 1;
++  while (step < end && labelUses_[end - step].branch > branch) {
++    step *= 2;
+   }
++  size_t begin = step < end ? end - step : 0;
++  LabelUse* use = std::lower_bound(
++      labelUses_.begin() + begin, labelUses_.end(), branch,
++      [](const LabelUse& use, int32_t branch) { return use.branch < branch; });
++  MOZ_RELEASE_ASSERT(use != labelUses_.end() && use->branch == branch);
++  return *use;
++}
+ 
+-  if (i0->isOpcode((uint32_t)PPC_tw)) {
+-    // Forward call: nop + bl. See MacroAssembler::call(Label*).
+-    MOZ_RELEASE_ASSERT(inst->traptag() == CallTag);
+-    intptr_t callOffset = offset - intptr_t(sizeof(uint32_t));
+-    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(callOffset));
+-    i0->makeNop();
+-    i0->next()->setData(PPC_b | JOffImm26(callOffset).encode() | LinkB);
++void Assembler::addLabelUse(BufferOffset branch, Label* label) {
++  if (oom()) {
+     return;
+   }
+-
+-  if (i0->isOpcode(PPC_b)) {
+-    // Unconditional branch: set the offset. The label link is never executed.
+-    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(offset));
+-    i0->setData((i0->encode() & ~0x03FFFFFC) | JOffImm26(offset).encode());
+-    i0->next()->makeNop();
+-    return;
++  MOZ_ASSERT(branch.getOffset() + int32_t(sizeof(uint32_t)) ==
++             nextOffset().getOffset());
++  m_buffer.addLabelUse(
++      branch, label->used() ? label->offset() : LabelBase::INVALID_OFFSET);
++  if (editSrc(branch)->isOpcode(PPC_bc)) {
++    m_buffer.registerBranchDeadline(
++        0, BufferOffset(branch.getOffset() + MaxShortBranchOffset));
++  }
++  if (!oom()) {
++    label->use(branch.getOffset());
+   }
++}
+ 
+-  if (i0->isOpcode(PPC_bc)) {
+-    if (BOffImm16::IsInRange(offset)) {
+-      // Short conditional branch: preserve the upper 16 bits, set the offset.
+-      i0->setData((i0->encode() & 0xFFFF0003) | BOffImm16(offset).encode());
+-      i0->next()->makeNop();
+-      return;
+-    }
+-    // Long conditional branch: skip an unconditional branch if the condition is
+-    // false.
+-    intptr_t longOffset = offset - intptr_t(sizeof(uint32_t));
+-    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(longOffset));
+-    *inst = invertBranch(*inst, BOffImm16(2 * sizeof(uint32_t)));
+-    i0->next()->setData(PPC_b | JOffImm26(longOffset).encode());
++/* static */
++void Assembler::SetBranchTarget(PPCBuffer* buffer, BufferOffset branch,
++                                BufferOffset target) {
++  Instruction* inst = buffer->getInst(branch);
++  int32_t offset = target.getOffset() - branch.getOffset();
++  if (inst->isOpcode(PPC_b)) {
++    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(offset));
++    inst->setData((inst->encode() & ~0x03FFFFFC) | JOffImm26(offset).encode());
+     return;
+   }
++  MOZ_RELEASE_ASSERT(inst->isOpcode(PPC_bc));
++  MOZ_RELEASE_ASSERT(BOffImm16::IsInRange(offset));
++  inst->setData((inst->encode() & 0xFFFF0003) | BOffImm16(offset).encode());
++}
+ 
+-  MOZ_CRASH("Unexpected instruction in bind");
++bool Assembler::canReach(BufferOffset branch, BufferOffset target) {
++  return !editSrc(branch)->isOpcode(PPC_bc) ||
++         BOffImm16::IsInRange(target.getOffset() - branch.getOffset());
+ }
+ 
+ void Assembler::bind(Label* label, BufferOffset boff) {
+-  if (label->used()) {
+-    bool more;
+-    BufferOffset b(label);
++  if (label->used() && !oom()) {
++    int32_t next = label->offset();
+     do {
+-      BufferOffset next;
+-      InstImm* inst = (InstImm*)editSrc(b);
+-      Instruction* i1 = ((Instruction*)inst)->next();
+-      more = (i1->encode() != LabelBase::INVALID_OFFSET);
+-      if (more) {
+-        next = BufferOffset(i1->encode());
++      BufferOffset branch(next);
++      auto& use = m_buffer.getLabelUse(next);
++      next = use.next;
++      if (!use.hasVeneer) {
++        if (editSrc(branch)->isOpcode(PPC_bc)) {
++          m_buffer.unregisterBranchDeadline(
++              0, BufferOffset(branch.getOffset() + MaxShortBranchOffset));
++        }
++        SetBranchTarget(&m_buffer, branch, boff);
+       }
+-      bind(inst, b.getOffset(), boff.getOffset());
+-      b = next;
+-    } while (more);
++      m_buffer.removeLabelUse(use);
++    } while (next != LabelBase::INVALID_OFFSET);
+   }
+   label->bind(boff.getOffset());
+ }
+@@ -2471,26 +2467,32 @@ void Assembler::retarget(Label* label, Label* target) {
+   spew("retarget");
+   if (label->used() && !oom()) {
+     if (target->bound()) {
+-      bind(label, BufferOffset(target));
+-    } else if (target->used()) {
+-      // Prepend label's use chain to target's use chain.
+-      BufferOffset b(label);
+-      BufferOffset next;
+-      do {
+-        Instruction* inst = (Instruction*)editSrc(b);
+-        Instruction* i1 = inst->next();
+-        if (i1->encode() != LabelBase::INVALID_OFFSET) {
+-          next = BufferOffset(i1->encode());
+-        } else {
+-          // End of label's chain — link to target's head.
+-          i1->setData(target->offset());
+-          break;
++      BufferOffset dest(target);
++      bool inReach = true;
++      for (int32_t use = label->offset(); use != LabelBase::INVALID_OFFSET;
++           use = m_buffer.getLabelUse(use).next) {
++        inReach = inReach && (m_buffer.getLabelUse(use).hasVeneer ||
++                              canReach(BufferOffset(use), dest));
++      }
++      if (!inReach) {
++        // The target is too far back for a conditional branch. Go through an
++        // unconditional branch here.
++        m_buffer.enterNoPool(2);
++        as_b(2 * sizeof(uint32_t));
++        dest = nextOffset();
++        as_b(target->offset() - dest.getOffset());
++        m_buffer.leaveNoPool();
++      }
++      bind(label, dest);
++    } else {
++      if (target->used()) {
++        // Prepend label's uses to target's uses.
++        int32_t last = label->offset();
++        while (m_buffer.getLabelUse(last).next != LabelBase::INVALID_OFFSET) {
++          last = m_buffer.getLabelUse(last).next;
+         }
+-        b = next;
+-      } while (true);
+-    }
+-    // Transfer label's use list to target.
+-    if (!target->bound()) {
++        m_buffer.getLabelUse(last).next = target->offset();
++      }
+       target->use(label->offset());
+     }
+   }
+@@ -2560,8 +2562,12 @@ bool Assembler::PatchConstantPoolLoad(void* loadAddr, void* constPoolAddr,
+     // relative to the load, and the 8-byte entry itself is 4-byte units.
+     uint32_t baseReg = SavedScratchRegister.code();
+ 
+-    if (HasPOWER10()) {
+-      bool needLeadingNop = (loadOffset & 15) == 12;
++    // A prefixed instruction can't cross a 64-byte boundary. Use addpcis + ld
++    // where it might, except for r0, which can't be the base of ld.
++    bool misaligned = (loadOffset & 15) == 12;
++    bool hasThirdSlot = GPR64PoolLoadSlots(Register::FromCode(destReg)) == 3;
++    if (HasPOWER10() && (!misaligned || hasThirdSlot)) {
++      bool needLeadingNop = misaligned;
+       int prefixSlot = needLeadingNop ? 1 : 0;
+       int prefixByteOffset = prefixSlot * 4;
+       int64_t SI = int64_t(displacement) + 4 - prefixByteOffset;
+@@ -2579,7 +2585,9 @@ bool Assembler::PatchConstantPoolLoad(void* loadAddr, void* constPoolAddr,
+       } else {
+         inst[0] = prefix;
+         inst[1] = suffix;
+-        inst[2] = NopInst;
++        if (hasThirdSlot) {
++          inst[2] = NopInst;
++        }
+       }
+     } else if (HasPOWER9()) {
+       int16_t lo = (int16_t)(displacement & 0xFFFF);
+@@ -2837,11 +2845,27 @@ void Assembler::WritePoolHeader(uint8_t* start, Pool* p, bool isNatural) {
+ }
+ 
+ /* static */
+-void Assembler::PatchShortRangeBranchToVeneer(PPCBuffer*, unsigned rangeIdx,
++void Assembler::PatchShortRangeBranchToVeneer(PPCBuffer* buffer,
++                                              unsigned rangeIdx,
+                                               BufferOffset deadline,
+                                               BufferOffset veneer) {
+-  // PPC64 does not use short-range branch tracking (NumShortBranchRanges = 0).
+-  MOZ_CRASH("PatchShortRangeBranchToVeneer: should not be called");
++  MOZ_ASSERT(rangeIdx == 0);
++  BufferOffset branch(deadline.getOffset() - MaxShortBranchOffset);
++
++  // Insert the veneer into the uses of the label, after the branch.
++  auto* ppcBuffer = static_cast<PPCBufferWithExecutableCopy*>(buffer);
++  int32_t next = ppcBuffer->getLabelUse(branch.getOffset()).next;
++  ppcBuffer->addLabelUse(veneer, next);
++  if (buffer->oom()) {
++    return;
++  }
++  auto& use = ppcBuffer->getLabelUse(branch.getOffset());
++  use.next = veneer.getOffset();
++  use.hasVeneer = true;
++
++  // bind() sets the offset of the veneer.
++  buffer->getInst(veneer)->setData(PPC_b);
++  SetBranchTarget(buffer, branch, veneer);
+ }
+ 
+ // Two stanza shapes share the same 8-slot footprint and the same .quad
+diff --git a/js/src/jit/ppc64/Assembler-ppc64.h b/js/src/jit/ppc64/Assembler-ppc64.h
+index 907192dd83..fdd4be73c0 100644
+--- a/js/src/jit/ppc64/Assembler-ppc64.h
++++ b/js/src/jit/ppc64/Assembler-ppc64.h
+@@ -1108,18 +1108,27 @@ class Operand {
+ // AssemblerBufferWithConstantPools into AssemblerBufferSettings, and reduced
+ // the runtime ctor to (poolMaxOffset, nopFill). instBufferAlign and the
+ // NumShortBranchRanges template arg were dropped: PPC64 previously passed
+-// instBufferAlign=8 (unused on this backend; pool entries are 4-byte aligned)
+-// and NumShortBranchRanges=0.
+-using PPCBuffer = js::jit::AssemblerBufferWithConstantPools<
+-    Instruction, Assembler,
+-    js::jit::AssemblerBufferSettings{
+-        .instSize = 4,
+-        .guardSize = 1,
+-        .headerSize = 1,
+-        .pcBias = 0,
+-        .alignFillInst = NopInst,
+-        .nopFillInst = NopInst,
+-    }>;
++// instBufferAlign=8 (unused on this backend; pool entries are 4-byte aligned).
++//
++// The short-range branch is bc, the conditional branch.
++using PPCBuffer =
++    js::jit::AssemblerBufferWithConstantPools<Instruction, Assembler,
++                                              js::jit::AssemblerBufferSettings{
++                                                  .instSize = 4,
++                                                  .guardSize = 1,
++                                                  .headerSize = 1,
++                                                  .pcBias = 0,
++                                                  .alignFillInst = NopInst,
++                                                  .nopFillInst = NopInst,
++                                                  .numShortBranchRanges = 1,
++                                              }>;
++
++// The furthest that a conditional branch can jump forward.
++#ifdef JS_PPC64_SHORT_BRANCH_STRESS
++static constexpr int32_t MaxShortBranchOffset = JS_PPC64_SHORT_BRANCH_STRESS;
++#else
++static constexpr int32_t MaxShortBranchOffset = 32764;
++#endif
+ 
+ // Inherits executableCopy() and appendRawCode() from
+ // AssemblerBufferWithConstantPools, which assert pool is flushed.
+@@ -1127,18 +1136,49 @@ class PPCBufferWithExecutableCopy : public PPCBuffer {
+  public:
+   PPCBufferWithExecutableCopy(size_t poolMaxOffset, unsigned nopFill)
+       : PPCBuffer(poolMaxOffset, nopFill) {}
++
++  // The unbound branches to labels, in ascending order of |branch|. The uses of
++  // a label form a linked list that starts at Label::offset().
++  //
++  // The links are not in the code, because a conditional branch has no room for
++  // one, and reserving an instruction for it would leave a nop behind that is
++  // executed whenever the branch isn't taken.
++  struct LabelUse {
++    int32_t branch;
++    int32_t next;
++    // Whether |branch| already jumps to a veneer, which is |next|.
++    bool hasVeneer;
++  };
++
++  void addLabelUse(BufferOffset branch, int32_t next) {
++    if (oom()) {
++      return;
++    }
++    MOZ_ASSERT_IF(!labelUses_.empty(),
++                  labelUses_.back().branch < branch.getOffset());
++    if (!labelUses_.append(LabelUse{branch.getOffset(), next, false})) {
++      fail_oom();
++    }
++  }
++  LabelUse& getLabelUse(int32_t branch);
++  // Forget the most recent uses, if they were bound.
++  void removeLabelUse(LabelUse& use) {
++    use.next = BoundLabelUse;
++    while (!labelUses_.empty() && labelUses_.back().next == BoundLabelUse) {
++      labelUses_.popBack();
++    }
++  }
++
++ private:
++  static constexpr int32_t BoundLabelUse = -2;
++  js::Vector<LabelUse, 32, SystemAllocPolicy> labelUses_;
+ };
+ 
+ class Assembler : public AssemblerShared {
+  public:
+   // Trap tags encoded in the low bits of a trap word.
+   // FreeBSD and others may use r1 in their trap word, so bit 0 is avoided.
+-  enum TrapTag {
+-    CallTag = 6,
+-    DebugTag0 = 10,
+-    DebugTag1 = 12,
+-    DebugTag2 = 14
+-  };
++  enum TrapTag { DebugTag0 = 10, DebugTag1 = 12, DebugTag2 = 14 };
+ 
+   // Pool load types encoded in bits 21-22 of pool hint words.
+   // Used by InsertIndexIntoTag / PatchConstantPoolLoad.
+@@ -1286,6 +1326,10 @@ class Assembler : public AssemblerShared {
+   static void InsertIndexIntoTag(uint8_t* load, uint32_t index);
+   static bool PatchConstantPoolLoad(void* loadAddr, void* constPoolAddr,
+                                     size_t loadOffset);
++  // The number of instructions reserved for a PoolLoadGPR64.
++  static size_t GPR64PoolLoadSlots(Register dest) {
++    return !HasPOWER9() || (HasPOWER10() && dest == r0) ? 3 : 2;
++  }
+   static void WritePoolGuard(BufferOffset branch, Instruction* inst,
+                              BufferOffset dest);
+   static void WritePoolHeader(uint8_t* start, js::jit::Pool* p, bool isNatural);
+@@ -1372,7 +1416,9 @@ class Assembler : public AssemblerShared {
+   // ARM/ARM64 wrappers; lets shared code (e.g. WasmFrameIter epilogues
+   // that need static byte distances between currentOffset() captures)
+   // fence a small instruction window without reaching into m_buffer.
+-  void enterNoPool(size_t maxInst) { m_buffer.enterNoPool(maxInst); }
++  void enterNoPool(size_t maxInst, size_t maxNewDeadlines = 0) {
++    m_buffer.enterNoPool(maxInst, maxNewDeadlines);
++  }
+   void leaveNoPool() { m_buffer.leaveNoPool(); }
+   void finish();
+   bool appendRawCode(const uint8_t* code, size_t numBytes);
+@@ -1995,7 +2041,15 @@ class Assembler : public AssemblerShared {
+   // --- Label operations.
+   void bind(Label* label) { bind(label, nextOffset()); }
+   void bind(Label* label, BufferOffset boff);
+-  void bind(InstImm* inst, uintptr_t branch, uintptr_t target);
++
++ private:
++  // Whether the branch at |branch| can reach |target|.
++  bool canReach(BufferOffset branch, BufferOffset target);
++  // Make the branch at |branch| jump to |target|.
++  static void SetBranchTarget(PPCBuffer* buffer, BufferOffset branch,
++                              BufferOffset target);
++
++ public:
+   void bind(CodeLabel* label) { label->target()->bind(currentOffset()); }
+   uint32_t currentOffset() { return nextOffset().getOffset(); }
+   void retarget(Label* label, Label* target);
+@@ -2027,7 +2081,9 @@ class Assembler : public AssemblerShared {
+   }
+ 
+  protected:
+-  InstImm invertBranch(InstImm branch, BOffImm16 skipOffset);
++  // Add the branch at |branch|, which must be the last instruction, to the uses
++  // of |label|. bind() sets its offset.
++  void addLabelUse(BufferOffset branch, Label* label);
+   void addPendingJump(BufferOffset src, ImmPtr target, RelocationKind kind) {
+     enoughMemory_ &= jumps_.append(RelativePatch(src, target.value, kind));
+     if (kind == RelocationKind::JITCODE) {
+@@ -2043,7 +2099,7 @@ class Assembler : public AssemblerShared {
+   }
+ 
+  public:
+-  void flushBuffer() { m_buffer.flushPool(); }
++  void flushBuffer() { m_buffer.flushPoolEntries(); }
+   void comment(const char* msg) { spew("; %s", msg); }
+   static uint32_t NopSize() { return 4; }
+ 
+diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
+index a68d772040..35575da0fd 100644
+--- a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
++++ b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
+@@ -541,14 +541,11 @@ CodeOffset MacroAssembler::call(Label* label) {
+   // enterNoPool() can itself trigger a pending pool flush, advancing
+   // currentOffset(). A pre-flush displacement emitted at the post-flush
+   // position would overshoot the target by poolSize bytes.
+-  m_buffer.enterNoPool(2);
++  m_buffer.enterNoPool(1);
+   if (label->bound()) {
+     as_b(label->offset() - currentOffset(), RelativeBranch, LinkB);
+   } else {
+-    // The bl must be the last instruction, because it sets the return address.
+-    // bind() turns the tagged trap into a nop and the label link into the bl.
+-    BufferOffset bo = xs_trap_tagged(CallTag);
+-    emitLabelLink(bo, label);
++    addLabelUse(as_b(0, RelativeBranch, LinkB), label);
+   }
+   m_buffer.leaveNoPool();
+   return CodeOffset(currentOffset());
+@@ -1131,7 +1128,7 @@ void MacroAssembler::flush() { Assembler::flush(); }
+ // Wasm support.
+ 
+ FaultingCodeOffset MacroAssembler::wasmTrapInstruction() {
+-  m_buffer.flushPool();  // see comment in wasmLoadImpl
++  m_buffer.flushPoolEntries();  // see comment in wasmLoadImpl
+   FaultingCodeOffset fco = FaultingCodeOffset(currentOffset());
+   xs_trap();
+   return fco;
+@@ -3734,7 +3731,7 @@ void MacroAssemblerPPC64Compat::wasmProbeLastByte(
+   as_addi(probeAddr, ptr, int16_t(size - 1));
+   // Record the probe as a wasm trap site so its SIGSEGV dispatches
+   // through the wasm signal handler the same way the real access would.
+-  m_buffer.flushPool();
++  m_buffer.flushPoolEntries();
+   append(access, wasm::TrapMachineInsn::Load8,
+          FaultingCodeOffset(currentOffset()));
+   // Probing 1-byte load; result discarded.
+@@ -3780,7 +3777,7 @@ void MacroAssemblerPPC64Compat::wasmLoadImpl(
+   // otherwise a pool body inserted between the recorded offset and the
+   // emitted load shifts the load and leaves the pool guard branch at the
+   // recorded offset (SummarizeTrapInstruction then rejects the trap site).
+-  m_buffer.flushPool();
++  m_buffer.flushPoolEntries();
+   // Pre-VSX big-endian 8-byte loads are two word loads (ma_lwbrx2); that
+   // branch records its own site, as a 4-byte load.
+   bool wordPair = false;
+@@ -4011,7 +4008,7 @@ void MacroAssemblerPPC64Compat::wasmStoreImpl(
+   }
+ #endif
+   if (!deferTrapSite) {
+-    m_buffer.flushPool();
++    m_buffer.flushPoolEntries();
+     append(access,
+            wasm::TrapMachineInsnForStore(Scalar::byteSize(access.type())),
+            FaultingCodeOffset(currentOffset()));
+@@ -4046,7 +4043,7 @@ void MacroAssemblerPPC64Compat::wasmStoreImpl(
+       } else {
+         UseScratchRegisterScope temps(asMasm());
+         Register tmp = temps.Acquire();
+-        m_buffer.flushPool();
++        m_buffer.flushPoolEntries();
+         append(access, wasm::TrapMachineInsnForStore(4),
+                FaultingCodeOffset(currentOffset()));
+         ma_stwbrx2(value.gpr(), memoryBase, ptr, tmp);
+@@ -4063,7 +4060,7 @@ void MacroAssemblerPPC64Compat::wasmStoreImpl(
+       UseScratchRegisterScope temps(asMasm());
+       Register tmp = temps.Acquire();
+       ma_mffprd(tmp, value.fpu());
+-      m_buffer.flushPool();
++      m_buffer.flushPoolEntries();
+       if (HasVSX()) {
+         append(access, wasm::TrapMachineInsnForStore(8),
+                FaultingCodeOffset(currentOffset()));
+@@ -4086,7 +4083,7 @@ void MacroAssemblerPPC64Compat::wasmStoreImpl(
+       UseScratchRegisterScope temps(asMasm());
+       Register tmp = temps.Acquire();
+       asMasm().moveFloat32ToGPR(value.fpu(), tmp);
+-      m_buffer.flushPool();
++      m_buffer.flushPoolEntries();
+       append(access, wasm::TrapMachineInsnForStore(4),
+              FaultingCodeOffset(currentOffset()));
+       as_stwbrx(tmp, memoryBase, ptr);
+@@ -4101,7 +4098,7 @@ void MacroAssemblerPPC64Compat::wasmStoreImpl(
+         // wasm v128 memory is little-endian: byte-reverse (xxbrq) into a
+         // scratch, then store. Record the trap site at the faulting stxvx.
+         as_xxbrq(ScratchSimd128Reg, value.fpu());
+-        m_buffer.flushPool();
++        m_buffer.flushPoolEntries();
+         append(access,
+                wasm::TrapMachineInsnForStore(Scalar::byteSize(access.type())),
+                FaultingCodeOffset(currentOffset()));
+@@ -4119,7 +4116,7 @@ void MacroAssemblerPPC64Compat::wasmStoreImpl(
+ #else
+         as_xxpermdi(ScratchSimd128Reg, value.fpu(), value.fpu(), 2);
+ #endif
+-        m_buffer.flushPool();  // see comment in wasmLoadImpl
++        m_buffer.flushPoolEntries();  // see comment in wasmLoadImpl
+         append(access,
+                wasm::TrapMachineInsnForStore(Scalar::byteSize(access.type())),
+                FaultingCodeOffset(currentOffset()));
+@@ -4145,7 +4142,7 @@ void MacroAssemblerPPC64Compat::wasmLoadI64Impl(
+   wasmProbeLastByte(access, memoryBase, ptr);
+ 
+   asMasm().memoryBarrierBefore(access.sync());
+-  m_buffer.flushPool();  // see comment in wasmLoadImpl
++  m_buffer.flushPoolEntries();  // see comment in wasmLoadImpl
+   // Pre-VSX big-endian 8-byte loads are two word loads (ma_lwbrx2); that
+   // branch records its own site, as a 4-byte load.
+   bool wordPair = false;
+@@ -4239,7 +4236,7 @@ void MacroAssemblerPPC64Compat::wasmStoreI64Impl(
+   bool deferTrapSite = false;
+ #endif
+   if (!deferTrapSite) {
+-    m_buffer.flushPool();  // see comment in wasmLoadImpl
++    m_buffer.flushPoolEntries();  // see comment in wasmLoadImpl
+     append(access,
+            wasm::TrapMachineInsnForStore(Scalar::byteSize(access.type())),
+            FaultingCodeOffset(currentOffset()));
+@@ -4273,7 +4270,7 @@ void MacroAssemblerPPC64Compat::wasmStoreI64Impl(
+       } else {
+         UseScratchRegisterScope temps(asMasm());
+         Register tmp = temps.Acquire();
+-        m_buffer.flushPool();
++        m_buffer.flushPoolEntries();
+         append(access, wasm::TrapMachineInsnForStore(4),
+                FaultingCodeOffset(currentOffset()));
+         ma_stwbrx2(value.reg, memoryBase, ptr, tmp);
+diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.h b/js/src/jit/ppc64/MacroAssembler-ppc64.h
+index ce257b40d0..57e37a859f 100644
+--- a/js/src/jit/ppc64/MacroAssembler-ppc64.h
++++ b/js/src/jit/ppc64/MacroAssembler-ppc64.h
+@@ -404,14 +404,6 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+     }
+     return bo;
+   }
+-  // Follow the forward reference at |bo| with a link to the previous use of
+-  // |label|, and make it the latest use. bind() replaces both instructions.
+-  void emitLabelLink(BufferOffset bo, Label* label) {
+-    writeInst(label->used() ? label->offset() : LabelBase::INVALID_OFFSET);
+-    if (!oom()) {
+-      label->use(bo.getOffset());
+-    }
+-  }
+   // Emit an 8-instruction NOP stanza for a patchable 64-bit load.
+   // Pool flushes are inhibited during emission to prevent pool data
+   // from being inserted mid-stanza.
+@@ -546,7 +538,7 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+   // pld pc-relative on POWER10, addpcis + ld on POWER9. Callers must check
+   // for POWER8 and pool inhibition themselves.
+   BufferOffset loadFromPoolGPR64(Register dest, uint64_t value) {
+-    size_t slots = HasPOWER10() ? 3 : 2;
++    size_t slots = GPR64PoolLoadSlots(dest);
+     uint32_t hint = (uint32_t(dest.code()) << 16) |
+                     (uint32_t(PoolLoadGPR64) << 21) | 0xF0000000;
+     uint32_t inst[3] = {hint, NopInst, NopInst};
+@@ -984,14 +976,14 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+     // currentOffset(). Computing the displacement against the pre-flush
+     // offset and then emitting the b at the post-flush offset would land
+     // the branch (poolSize) bytes past the intended target.
+-    m_buffer.enterNoPool(2);
++    m_buffer.enterNoPool(1);
+     BufferOffset bo;
+     if (label->bound()) {
+       bo = as_b(label->offset() - currentOffset());
+     } else {
+       // Resolved when the label binds.
+       bo = as_b(0);
+-      emitLabelLink(bo, label);
++      addLabelUse(bo, label);
+     }
+     m_buffer.leaveNoPool();
+     return bo;
+@@ -1031,9 +1023,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+     // hazard as jump(): enterNoPool may itself flush a pending pool,
+     // advancing currentOffset(); the bc must emit with a displacement
+     // computed against the post-flush offset. Budget covers max 6
+-    // instructions: POWER8 Overflow XER ops (3) + cror (1) + bc (1) + b or
+-    // label link (1).
+-    m_buffer.enterNoPool(6);
++    // instructions: POWER8 Overflow XER ops (3) + cror (1) + bc (1) + b (1).
++    m_buffer.enterNoPool(6, 1);
+     if (label->bound()) {
+       // For DoubleCondition, as_bc emits cror/crandc before the bc
+       // instruction, advancing currentOffset() by 4. Account for this
+@@ -1053,10 +1044,10 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+       m_buffer.leaveNoPool();
+       return;
+     }
+-    // Forward reference: bc + label link. When the label binds, the link
+-    // becomes a nop, or a long branch if the label is out of reach for bc.
++    // Resolved when the label binds, or when the label gets out of reach. See
++    // PatchShortRangeBranchToVeneer.
+     BufferOffset bo = as_bc((int16_t)0, cond);
+-    emitLabelLink(bo, label);
++    addLabelUse(bo, label);
+     m_buffer.leaveNoPool();
+   }
+ 
+@@ -1265,6 +1256,12 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+     bool isUnsigned = (cond & ConditionUnsigned) != 0;
+     UseScratchRegisterScope temps(*this);
+     Register scratch = temps.Acquire();
++    if (cond == Equal || cond == NotEqual) {
++      uint32_t tag = rhs.value;
++      as_xoris(scratch, lhs, tag >> 16);
++      as_cmpldi(scratch, tag & 0xFFFF);
++      return base;
++    }
+     move32(Imm32(rhs.value), scratch);
+     if (isUnsigned) {
+       as_cmpld(lhs, scratch);
+diff --git a/js/src/jit/shared/IonAssemblerBufferWithConstantPools.h b/js/src/jit/shared/IonAssemblerBufferWithConstantPools.h
+index 4eeaaf72c8..4c36d3ed52 100644
+--- a/js/src/jit/shared/IonAssemblerBufferWithConstantPools.h
++++ b/js/src/jit/shared/IonAssemblerBufferWithConstantPools.h
+@@ -1028,6 +1028,17 @@ struct AssemblerBufferWithConstantPools : public AssemblerBuffer<Inst> {
+     finishPool(SIZE_MAX);
+   }
+ 
++  // Dump the pending pool entries, and make sure that no pool is needed in the
++  // next ShortRangeBranchHysteresis bytes. Unlike flushPool(), don't generate
++  // veneers for short-range branches that expire later than that.
++  void flushPoolEntries() {
++    if (this->oom()) {
++      return;
++    }
++    JitSpew(JitSpew_Pools, "Requesting a flush of pool entries");
++    finishPool(ShortRangeBranchHysteresis);
++  }
++
+   // Whether the buffer is inside an enterNoPool region, where allocEntry with
+   // pool data is forbidden. Lets emitters choose a poolless fallback sequence.
+   bool poolsInhibited() const { return inhibitPools_ > 0; }
+-- 
+2.51.2
+

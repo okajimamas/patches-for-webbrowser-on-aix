@@ -1,0 +1,84 @@
+From 49b965dae81aabeaba9c41b244474b565ab323bf Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 03:52:27 -0600
+Subject: [PATCH] AIX: use regular archives and find the executable path
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ build/build_aix.ninja.template |  2 +-
+ src/util/exe_path.cc           | 42 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 43 insertions(+), 1 deletion(-)
+
+diff --git a/build/build_aix.ninja.template b/build/build_aix.ninja.template
+index 7d696b0e..f29df739 100644
+--- a/build/build_aix.ninja.template
++++ b/build/build_aix.ninja.template
+@@ -5,7 +5,7 @@ rule cxx
+   deps = gcc
+ 
+ rule alink_thin
+-  command = rm -f $out && $ar rcsT $out $in
++  command = rm -f $out && $ar rcs $out $in
+   description = AR $out
+ 
+ rule link
+diff --git a/src/util/exe_path.cc b/src/util/exe_path.cc
+index 55ad27ea..093d4d7f 100644
+--- a/src/util/exe_path.cc
++++ b/src/util/exe_path.cc
+@@ -24,6 +24,16 @@
+ #include <image.h>
+ #elif defined(OS_SOLARIS)
+ #include <stdlib.h>
++#elif defined(OS_AIX)
++#include <limits.h>
++#include <procinfo.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <string>
++
++#include "base/strings/string_split.h"
+ #endif
+ 
+ #if defined(OS_MACOSX)
+@@ -104,6 +114,38 @@ base::FilePath GetExePath() {
+   return base::FilePath(raw);
+ }
+ 
++#elif defined(OS_AIX)
++
++static base::FilePath FindExePath() {
++  // AIX has no /proc/self/exe and the loader only knows the base name of the
++  // main program, so resolve argv[0] the way the shell did.
++  struct procentry64 proc = {};
++  proc.pi_pid = getpid();
++  char argv0[PATH_MAX + 1] = {};
++  if (getargs(&proc, sizeof(proc), argv0, PATH_MAX) != 0 || !argv0[0]) {
++    return base::FilePath();
++  }
++  if (strchr(argv0, '/')) {
++    return base::MakeAbsoluteFilePath(base::FilePath(argv0));
++  }
++  const char* path = getenv("PATH");
++  for (const std::string& dir :
++       base::SplitString(path ? path : "", ":", base::KEEP_WHITESPACE,
++                         base::SPLIT_WANT_ALL)) {
++    std::string candidate = (dir.empty() ? "." : dir) + "/" + argv0;
++    if (access(candidate.c_str(), X_OK) == 0) {
++      return base::MakeAbsoluteFilePath(base::FilePath(candidate));
++    }
++  }
++  return base::FilePath();
++}
++
++base::FilePath GetExePath() {
++  // Cached, as a relative argv[0] is only valid in the first directory.
++  static const base::FilePath path = FindExePath();
++  return path;
++}
++
+ #elif defined(OS_ZOS)
+ 
+ base::FilePath GetExePath() {

@@ -1,0 +1,64 @@
+From 63e5a1461f368c9b8124bf5935edf12f49eaff5c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:46:42 -0600
+Subject: [PATCH] AIX: fonts from fontconfig, gamma as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn          | 6 +++---
+ ext/font_utils.cc | 4 ++--
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 46b900c..531b3fa 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -99,7 +99,7 @@ config("skia_config") {
+ 
+   # `SK_GAMMA_EXPONENT` and `SK_GAMMA_CONTRAST` are settings for text
+   # blitting, chosen to approximate the system browser.
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     defines += [
+       "SK_GAMMA_EXPONENT=1.2",
+       "SK_GAMMA_CONTRAST=0.2",
+@@ -441,7 +441,7 @@ component("skia") {
+     sources += skia_ports_fontmgr_coretext_sources
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     public += skia_ports_fci_public
+     sources += skia_ports_fci_sources
+   }
+@@ -506,7 +506,7 @@ component("skia") {
+     }
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     deps += [
+       "//third_party/expat",
+       "//third_party/fontconfig",
+diff --git a/ext/font_utils.cc b/ext/font_utils.cc
+index 15ef5c5..f061dc1 100644
+--- a/ext/font_utils.cc
++++ b/ext/font_utils.cc
+@@ -25,7 +25,7 @@
+ #include "third_party/skia/include/ports/SkFontMgr_mac_ct.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ #include "third_party/skia/include/ports/SkFontConfigInterface.h"
+ #include "third_party/skia/include/ports/SkFontMgr_FontConfigInterface.h"
+ #include "third_party/skia/include/ports/SkFontScanner_Fontations.h"
+@@ -83,7 +83,7 @@ static sk_sp<SkFontMgr> fontmgr_factory() {
+   return SkFontMgr_New_Android(nullptr, SkFontScanner_Make_Fontations());
+ #elif BUILDFLAG(IS_APPLE)
+   return SkFontMgr_New_CoreText(nullptr);
+-#elif BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#elif BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+   sk_sp<SkFontConfigInterface> fci(SkFontConfigInterface::RefGlobal());
+   return fci ? SkFontMgr_New_FCI(std::move(fci),
+                                  SkFontScanner_Make_Fontations())

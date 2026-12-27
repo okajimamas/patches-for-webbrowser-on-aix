@@ -1,0 +1,33 @@
+From 95c46fed26da0fa8ba958334a0cd1c13e8106466 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:09:20 -0600
+Subject: [PATCH] AIX: compare file names by byte value in CompareIgnoreCase()
+
+strncasecmp() on AIX orders bytes above 0x7F differently.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ files/file_path.cc | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/files/file_path.cc b/files/file_path.cc
+index a1d8b5b..cde42ed 100644
+--- a/files/file_path.cc
++++ b/files/file_path.cc
+@@ -1575,7 +1575,16 @@ int FilePath::CompareIgnoreCase(StringViewType string1,
+ int FilePath::CompareIgnoreCase(StringViewType string1,
+                                 StringViewType string2) {
+   size_t rlen = std::min(string1.size(), string2.size());
++#if BUILDFLAG(IS_AIX)
++  // strncasecmp() on AIX doesn't order bytes above 0x7F by their value.
++  int comparison = 0;
++  for (size_t i = 0; i < rlen && comparison == 0; ++i) {
++    comparison = static_cast<unsigned char>(ToLowerASCII(string1[i])) -
++                 static_cast<unsigned char>(ToLowerASCII(string2[i]));
++  }
++#else
+   int comparison = strncasecmp(string1.data(), string2.data(), rlen);
++#endif
+   if (comparison < 0 || (comparison == 0 && string1.size() < string2.size())) {
+     return -1;
+   }

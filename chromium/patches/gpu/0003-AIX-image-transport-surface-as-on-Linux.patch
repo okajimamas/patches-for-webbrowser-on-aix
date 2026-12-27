@@ -1,0 +1,23 @@
+From e9cba744f79e1042a0f04a4e3ba032edf1fd8891 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:08:01 -0600
+Subject: [PATCH] AIX: image transport surface as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ipc/service/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/ipc/service/BUILD.gn b/ipc/service/BUILD.gn
+index 03a74b7..2cf4e1b 100644
+--- a/ipc/service/BUILD.gn
++++ b/ipc/service/BUILD.gn
+@@ -134,7 +134,7 @@ component("service") {
+     sources += [ "image_transport_surface_android.cc" ]
+     libs += [ "android" ]
+   }
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [ "image_transport_surface_linux.cc" ]
+   }
+   if (is_chromeos) {

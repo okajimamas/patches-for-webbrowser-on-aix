@@ -1,0 +1,75 @@
+From be5f4ac2e35da880eeccbdc53e470cb77d1617f6 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:05 -0600
+Subject: [PATCH] vp9: clear the contexts beyond the frame edge on big endian
+
+The entropy contexts of a transform block are written as one 16, 32 or 64-bit
+word, shifted right to clear those outside the frame. On big endian the
+last contexts are the low bytes, so the shift must go left. Without this,
+frames whose size isn't a multiple of the block size gave 'Corrupt frame
+detected', and the encoder's own streams couldn't be decoded.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ source/libvpx/vp9/decoder/vp9_detokenize.c | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/source/libvpx/vp9/decoder/vp9_detokenize.c b/source/libvpx/vp9/decoder/vp9_detokenize.c
+index d957dc3..5ca2569 100644
+--- a/source/libvpx/vp9/decoder/vp9_detokenize.c
++++ b/source/libvpx/vp9/decoder/vp9_detokenize.c
+@@ -8,6 +8,7 @@
+  *  be found in the AUTHORS file in the root of the source tree.
+  */
+ 
++#include "./vpx_config.h"
+ #include "vpx_mem/vpx_mem.h"
+ #include "vpx_ports/mem.h"
+ 
+@@ -272,6 +273,13 @@ static void get_ctx_shift(MACROBLOCKD *xd, int *ctx_shift_a, int *ctx_shift_l,
+   }
+ }
+ 
++// Clears the contexts beyond the frame edge: those with the highest addresses.
++#if CONFIG_BIG_ENDIAN
++#define CTX_SHIFT(value, shift) ((value) << (shift))
++#else
++#define CTX_SHIFT(value, shift) ((value) >> (shift))
++#endif
++
+ int vp9_decode_block_tokens(TileWorkerData *twd, int plane, const ScanOrder *sc,
+                             int x, int y, TX_SIZE tx_size, int seg_id) {
+   vpx_reader *r = &twd->bit_reader;
+@@ -299,8 +307,8 @@ int vp9_decode_block_tokens(TileWorkerData *twd, int plane, const ScanOrder *sc,
+       ctx += !!*(const uint16_t *)l;
+       eob = decode_coefs(xd, get_plane_type(plane), pd->dqcoeff, tx_size,
+                          dequant, ctx, sc->scan, sc->neighbors, r);
+-      *(uint16_t *)a = ((eob > 0) * 0x0101) >> ctx_shift_a;
+-      *(uint16_t *)l = ((eob > 0) * 0x0101) >> ctx_shift_l;
++      *(uint16_t *)a = CTX_SHIFT((eob > 0) * 0x0101, ctx_shift_a);
++      *(uint16_t *)l = CTX_SHIFT((eob > 0) * 0x0101, ctx_shift_l);
+       break;
+     case TX_16X16:
+       get_ctx_shift(xd, &ctx_shift_a, &ctx_shift_l, x, y, 1 << TX_16X16);
+@@ -308,8 +316,8 @@ int vp9_decode_block_tokens(TileWorkerData *twd, int plane, const ScanOrder *sc,
+       ctx += !!*(const uint32_t *)l;
+       eob = decode_coefs(xd, get_plane_type(plane), pd->dqcoeff, tx_size,
+                          dequant, ctx, sc->scan, sc->neighbors, r);
+-      *(uint32_t *)a = ((eob > 0) * 0x01010101) >> ctx_shift_a;
+-      *(uint32_t *)l = ((eob > 0) * 0x01010101) >> ctx_shift_l;
++      *(uint32_t *)a = CTX_SHIFT((eob > 0) * 0x01010101, ctx_shift_a);
++      *(uint32_t *)l = CTX_SHIFT((eob > 0) * 0x01010101, ctx_shift_l);
+       break;
+     case TX_32X32:
+       get_ctx_shift(xd, &ctx_shift_a, &ctx_shift_l, x, y, 1 << TX_32X32);
+@@ -320,8 +328,8 @@ int vp9_decode_block_tokens(TileWorkerData *twd, int plane, const ScanOrder *sc,
+       ctx += !!*(const uint64_t *)l;
+       eob = decode_coefs(xd, get_plane_type(plane), pd->dqcoeff, tx_size,
+                          dequant, ctx, sc->scan, sc->neighbors, r);
+-      *(uint64_t *)a = ((eob > 0) * 0x0101010101010101ULL) >> ctx_shift_a;
+-      *(uint64_t *)l = ((eob > 0) * 0x0101010101010101ULL) >> ctx_shift_l;
++      *(uint64_t *)a = CTX_SHIFT((eob > 0) * 0x0101010101010101ULL, ctx_shift_a);
++      *(uint64_t *)l = CTX_SHIFT((eob > 0) * 0x0101010101010101ULL, ctx_shift_l);
+       break;
+     default:
+       assert(0 && "Invalid transform size.");

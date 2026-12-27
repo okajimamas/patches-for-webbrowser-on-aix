@@ -1,0 +1,95 @@
+From 93c97a82b6d5c8e6673aba7d6ebd11c8add17ce3 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:42:13 -0600
+Subject: [PATCH] quinn-udp: Support AIX
+
+AIX has no IP_RECVTOS and recvmmsg(). The source address of outgoing IPv4
+packets isn't set, because it's not known whether AIX supports that.
+Not verified yet.
+---
+ third_party/rust/quinn-udp/.cargo-checksum.json |  2 +-
+ third_party/rust/quinn-udp/src/unix.rs          | 10 ++++++++--
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/third_party/rust/quinn-udp/.cargo-checksum.json b/third_party/rust/quinn-udp/.cargo-checksum.json
+index 168b34900a..1a37b9b6a2 100644
+--- a/third_party/rust/quinn-udp/.cargo-checksum.json
++++ b/third_party/rust/quinn-udp/.cargo-checksum.json
+@@ -1 +1 @@
+-{"files":{".cargo_vcs_info.json":"2095ca886ccdfe78193744041004502491151c04eaa461774b77561f5d2b4fdd","Cargo.lock":"beaa8a5f0374763f0b3f8c90c6e0cc968611bcbef153f461afc5f21a837f11c5","Cargo.toml":"67be329325593b9e89f50f51fc8765aa8cfca568af8dc3a7191081c16b69090f","Cargo.toml.orig":"0e226568182741eeb9869b550fbdca3a458bca4bd102e7697b638740326cc4c9","LICENSE-APACHE":"c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4","LICENSE-MIT":"4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04","benches/throughput.rs":"2a0bca7615b0f79758ac8f521a95ad78d7a0ebc15eacd755b5351c2316165e85","build.rs":"a7046e2c7818b6680b85745b769759a83ceff89b3c61815157893182d96acd15","src/apple_fast.rs":"40898308de49dc9bf3a376f246795f8d91965d66115cd48b95ca34aafe95fe4c","src/cmsg/mod.rs":"56c63d6a2bc938f02897a0b4ce8efd88c54cc5dff3b2784a4889bd2bfcca75cd","src/cmsg/unix.rs":"ee31e5e3982f3684102ecb623e603c47fa03edee94e41fa2e794d4d9b6889f54","src/cmsg/windows.rs":"b5c9569b872b01ec846eaf93b556812a2cbc5b64dab36a2a2edb6d05874926be","src/lib.rs":"500c187fcb5ea941898ceb56d51c447ce00cfe8df8fa76ef1110b719134b8ec3","src/linux.rs":"fe58c7c851a928594eef4282ed64a30cb6942e17f6dedcc967e08d6573f60add","src/unix.rs":"0073039fbf5654495ef9d931d3b15fce0971f8aeeeb49f916481db95e767b247","src/wasi.rs":"16e6c01240bddda81b4c02d72ce70fbbc15bb824ac42a5b168cebb4dc5d8ea13","src/windows.rs":"147f823bad04379979a93a1663c191b04d0861686f426b8f80b7788eaa141ce1","tests/tests.rs":"71bb3b0f0dab2c4913cbc4abf88f7c3a141cdf5c406cc0cc21656f1b5dd1115d"},"package":"47091c86514c2e11452cb228dee77037334b99d92a23e4c69aa5982261f39247"}
+\ No newline at end of file
++{"files":{".cargo_vcs_info.json":"2095ca886ccdfe78193744041004502491151c04eaa461774b77561f5d2b4fdd","Cargo.lock":"beaa8a5f0374763f0b3f8c90c6e0cc968611bcbef153f461afc5f21a837f11c5","Cargo.toml":"67be329325593b9e89f50f51fc8765aa8cfca568af8dc3a7191081c16b69090f","Cargo.toml.orig":"0e226568182741eeb9869b550fbdca3a458bca4bd102e7697b638740326cc4c9","LICENSE-APACHE":"c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4","LICENSE-MIT":"4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04","benches/throughput.rs":"2a0bca7615b0f79758ac8f521a95ad78d7a0ebc15eacd755b5351c2316165e85","build.rs":"a7046e2c7818b6680b85745b769759a83ceff89b3c61815157893182d96acd15","src/apple_fast.rs":"40898308de49dc9bf3a376f246795f8d91965d66115cd48b95ca34aafe95fe4c","src/cmsg/mod.rs":"56c63d6a2bc938f02897a0b4ce8efd88c54cc5dff3b2784a4889bd2bfcca75cd","src/cmsg/unix.rs":"ee31e5e3982f3684102ecb623e603c47fa03edee94e41fa2e794d4d9b6889f54","src/cmsg/windows.rs":"b5c9569b872b01ec846eaf93b556812a2cbc5b64dab36a2a2edb6d05874926be","src/lib.rs":"500c187fcb5ea941898ceb56d51c447ce00cfe8df8fa76ef1110b719134b8ec3","src/linux.rs":"fe58c7c851a928594eef4282ed64a30cb6942e17f6dedcc967e08d6573f60add","src/unix.rs":"8f1041cfb3e642c7829ee9f3e958191f5c44a07e3f9cbdbe9191e21b8d912640","src/wasi.rs":"16e6c01240bddda81b4c02d72ce70fbbc15bb824ac42a5b168cebb4dc5d8ea13","src/windows.rs":"147f823bad04379979a93a1663c191b04d0861686f426b8f80b7788eaa141ce1","tests/tests.rs":"71bb3b0f0dab2c4913cbc4abf88f7c3a141cdf5c406cc0cc21656f1b5dd1115d"},"package":"47091c86514c2e11452cb228dee77037334b99d92a23e4c69aa5982261f39247"}
+\ No newline at end of file
+diff --git a/third_party/rust/quinn-udp/src/unix.rs b/third_party/rust/quinn-udp/src/unix.rs
+index d260476e16..e136b45ed5 100644
+--- a/third_party/rust/quinn-udp/src/unix.rs
++++ b/third_party/rust/quinn-udp/src/unix.rs
+@@ -91,6 +91,7 @@ impl UdpSocketState {
+             target_os = "netbsd",
+             target_os = "dragonfly",
+             target_os = "hurd",
++            target_os = "aix",
+             solarish
+         )))]
+         if (is_ipv4 || !io.only_v6()?)
+@@ -159,7 +160,7 @@ impl UdpSocketState {
+                 )?;
+             }
+         }
+-        #[cfg(any(bsd, apple, solarish))]
++        #[cfg(any(bsd, apple, solarish, target_os = "aix"))]
+         // IP_RECVDSTADDR == IP_SENDSRCADDR on FreeBSD
+         // macOS uses only IP_RECVDSTADDR, no IP_SENDSRCADDR on macOS (the same on Solaris)
+         // macOS also supports IP_PKTINFO
+@@ -248,6 +249,7 @@ impl UdpSocketState {
+         target_os = "dragonfly",
+         target_os = "redox",
+         target_os = "hurd",
++        target_os = "aix",
+         solarish
+     )))]
+     pub fn recv(
+@@ -279,6 +281,7 @@ impl UdpSocketState {
+         target_os = "dragonfly",
+         target_os = "redox",
+         target_os = "hurd",
++        target_os = "aix",
+         solarish,
+         apple_slow
+     ))]
+@@ -626,6 +629,7 @@ pub(crate) fn send_single(
+     target_os = "dragonfly",
+     target_os = "redox",
+     target_os = "hurd",
++    target_os = "aix",
+     solarish
+ )))]
+ fn recv_via_recvmmsg(
+@@ -667,6 +671,7 @@ fn recv_via_recvmmsg(
+     target_os = "dragonfly",
+     target_os = "redox",
+     target_os = "hurd",
++    target_os = "aix",
+     solarish,
+     apple
+ ))]
+@@ -855,6 +860,7 @@ impl ControlMetadata {
+                 target_os = "netbsd",
+                 target_os = "dragonfly",
+                 target_os = "hurd",
++                target_os = "aix",
+                 solarish
+             )))]
+             (libc::IPPROTO_IP, libc::IP_RECVTOS) => unsafe {
+@@ -881,7 +887,7 @@ impl ControlMetadata {
+                 )));
+                 self.interface_index = Some(pktinfo.ipi_ifindex as u32);
+             }
+-            #[cfg(any(bsd, apple))]
++            #[cfg(any(bsd, apple, target_os = "aix"))]
+             (libc::IPPROTO_IP, libc::IP_RECVDSTADDR) => {
+                 let in_addr = unsafe { cmsg.decode::<libc::in_addr>() };
+                 self.dst_ip = Some(IpAddr::V4(Ipv4Addr::from(in_addr.s_addr.to_ne_bytes())));
+-- 
+2.51.2
+

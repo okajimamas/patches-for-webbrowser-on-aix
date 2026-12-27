@@ -1,0 +1,33 @@
+From d106ec8d80c5483da15dfdd4e56832f5d08daf46 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] Include sys/syscall.h only where system calls are used
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ rand_util_posix.cc | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/rand_util_posix.cc b/rand_util_posix.cc
+index d1de8a0..5c69ed4 100644
+--- a/rand_util_posix.cc
++++ b/rand_util_posix.cc
+@@ -8,7 +8,6 @@
+ #include <fcntl.h>
+ #include <stddef.h>
+ #include <stdint.h>
+-#include <sys/syscall.h>
+ #include <sys/utsname.h>
+ #include <unistd.h>
+ 
+@@ -25,6 +24,10 @@
+ #include "build/build_config.h"
+ #include "third_party/boringssl/src/include/openssl/rand.h"
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
++#include <sys/syscall.h>
++#endif
++
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include "third_party/lss/linux_syscall_support.h"
+ #elif BUILDFLAG(IS_MAC)

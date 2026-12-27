@@ -1,0 +1,52 @@
+From ffab3ea7322211ad47054b8c3a6eb93f31691d5f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 04:55:59 -0600
+Subject: [PATCH] Keep the picture of a canvas buffer on big-endian
+ machines
+
+On big-endian machines DrawTargetCairo::Init() draws into a copy of the buffer
+and writes the copy back later. It didn't load the buffer into the copy if
+aUninitialized was set, and BufferTextureData::BorrowDrawTarget() always sets
+it. So a 2D canvas lost its picture when it was drawn to, or read, in a later
+task than the one that painted it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/2d/DrawTargetCairo.cpp | 20 +++++++++++---------
+ 1 file changed, 11 insertions(+), 9 deletions(-)
+
+diff --git a/gfx/2d/DrawTargetCairo.cpp b/gfx/2d/DrawTargetCairo.cpp
+index 3d274c858a..091973a6f4 100644
+--- a/gfx/2d/DrawTargetCairo.cpp
++++ b/gfx/2d/DrawTargetCairo.cpp
+@@ -2229,16 +2229,18 @@ bool DrawTargetCairo::Init(unsigned char* aData, const IntSize& aSize,
+       return false;
+     }
+ 
+-    if (!aUninitialized) {
+-      unsigned char* surfData = cairo_image_surface_get_data(surf);
+-      int32_t surfStride = cairo_image_surface_get_stride(surf);
+-      if (!SwizzleData(aData, aStride, aFormat, surfData, surfStride,
+-                       cairoFormat, aSize)) {
+-        cairo_surface_destroy(surf);
+-        return false;
+-      }
+-      cairo_surface_mark_dirty(surf);
++    // Load the data even if aUninitialized is set. Callers such as
++    // BufferTextureData::BorrowDrawTarget() always set it, also for a buffer
++    // that has a picture. FlushExternalData() writes the whole surface back, so
++    // that picture would be lost.
++    unsigned char* surfData = cairo_image_surface_get_data(surf);
++    int32_t surfStride = cairo_image_surface_get_stride(surf);
++    if (!SwizzleData(aData, aStride, aFormat, surfData, surfStride, cairoFormat,
++                     aSize)) {
++      cairo_surface_destroy(surf);
++      return false;
+     }
++    cairo_surface_mark_dirty(surf);
+ 
+     mExternalData = aData;
+     mExternalDataStride = aStride;
+-- 
+2.51.2
+

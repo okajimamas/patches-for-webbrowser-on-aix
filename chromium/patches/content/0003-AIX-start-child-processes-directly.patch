@@ -1,0 +1,222 @@
+From 75877e8632eb7a1cd29b2a0b2d18e38a35dc5b49 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:48:23 -0600
+Subject: [PATCH] AIX: start child processes directly
+
+There is no zygote and no sandbox on AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/BUILD.gn                              |   4 +
+ browser/child_process_launcher_helper_aix.cc  | 129 ++++++++++++++++++
+ public/common/zygote/features.gni             |   2 +-
+ renderer/BUILD.gn                             |   4 +
+ .../renderer_main_platform_delegate_aix.cc    |  23 ++++
+ 5 files changed, 161 insertions(+), 1 deletion(-)
+ create mode 100644 browser/child_process_launcher_helper_aix.cc
+ create mode 100644 renderer/renderer_main_platform_delegate_aix.cc
+
+diff --git a/browser/BUILD.gn b/browser/BUILD.gn
+index 2f57856..d2fd1a8 100644
+--- a/browser/BUILD.gn
++++ b/browser/BUILD.gn
+@@ -2610,6 +2610,10 @@ source_set("browser") {
+     ]
+   }
+ 
++  if (current_os == "aix") {
++    sources += [ "child_process_launcher_helper_aix.cc" ]
++  }
++
+   if (is_linux || is_chromeos) {
+     sources -=
+         [ "file_system_access/file_path_watcher/file_path_watcher_stub.cc" ]
+diff --git a/browser/child_process_launcher_helper_aix.cc b/browser/child_process_launcher_helper_aix.cc
+new file mode 100644
+index 0000000..4774c5b
+--- /dev/null
++++ b/browser/child_process_launcher_helper_aix.cc
+@@ -0,0 +1,129 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "content/browser/child_process_launcher_helper.h"
++
++#include "base/command_line.h"
++#include "base/path_service.h"
++#include "base/posix/global_descriptors.h"
++#include "base/trace_event/trace_event.h"
++#include "content/browser/child_process_launcher.h"
++#include "content/browser/child_process_launcher_helper_posix.h"
++#include "content/public/browser/child_process_launcher_utils.h"
++#include "content/public/browser/sandboxed_process_launcher_delegate.h"
++#include "content/public/common/content_switches.h"
++#include "content/public/common/result_codes.h"
++
++// AIX has neither a zygote nor a sandbox: children are started directly.
++
++namespace content {
++namespace internal {
++
++std::optional<mojo::NamedPlatformChannel>
++ChildProcessLauncherHelper::CreateNamedPlatformChannelOnLauncherThread() {
++  DCHECK(CurrentlyOnProcessLauncherTaskRunner());
++  return std::nullopt;
++}
++
++void ChildProcessLauncherHelper::BeforeLaunchOnClientThread() {
++  DCHECK(client_task_runner_->RunsTasksInCurrentSequence());
++}
++
++std::unique_ptr<FileMappedForLaunch>
++ChildProcessLauncherHelper::GetFilesToMap() {
++  DCHECK(CurrentlyOnProcessLauncherTaskRunner());
++  return CreateDefaultPosixFilesToMap(
++      child_process_id(), mojo_channel_->remote_endpoint(),
++      file_data_->files_to_preload, GetProcessType(), command_line());
++}
++
++bool ChildProcessLauncherHelper::IsUsingLaunchOptions() {
++  return true;
++}
++
++bool ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread(
++    PosixFileDescriptorInfo& files_to_register,
++    base::LaunchOptions* options) {
++  options->fds_to_remap = files_to_register.GetMappingWithIDAdjustment(
++      base::GlobalDescriptors::kBaseDescriptor);
++  options->environment = delegate_->GetEnvironment();
++  return true;
++}
++
++ChildProcessLauncherHelper::Process
++ChildProcessLauncherHelper::LaunchProcessOnLauncherThread(
++    const base::LaunchOptions* options,
++    std::unique_ptr<FileMappedForLaunch> files_to_register,
++    bool* is_synchronous_launch,
++    int* launch_result) {
++  *is_synchronous_launch = true;
++  Process process;
++  process.process = base::LaunchProcess(*command_line(), *options);
++  *launch_result = process.process.IsValid() ? LAUNCH_RESULT_SUCCESS
++                                             : LAUNCH_RESULT_FAILURE;
++  return process;
++}
++
++void ChildProcessLauncherHelper::AfterLaunchOnLauncherThread(
++    const ChildProcessLauncherHelper::Process& process,
++    const base::LaunchOptions* options) {
++  // Reset any FDs still held open.
++  file_data_.reset();
++}
++
++ChildProcessTerminationInfo ChildProcessLauncherHelper::GetTerminationInfo(
++    const ChildProcessLauncherHelper::Process& process,
++    bool known_dead) {
++  ChildProcessTerminationInfo info;
++  if (known_dead) {
++    info.status = base::GetKnownDeadTerminationStatus(process.process.Handle(),
++                                                      &info.exit_code);
++  } else {
++    info.status =
++        base::GetTerminationStatus(process.process.Handle(), &info.exit_code);
++  }
++  return info;
++}
++
++// static
++bool ChildProcessLauncherHelper::TerminateProcess(const base::Process& process,
++                                                  int exit_code) {
++  // TODO(crbug.com/40565504): Determine whether we should also call
++  // EnsureProcessTerminated() to make sure of process-exit, and reap it.
++  return process.Terminate(exit_code, false);
++}
++
++// static
++void ChildProcessLauncherHelper::ForceNormalProcessTerminationSync(
++    ChildProcessLauncherHelper::Process process) {
++  TRACE_EVENT0("chromeos",
++               "ChildProcessLauncherHelper::ForceNormalProcessTerminationSync");
++  DCHECK(CurrentlyOnProcessLauncherTaskRunner());
++  process.process.Terminate(RESULT_CODE_NORMAL_EXIT, false);
++  // On POSIX, we must additionally reap the child.
++  base::EnsureProcessTerminated(std::move(process.process));
++}
++
++void ChildProcessLauncherHelper::SetProcessPriorityOnLauncherThread(
++    base::Process process,
++    base::Process::Priority priority) {
++  DCHECK(CurrentlyOnProcessLauncherTaskRunner());
++  if (process.CanSetPriority()) {
++    process.SetPriority(priority);
++  }
++}
++
++base::File OpenFileToShare(const base::FilePath& path,
++                           base::MemoryMappedFile::Region* region) {
++  base::FilePath exe_dir;
++  bool result = base::PathService::Get(base::BasePathKey::DIR_EXE, &exe_dir);
++  DCHECK(result);
++  base::File file(exe_dir.Append(path),
++                  base::File::FLAG_OPEN | base::File::FLAG_READ);
++  *region = base::MemoryMappedFile::Region::kWholeFile;
++  return file;
++}
++
++}  // namespace internal
++}  // namespace content
+diff --git a/public/common/zygote/features.gni b/public/common/zygote/features.gni
+index 5f8775d..d3cf465 100644
+--- a/public/common/zygote/features.gni
++++ b/public/common/zygote/features.gni
+@@ -2,4 +2,4 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
+-use_zygote = is_posix && !is_android && !is_apple
++use_zygote = is_posix && !is_android && !is_apple && current_os != "aix"
+diff --git a/renderer/BUILD.gn b/renderer/BUILD.gn
+index 8445214..2ddf420 100644
+--- a/renderer/BUILD.gn
++++ b/renderer/BUILD.gn
+@@ -195,6 +195,10 @@ target(link_target_type, "renderer") {
+     sources += [ "renderer_main_platform_delegate_linux.cc" ]
+   }
+ 
++  if (current_os == "aix") {
++    sources += [ "renderer_main_platform_delegate_aix.cc" ]
++  }
++
+   if (is_mac) {
+     sources += [
+       "renderer_main_platform_delegate_mac.mm",
+diff --git a/renderer/renderer_main_platform_delegate_aix.cc b/renderer/renderer_main_platform_delegate_aix.cc
+new file mode 100644
+index 0000000..5b323a6
+--- /dev/null
++++ b/renderer/renderer_main_platform_delegate_aix.cc
+@@ -0,0 +1,23 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "content/renderer/renderer_main_platform_delegate.h"
++
++namespace content {
++
++RendererMainPlatformDelegate::RendererMainPlatformDelegate(
++    const MainFunctionParams& parameters) {}
++
++RendererMainPlatformDelegate::~RendererMainPlatformDelegate() = default;
++
++void RendererMainPlatformDelegate::PlatformInitialize() {}
++
++void RendererMainPlatformDelegate::PlatformUninitialize() {}
++
++bool RendererMainPlatformDelegate::EnableSandbox() {
++  // There is no sandbox for AIX.
++  return true;
++}
++
++}  // namespace content

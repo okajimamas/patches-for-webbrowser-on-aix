@@ -1,0 +1,28 @@
+From c1618f603ad41c26adee63f05072caa82a5e47cc Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:12:29 -0600
+Subject: [PATCH] AIX: catch use-after-move of raw_ref without PartitionAlloc
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/partition_alloc/pointers/raw_ptr.h                  | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h
+index 1e862f2..55d79cd 100644
+--- a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h
++++ b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h
+@@ -50,7 +50,13 @@
+ #else   // PA_BUILDFLAG(USE_PARTITION_ALLOC)
+ // Without PartitionAlloc, there's no `PA_BASE_D?CHECK()` implementation
+ // available.
++#if PA_BUILDFLAG(IS_AIX)
++// Null pointers can be read on AIX, so use-after-move has to be caught here.
++#define PA_RAW_PTR_CHECK(condition) \
++  ((condition) ? static_cast<void>(0) : __builtin_trap())
++#else
+ #define PA_RAW_PTR_CHECK(condition)
++#endif  // PA_BUILDFLAG(IS_AIX)
+ #endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC)
+ 
+ #if PA_BUILDFLAG(USE_RAW_PTR_BACKUP_REF_IMPL)

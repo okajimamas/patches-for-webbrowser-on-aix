@@ -1,0 +1,112 @@
+From 148119c33d5907ec78b9c2be185af267f322bcb0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:36:40 -0600
+Subject: [PATCH] SkPixmap: fill with a color and read 16-bit and float colors
+ on big endian
+
+erase() took the pixel from the wrong end of a 64-bit number, so filling wrote zeros in all formats of up to four bytes. getColor() returned the bytes of float colors in reverse order. getColor() also passed the channels of SRGBA_8888 in the wrong order, on all machines.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/SkPixmap.cpp | 40 +++++++++++++++++++++-------------------
+ 1 file changed, 21 insertions(+), 19 deletions(-)
+
+diff --git a/src/core/SkPixmap.cpp b/src/core/SkPixmap.cpp
+index d8bedd7..2a75d30 100644
+--- a/src/core/SkPixmap.cpp
++++ b/src/core/SkPixmap.cpp
+@@ -282,7 +282,7 @@ SkColor SkPixmap::getColor(int x, int y) const {
+             g *= 255.0f;
+             b *= 255.0f;
+             a *= 255.0f;
+-            return SkColorSetARGB(r, g, b, a);
++            return SkColorSetARGB(a, r, g, b);
+         }
+         case kARGB_8888_SkColorType: {
+             uint32_t value = *this->addr32(x, y);
+@@ -352,11 +352,11 @@ SkColor SkPixmap::getColor(int x, int y) const {
+                                   ((value >> 38) & 0x3ff) * (1/1023.0f));
+         }
+         case kR16G16B16A16_unorm_SkColorType: {
+-            uint64_t value = *this->addr64(x, y);
+-            float r = ((value >>  0) & 0xffff) * (1/65535.0f),
+-                  g = ((value >> 16) & 0xffff) * (1/65535.0f),
+-                  b = ((value >> 32) & 0xffff) * (1/65535.0f),
+-                  a = ((value >> 48) & 0xffff) * (1/65535.0f);
++            auto rgba = reinterpret_cast<const uint16_t*>(this->addr64(x, y));
++            float r = rgba[0] * (1/65535.0f),
++                  g = rgba[1] * (1/65535.0f),
++                  b = rgba[2] * (1/65535.0f),
++                  a = rgba[3] * (1/65535.0f);
+             if (a != 0 && needsUnpremul) {
+                 r *= (1.0f/a);
+                 g *= (1.0f/a);
+@@ -366,15 +366,14 @@ SkColor SkPixmap::getColor(int x, int y) const {
+             g *= 255.0f;
+             b *= 255.0f;
+             a *= 255.0f;
+-            return SkColorSetARGB(r, g, b, a);
++            return SkColorSetARGB(a, r, g, b);
+         }
+         case kRGB_F16F16F16x_SkColorType: {
+             const uint64_t* addr =
+                 (const uint64_t*)fPixels + y * (fRowBytes >> 3) + x;
+             skvx::float4 p4 = from_half(skvx::half4::Load(addr));
+             p4[3] = 1.0f;
+-            // p4 is RGBA, but we want BGRA, so we need to swap next
+-            return Sk4f_toL32(swizzle_rb(p4));
++            return SkColor4f{p4[0], p4[1], p4[2], p4[3]}.toSkColor();
+         }
+         case kRGBA_F16Norm_SkColorType:
+         case kRGBA_F16_SkColorType: {
+@@ -385,8 +384,7 @@ SkColor SkPixmap::getColor(int x, int y) const {
+                 float inva = 1 / p4[3];
+                 p4 = p4 * skvx::float4(inva, inva, inva, 1);
+             }
+-            // p4 is RGBA, but we want BGRA, so we need to swap next
+-            return Sk4f_toL32(swizzle_rb(p4));
++            return SkColor4f{p4[0], p4[1], p4[2], p4[3]}.toSkColor();
+         }
+         case kRGBA_F32_SkColorType: {
+             const float* rgba =
+@@ -397,8 +395,7 @@ SkColor SkPixmap::getColor(int x, int y) const {
+                 float inva = 1 / p4[3];
+                 p4 = p4 * skvx::float4(inva, inva, inva, 1);
+             }
+-            // p4 is RGBA, but we want BGRA, so we need to swap next
+-            return Sk4f_toL32(swizzle_rb(p4));
++            return SkColor4f{p4[0], p4[1], p4[2], p4[3]}.toSkColor();
+         }
+         case kUnknown_SkColorType:
+             break;
+@@ -561,12 +558,11 @@ SkColor4f SkPixmap::getColor4f(int x, int y) const {
+                              ((value >> 54) & 0x3ff) * (1/1023.0f)};
+         }
+         case kR16G16B16A16_unorm_SkColorType: {
+-            uint64_t value = *this->addr64(x, y);
+-
+-            float r = ((value >>  0) & 0xffff) * (1 / 65535.0f),
+-                  g = ((value >> 16) & 0xffff) * (1 / 65535.0f),
+-                  b = ((value >> 32) & 0xffff) * (1 / 65535.0f),
+-                  a = ((value >> 48) & 0xffff) * (1 / 65535.0f);
++            auto rgba = reinterpret_cast<const uint16_t*>(this->addr64(x, y));
++            float r = rgba[0] * (1 / 65535.0f),
++                  g = rgba[1] * (1 / 65535.0f),
++                  b = rgba[2] * (1 / 65535.0f),
++                  a = rgba[3] * (1 / 65535.0f);
+             if (a != 0 && needsUnpremul) {
+                 r *= (1.0f / a);
+                 g *= (1.0f / a);
+@@ -825,6 +821,12 @@ bool SkPixmap::erase(const SkColor4f& color, const SkIRect* subset) const {
+             SK_OPTS_NS::memsetT(addr, dstColor, clip.width());
+         }
+     } else {
++#if defined(SK_CPU_BENDIAN)
++        // The pixel is in the first bytes, which are the high ones here.
++        if (dst.bytesPerPixel() < 8) {
++            dstPixel[0] >>= 64 - 8 * dst.bytesPerPixel();
++        }
++#endif
+         using MemSet = void(*)(void*, uint64_t c, int count);
+         const MemSet procs[] = {
+             [](void* addr, uint64_t c, int count) {

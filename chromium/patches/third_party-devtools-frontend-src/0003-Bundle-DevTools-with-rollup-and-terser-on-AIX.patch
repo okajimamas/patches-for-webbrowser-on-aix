@@ -1,0 +1,68 @@
+From 7690b0fc8ea02f3f444c3dde3ece5996e45c45ed Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 09:15:56 -0600
+Subject: [PATCH] Bundle DevTools with rollup and terser on AIX
+
+There is no esbuild binary for AIX. The inputs are plain JavaScript modules already, so the WebAssembly build of rollup and terser do the same job there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ scripts/build/esbuild.js | 45 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 45 insertions(+)
+
+diff --git a/scripts/build/esbuild.js b/scripts/build/esbuild.js
+index 970613f0..d529e95f 100644
+--- a/scripts/build/esbuild.js
++++ b/scripts/build/esbuild.js
+@@ -11,6 +11,51 @@ import {devtoolsRootPath} from '../devtools_paths.js';
+ 
+ import {esbuildPlugin} from './devtools_plugin.js';
+ 
++// There is no esbuild binary for AIX. The inputs are plain JavaScript modules
++// already, so rollup (WebAssembly) and terser do the same job there.
++if (os.type() === 'AIX') {
++  const [entry, out, ...flags] = process.argv.slice(2);
++  const modules = path.join(devtoolsRootPath(), '..', '..', 'node', 'node_modules');
++  const {rollup} = (await import(path.join(modules, '@rollup', 'wasm-node', 'dist', 'rollup.js'))).default;
++  const {minify: terser} = await import(path.join(modules, 'terser', 'main.js'));
++  const {writeFile} = await import('node:fs/promises');
++  const resolve = esbuildPlugin(path.dirname(out));
++  try {
++    const bundle = await rollup({
++      input: path.resolve(entry),
++      plugins: [{
++        name: 'devtools-plugin',
++        async resolveId(source, importer) {
++          if (!importer) {
++            return null;
++          }
++          const result = await resolve({path: source, importer, resolveDir: path.dirname(importer), kind: 'import-statement'});
++          if (!result) {
++            return null;
++          }
++          return result.external ? {id: result.path, external: true} : result.path;
++        },
++      }],
++      makeAbsoluteExternalsRelative: false,
++      onwarn(warning) {
++        if (warning.code === 'UNRESOLVED_IMPORT' || warning.code === 'MISSING_EXPORT') {
++          throw new Error(warning.message);
++        }
++      },
++    });
++    const {output} = await bundle.generate({format: 'esm', inlineDynamicImports: true});
++    let code = output[0].code;
++    if (flags.includes('--minify')) {
++      code = (await terser(code, {module: true, format: {ascii_only: true}})).code;
++    }
++    await writeFile(out, code + '\n');
++  } catch (err) {
++    console.error('Failed to bundle:', err);
++    process.exit(1);
++  }
++  process.exit(0);
++}
++
+ // esbuild module uses binary in this path.
+ const binaryName = os.type() === 'Windows_NT' ? 'esbuild.exe' : 'esbuild';
+ process.env.ESBUILD_BINARY_PATH = path.join(

@@ -1,0 +1,79 @@
+From 0bf97e0e97d1dfc1737a3602aabee60d64c88f93 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:24 -0600
+Subject: [PATCH] AIX: X11 clipboard and drag and drop without the D-Bus file
+ portal
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/x/selection_utils.cc               | 4 ++--
+ base/x/x11_drag_context.cc              | 4 ++--
+ base/x/x11_os_exchange_data_provider.cc | 4 ++--
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/base/x/selection_utils.cc b/base/x/selection_utils.cc
+index 6075d07..43852ea 100644
+--- a/base/x/selection_utils.cc
++++ b/base/x/selection_utils.cc
+@@ -25,7 +25,7 @@
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/gfx/x/atom_cache.h"
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+ #include "components/dbus/xdg/file_transfer_portal.h"
+ #endif
+ 
+@@ -43,7 +43,7 @@ std::vector<x11::Atom> GetURLAtomsFrom() {
+ }
+ 
+ std::vector<x11::Atom> GetURIListAtomsFrom() {
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+   if (dbus_xdg::FileTransferPortal::IsAvailableSync()) {
+     return {x11::GetAtom(kMimeTypePortalFileTransfer),
+             x11::GetAtom(kMimeTypePortalFiles), x11::GetAtom(kMimeTypeUriList)};
+diff --git a/base/x/x11_drag_context.cc b/base/x/x11_drag_context.cc
+index fc0e10d..d5fa4cf 100644
+--- a/base/x/x11_drag_context.cc
++++ b/base/x/x11_drag_context.cc
+@@ -15,7 +15,7 @@
+ #include "ui/gfx/x/connection.h"
+ #include "ui/gfx/x/xproto.h"
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/clipboard/clipboard_util_linux.h"
+ #include "ui/base/x/selection_utils.h"
+@@ -150,7 +150,7 @@ void XDragContext::OnSelectionNotify(const x11::SelectionNotifyEvent& event) {
+     scoped_refptr<base::RefCountedMemory> data;
+     x11::Atom type = x11::Atom::None;
+     if (GetRawBytesOfProperty(local_window_, property, &data, &type)) {
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+       // If the source provided a portal key, retrieve the files now.
+       if (target == x11::GetAtom(kMimeTypePortalFileTransfer) ||
+           target == x11::GetAtom(kMimeTypePortalFiles)) {
+diff --git a/base/x/x11_os_exchange_data_provider.cc b/base/x/x11_os_exchange_data_provider.cc
+index 14875ba..33a6971 100644
+--- a/base/x/x11_os_exchange_data_provider.cc
++++ b/base/x/x11_os_exchange_data_provider.cc
+@@ -28,7 +28,7 @@
+ #include "ui/gfx/x/atom_cache.h"
+ #include "ui/gfx/x/connection.h"
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+ #include "ui/base/clipboard/clipboard_util_linux.h"
+ #endif
+ 
+@@ -217,7 +217,7 @@ void XOSExchangeDataProvider::SetFilenames(
+           base::JoinString(paths, "\n")));
+   format_map_.Insert(x11::GetAtom(kMimeTypeUriList), mem);
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+   // Synchronously register files to get the key. This blocks the UI thread
+   // briefly but ensures the key is ready for the data offer.
+   std::string key = ui::clipboard_util::RegisterFilesWithPortal(filenames);

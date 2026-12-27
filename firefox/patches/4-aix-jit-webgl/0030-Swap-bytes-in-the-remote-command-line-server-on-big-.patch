@@ -1,0 +1,31 @@
+From c6cf41e013e5eda3f96961659d95e49af31fd4c6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 23:20:23 -0600
+Subject: [PATCH] Swap bytes in the remote command line server on
+ big-endian
+
+nsUnixRemoteServer.h tests IS_BIG_ENDIAN, but nothing it includes defines it,
+so the server read the little-endian numbers of the client without swapping
+them. Every URL or file handed to a running Firefox was refused with
+"500 command not parseable". Include prtypes.h, which defines the macro.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ toolkit/components/remote/nsUnixRemoteServer.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/toolkit/components/remote/nsUnixRemoteServer.h b/toolkit/components/remote/nsUnixRemoteServer.h
+index 302321d79f..4aea6b15c0 100644
+--- a/toolkit/components/remote/nsUnixRemoteServer.h
++++ b/toolkit/components/remote/nsUnixRemoteServer.h
+@@ -7,6 +7,7 @@
+ 
+ #include "nsStringFwd.h"
+ #include "mozilla/Span.h"
++#include "prtypes.h"  // for IS_BIG_ENDIAN
+ 
+ #ifdef IS_BIG_ENDIAN
+ #  define TO_LITTLE_ENDIAN32(x)                               \
+-- 
+2.51.2
+

@@ -1,0 +1,81 @@
+From 151cc6855a3216515e7e372882ad8243bd9ca8d1 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:23 -0600
+Subject: [PATCH] AIX: leave out memory figures, audio capture and process
+ options of Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ media_router/common/media_source.cc                             | 2 +-
+ metrics/motherboard.cc                                          | 2 +-
+ .../resource_attribution/memory_measurement_delegate.cc         | 2 +-
+ security_interstitials/content/utils.cc                         | 2 ++
+ viz/service/gl/gpu_service_impl.cc                              | 2 +-
+ 5 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/media_router/common/media_source.cc b/media_router/common/media_source.cc
+index 395704a6..38e599d1 100644
+--- a/media_router/common/media_source.cc
++++ b/media_router/common/media_source.cc
+@@ -62,7 +62,7 @@ bool IsSystemAudioCaptureSupported() {
+ #if BUILDFLAG(IS_MAC)
+   return media::IsMacSckSystemLoopbackCaptureSupported() ||
+          base::FeatureList::IsEnabled(media::kMacCatapLoopbackAudioForCast);
+-#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#elif BUILDFLAG(IS_LINUX)
+   return base::FeatureList::IsEnabled(media::kPulseaudioLoopbackForCast);
+ #else
+   return true;
+diff --git a/metrics/motherboard.cc b/metrics/motherboard.cc
+index 08143974..ebc17f09 100644
+--- a/metrics/motherboard.cc
++++ b/metrics/motherboard.cc
+@@ -174,7 +174,7 @@ MotherboardDetails ReadMotherboardDetails() {
+ #endif
+ }  // namespace
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
+ Motherboard::Motherboard() {
+   auto details = ReadMotherboardDetails();
+   manufacturer_ = std::move(details.manufacturer),
+diff --git a/performance_manager/resource_attribution/memory_measurement_delegate.cc b/performance_manager/resource_attribution/memory_measurement_delegate.cc
+index 12e77b16..896fb1ea 100644
+--- a/performance_manager/resource_attribution/memory_measurement_delegate.cc
++++ b/performance_manager/resource_attribution/memory_measurement_delegate.cc
+@@ -100,7 +100,7 @@ void MemoryMeasurementDelegateImpl::OnMemorySummary(
+                 base::KiBU(process_dump.os_dump().resident_set_kb),
+             .private_footprint =
+                 base::KiBU(process_dump.os_dump().private_footprint_kb),
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+             // `private_footprint_swap_kb` is only defined on these platforms
+             .private_swap =
+                 base::KiBU(process_dump.os_dump().private_footprint_swap_kb),
+diff --git a/security_interstitials/content/utils.cc b/security_interstitials/content/utils.cc
+index 047b3b2c..fcdd5eef 100644
+--- a/security_interstitials/content/utils.cc
++++ b/security_interstitials/content/utils.cc
+@@ -74,7 +74,9 @@ void LaunchDateAndTimeSettings() {
+ 
+   base::LaunchOptions options;
+   options.wait = false;
++#if !BUILDFLAG(IS_AIX)
+   options.allow_new_privs = true;
++#endif
+   base::LaunchProcess(command, options);
+ 
+ #elif BUILDFLAG(IS_MAC)
+diff --git a/viz/service/gl/gpu_service_impl.cc b/viz/service/gl/gpu_service_impl.cc
+index 095b2769..9289b834 100644
+--- a/viz/service/gl/gpu_service_impl.cc
++++ b/viz/service/gl/gpu_service_impl.cc
+@@ -466,7 +466,7 @@ void GpuServiceImpl::InitializeWithHostInternal(
+ 
+   mojo::Remote<mojom::GpuHost> gpu_host(std::move(pending_gpu_host));
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+   gpu_extra_info_.is_gmb_nv12_supported = IsGMBNV12Supported();
+ #endif
+ 

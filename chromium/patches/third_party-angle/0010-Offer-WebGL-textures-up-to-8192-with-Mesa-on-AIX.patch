@@ -1,0 +1,33 @@
+From 1e2938fcf6743718d87106691350c42f8bfe0c98 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 01:54:53 -0600
+Subject: [PATCH] Offer WebGL textures up to 8192 with Mesa on AIX
+
+llvmpipe reports 16384, but refuses textures of more than 2 GB, such as a cube map of that size. ANGLE then loses the context.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/libANGLE/renderer/gl/renderergl_utils.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/libANGLE/renderer/gl/renderergl_utils.cpp b/src/libANGLE/renderer/gl/renderergl_utils.cpp
+index d2498a4..ce9ebe4 100644
+--- a/src/libANGLE/renderer/gl/renderergl_utils.cpp
++++ b/src/libANGLE/renderer/gl/renderergl_utils.cpp
+@@ -2409,7 +2409,15 @@ void InitializeFeatures(const FunctionsGL *functions, angle::FeaturesGL *feature
+         isIntel && IsLinux() && GetLinuxOSVersion() < OSVersion(5, 0, 0);
+     ANGLE_FEATURE_CONDITION(features, limitWebglMaxTextureSizeTo4096,
+                             isAndroidLessThan14 || isIntelLinuxLessThanKernelVersion5);
+-    ANGLE_FEATURE_CONDITION(features, limitWebglMaxTextureSizeTo8192, isAndroidAtLeast14);
++    // Mesa's llvmpipe reports 16384, but refuses textures that take more than 2 GB, such as a cube map
++    // of that size. The context is lost then.
++#if defined(_AIX)
++    const bool isMesaOnAix = isMesa;
++#else
++    const bool isMesaOnAix = false;
++#endif
++    ANGLE_FEATURE_CONDITION(features, limitWebglMaxTextureSizeTo8192,
++                            isAndroidAtLeast14 || isMesaOnAix);
+     // On Apple switchable graphics, GL_MAX_SAMPLES may differ between the GPUs.
+     // 4 is a lowest common denominator that is always supported.
+     ANGLE_FEATURE_CONDITION(features, limitMaxMSAASamplesTo4,

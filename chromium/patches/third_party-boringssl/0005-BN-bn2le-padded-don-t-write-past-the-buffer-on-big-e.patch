@@ -1,0 +1,25 @@
+From f36d08a7cf4bd39d48c0d81f857557ab720671c5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:48:02 -0600
+Subject: [PATCH] BN_bn2le_padded: don't write past the buffer on big-endian
+
+The output has no padding to whole words, so only the input index may be reversed within a word.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/crypto/fipsmodule/bn/bytes.cc.inc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/crypto/fipsmodule/bn/bytes.cc.inc b/src/crypto/fipsmodule/bn/bytes.cc.inc
+index 4713b6a..0c51414 100644
+--- a/src/crypto/fipsmodule/bn/bytes.cc.inc
++++ b/src/crypto/fipsmodule/bn/bytes.cc.inc
+@@ -199,7 +199,7 @@ int BN_bn2le_padded(uint8_t *out, size_t len, const BIGNUM *in) {
+ 
+ #ifdef OPENSSL_BIGENDIAN
+   for (size_t i = 0; i < num_bytes; i++)
+-    out[i ^ (BN_BYTES-1)] = bytes[i];
++    out[i] = bytes[i ^ (BN_BYTES-1)];
+ #else
+   OPENSSL_memcpy(out, bytes, num_bytes);
+ #endif

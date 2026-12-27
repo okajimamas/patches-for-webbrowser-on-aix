@@ -1,0 +1,22 @@
+From c355ad109a98122fc54c17133c1870c6d1f38a03 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:40:00 -0600
+Subject: [PATCH] AIX: include the header with the packing macro
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/tracing/service/trace_buffer_v1.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/tracing/service/trace_buffer_v1.h b/src/tracing/service/trace_buffer_v1.h
+index 1e536b9b..ddca99f2 100644
+--- a/src/tracing/service/trace_buffer_v1.h
++++ b/src/tracing/service/trace_buffer_v1.h
+@@ -30,6 +30,7 @@
+ #include "perfetto/ext/base/thread_annotations.h"
+ #include "perfetto/ext/base/utils.h"
+ #include "perfetto/ext/tracing/core/basic_types.h"
++#include "perfetto/ext/tracing/core/shared_memory_abi.h"
+ #include "perfetto/ext/tracing/core/client_identity.h"
+ #include "perfetto/ext/tracing/core/slice.h"
+ #include "perfetto/ext/tracing/core/trace_stats.h"

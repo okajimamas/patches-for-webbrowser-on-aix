@@ -1,0 +1,29 @@
+From ba67edebfb71bbd19563dafe596e2e38fce51bfc Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:05:02 -0600
+Subject: [PATCH] AIX: set close-on-exec in OpenFile()
+
+AIX accepts the mode character for it but ignores it, so that the files were inherited by child processes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ files/file_util_posix.cc | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/files/file_util_posix.cc b/files/file_util_posix.cc
+index 7f7ae01..ce20e66 100644
+--- a/files/file_util_posix.cc
++++ b/files/file_util_posix.cc
+@@ -1087,6 +1087,12 @@ FILE* OpenFile(const FilePath& filename, base::cstring_view mode) {
+   if (result) {
+     SetCloseOnExec(fileno(result));
+   }
++#endif
++#if BUILDFLAG(IS_AIX)
++  // AIX ignores the 'e' in the mode, so close-on-exec has to be set separately.
++  if (result) {
++    SetCloseOnExec(fileno(result));
++  }
+ #endif
+   return result;
+ }

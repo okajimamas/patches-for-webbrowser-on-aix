@@ -1,0 +1,65 @@
+From 6bdf656b34b0dd57dd01d1cacae4ddd80b8673f1 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 21:06:11 -0600
+Subject: [PATCH] Keep the byte order of libyuv output where the host
+ order is BGRA
+
+AVIF images, VideoFrame and other YCbCr data were shown with wrong colours
+on AIX. The Solaris patches define A8R8G8B8_UINT32, and with it OS_RGBA, as
+B8G8R8A8 on big endian as well, but YCbCrUtils.cpp still swapped the libyuv
+output to A, R, G, B on every big-endian system. Decide by the definition in
+Types.h instead.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/ycbcr/YCbCrUtils.cpp | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/gfx/ycbcr/YCbCrUtils.cpp b/gfx/ycbcr/YCbCrUtils.cpp
+index 22bffc18ba..50944fe0fc 100644
+--- a/gfx/ycbcr/YCbCrUtils.cpp
++++ b/gfx/ycbcr/YCbCrUtils.cpp
+@@ -78,6 +78,13 @@ GetYCbCrToRGBDestFormatAndSize(const layers::PlanarYCbCrData& aData,
+   }
+ }
+ 
++// libyuv writes the bytes B, G, R, A in this order on every platform, so the
++// result already is B8G8R8A8 (or B8G8R8X8). It must only be swapped where the
++// host order formats of the graphics code are A8R8G8B8 and X8R8G8B8. Types.h
++// decides that, and it can choose B8G8R8A8 on big endian too.
++static constexpr bool kSwizzleBGRXToHostOrder =
++    SurfaceFormat::OS_RGBX == SurfaceFormat::X8R8G8B8;
++
+ static inline void
+ ConvertYCbCr16to8Line(uint8_t* aDst,
+                       int aStride,
+@@ -316,7 +323,7 @@ nsresult ConvertYCbCrToRGB(const layers::PlanarYCbCrData& aData,
+     return result;
+   }
+ 
+-  if constexpr (std::endian::native == std::endian::big) {
++  if constexpr (kSwizzleBGRXToHostOrder) {
+     // libyuv makes endian-correct result, which needs to be swapped to BGRX
+     if (aDestFormat != SurfaceFormat::R5G6B5_UINT16) {
+       if (!gfx::SwizzleData(aDestBuffer, aStride, gfx::SurfaceFormat::X8R8G8B8,
+@@ -400,7 +407,7 @@ nsresult ConvertYCbCrToRGB32(const layers::PlanarYCbCrData& aData,
+     }
+   }
+ 
+-  if constexpr (std::endian::native == std::endian::big) {
++  if constexpr (kSwizzleBGRXToHostOrder) {
+     // libyuv makes endian-correct result, which needs to be reversed to BGR* or
+     // RGB*.
+     if (!gfx::SwizzleData(aDestBuffer, aStride, gfx::SurfaceFormat::X8R8G8B8,
+@@ -423,7 +430,7 @@ nsresult ConvertI420AlphaToARGB(const uint8_t* aSrcY, const uint8_t* aSrcU,
+   if (NS_FAILED(result)) {
+     return result;
+   }
+-  if constexpr (std::endian::native == std::endian::big) {
++  if constexpr (kSwizzleBGRXToHostOrder) {
+     // libyuv makes endian-correct result, which needs to be swapped to BGRA
+     if (!gfx::SwizzleData(aDstARGB, aDstStrideARGB, gfx::SurfaceFormat::A8R8G8B8,
+                           aDstARGB, aDstStrideARGB, gfx::SurfaceFormat::B8G8R8A8,
+-- 
+2.51.2
+

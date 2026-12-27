@@ -1,0 +1,58 @@
+From f18b6c01f96ef8315113c636c85b2ff2c1dcfbed Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] Byte conversion tests for big-endian machines
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ numerics/byte_conversions_unittest.cc | 16 ----------------
+ 1 file changed, 16 deletions(-)
+
+diff --git a/numerics/byte_conversions_unittest.cc b/numerics/byte_conversions_unittest.cc
+index 6fbfec5..ff92300 100644
+--- a/numerics/byte_conversions_unittest.cc
++++ b/numerics/byte_conversions_unittest.cc
+@@ -117,7 +117,6 @@ TEST(NumericsTest, FromNativeEndian) {
+ #endif
+ 
+ TEST(NumericsTest, FromLittleEndian) {
+-  static_assert(std::endian::native == std::endian::little);
+   {
+     constexpr uint8_t bytes[] = {0x12u};
+     EXPECT_EQ(U8FromLittleEndian(bytes), 0x12u);
+@@ -198,11 +197,6 @@ TEST(NumericsTest, FromLittleEndian) {
+ }
+ 
+ TEST(NumericsTest, FromBigEndian) {
+-  // The implementation of FromNativeEndian and FromLittleEndian assumes the
+-  // native endian is little. If support of big endian is desired, compile-time
+-  // branches will need to be added to the implementation, and the test results
+-  // will differ there (they would match FromLittleEndian in this test).
+-  static_assert(std::endian::native == std::endian::little);
+   {
+     constexpr uint8_t bytes[] = {0x12u};
+     EXPECT_EQ(U8FromBigEndian(bytes), 0x12u);
+@@ -390,11 +384,6 @@ TEST(NumericsTest, ToNativeEndian) {
+ #endif
+ 
+ TEST(NumericsTest, ToLittleEndian) {
+-  // The implementation of ToNativeEndian and ToLittleEndian assumes the native
+-  // endian is little. If support of big endian is desired, compile-time
+-  // branches will need to be added to the implementation, and the test results
+-  // will differ there (they would match ToBigEndian in this test).
+-  static_assert(std::endian::native == std::endian::little);
+   {
+     constexpr std::array<uint8_t, 1u> bytes = {0x12u};
+     constexpr auto val = uint8_t{0x12u};
+@@ -484,11 +473,6 @@ TEST(NumericsTest, ToLittleEndian) {
+ }
+ 
+ TEST(NumericsTest, ToBigEndian) {
+-  // The implementation of ToBigEndian assumes the native endian is little. If
+-  // support of big endian is desired, compile-time branches will need to be
+-  // added to the implementation, and the test results will differ there (they
+-  // would match ToLittleEndian in this test).
+-  static_assert(std::endian::native == std::endian::little);
+   {
+     constexpr std::array<uint8_t, 1u> bytes = {0x12u};
+     constexpr auto val = uint8_t{0x12u};

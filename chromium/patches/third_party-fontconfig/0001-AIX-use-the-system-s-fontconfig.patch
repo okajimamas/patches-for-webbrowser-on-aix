@@ -1,0 +1,56 @@
+From 00ac499bd339cefe74d236ab7e226aa5ee83c39e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:46:41 -0600
+Subject: [PATCH] AIX: use the system's fontconfig
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn       | 14 ++++++++++++--
+ fontconfig.gni |  2 +-
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 58e3e4e..0687535 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -6,7 +6,7 @@ import("//build/rust/rust_bindgen.gni")
+ import("//build/rust/rust_static_library.gni")
+ import("//third_party/fontconfig/fontconfig.gni")
+ 
+-assert(is_linux || is_chromeos)
++assert(is_linux || is_chromeos || current_os == "aix")
+ 
+ if (use_bundled_fontconfig) {
+   rust_bindgen("fontconfig_h_bindgen") {
+@@ -166,7 +166,17 @@ if (use_bundled_fontconfig) {
+   }
+ } else {
+   config("fontconfig_config") {
+-    libs = [ "fontconfig" ]
++    if (current_os == "aix") {
++      # Last in the search order: other headers there are older or newer than
++      # those in the tree.
++      cflags = [
++        "-idirafter",
++        "/opt/freeware/include",
++      ]
++      libs = [ "/opt/freeware/lib/libfontconfig.a" ]
++    } else {
++      libs = [ "fontconfig" ]
++    }
+   }
+ 
+   group("fontconfig") {
+diff --git a/fontconfig.gni b/fontconfig.gni
+index 9688854..ab18da4 100644
+--- a/fontconfig.gni
++++ b/fontconfig.gni
+@@ -4,7 +4,7 @@
+ 
+ import("//build/config/chromeos/args.gni")
+ 
+-assert(is_linux || is_chromeos)
++assert(is_linux || is_chromeos || current_os == "aix")
+ 
+ declare_args() {
+   use_bundled_fontconfig = (is_linux || is_chromeos) && !is_chromeos_device

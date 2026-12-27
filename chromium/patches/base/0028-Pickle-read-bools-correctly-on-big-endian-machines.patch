@@ -1,0 +1,32 @@
+From bada270a453d92b6105307ff0843ac786f634ef7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:05:02 -0600
+Subject: [PATCH] Pickle: read bools correctly on big-endian machines
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pickle.cc | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/pickle.cc b/pickle.cc
+index 2044d73..9543ca6 100644
+--- a/pickle.cc
++++ b/pickle.cc
+@@ -111,11 +111,16 @@ inline const char* PickleIterator::GetReadPointerAndAdvance(
+ bool PickleIterator::ReadBool(bool* result) {
+   // Not all bit patterns are valid bools. Avoid undefined behavior by reading a
+   // type with no padding bits, then converting to bool.
++#if defined(ARCH_CPU_BIG_ENDIAN)
++  // WriteBool() writes an int, whose low byte isn't the first one here.
++  uint32_t v;
++#else
+   uint8_t v;
++#endif
+   if (!ReadBuiltinType(&v)) {
+     return false;
+   }
+-  *result = v != 0;
++  *result = static_cast<uint8_t>(v) != 0;
+   return true;
+ }
+ 

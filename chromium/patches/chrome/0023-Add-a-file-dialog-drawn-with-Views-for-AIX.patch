@@ -1,0 +1,1135 @@
+From 3299489fc7a6bcf3d391a290f2742b5c0674bc15 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:29 -0600
+Subject: [PATCH] Add a file dialog drawn with Views for AIX
+
+There is neither a toolkit nor a portal that could show one. It opens files and folders, asks before a file is replaced, and shows why a file can't be used.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/BUILD.gn                           |   7 +
+ ...me_browser_main_extra_parts_views_linux.cc |  11 +
+ browser/ui/views/select_file_dialog_views.cc  | 971 ++++++++++++++++++
+ browser/ui/views/select_file_dialog_views.h   |  81 ++
+ 4 files changed, 1070 insertions(+)
+ create mode 100644 browser/ui/views/select_file_dialog_views.cc
+ create mode 100644 browser/ui/views/select_file_dialog_views.h
+
+diff --git a/browser/ui/BUILD.gn b/browser/ui/BUILD.gn
+index f0eef5289..a6eaab03f 100644
+--- a/browser/ui/BUILD.gn
++++ b/browser/ui/BUILD.gn
+@@ -5010,6 +5010,13 @@ static_library("ui") {
+       ]
+     }
+ 
++    if (current_os == "aix") {
++      sources += [
++        "views/select_file_dialog_views.cc",
++        "views/select_file_dialog_views.h",
++      ]
++    }
++
+     if (use_aura && (is_linux || current_os == "aix")) {
+       # These files can do Gtk+-based theming for builds with gtk enabled.
+       sources += [
+diff --git a/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc b/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc
+index 094551c9f..b0e799657 100644
+--- a/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc
++++ b/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "chrome/browser/themes/theme_service_aura_linux.h"
+ #include "chrome/browser/ui/views/theme_profile_key.h"
++#include "build/build_config.h"
+ #include "ui/base/buildflags.h"
+ #include "ui/base/cursor/cursor_factory.h"
+ #include "ui/base/ime/input_method.h"
+@@ -16,6 +17,10 @@
+ #include "ui/native_theme/native_theme.h"
+ #include "ui/ozone/public/ozone_platform.h"
+ 
++#if BUILDFLAG(IS_AIX)
++#include "chrome/browser/ui/views/select_file_dialog_views.h"
++#endif
++
+ #if BUILDFLAG(USE_DBUS)
+ #include "chrome/browser/ui/views/dark_mode_manager_linux.h"
+ #endif
+@@ -61,6 +66,12 @@ void ChromeBrowserMainExtraPartsViewsLinux::ToolkitInitialized() {
+     ui::CursorFactory::GetInstance()->ObserveThemeChanges();
+   }
+ 
++#if BUILDFLAG(IS_AIX)
++  // There is no toolkit and no portal that could show a file dialog.
++  ui::SelectFileDialog::SetFactory(
++      std::make_unique<SelectFileDialogViewsFactory>());
++#endif
++
+ #if BUILDFLAG(ENABLE_PRINTING)
+   print_dialog_factory_ = std::make_unique<printing::PrintDialogLinuxFactory>();
+ #endif
+diff --git a/browser/ui/views/select_file_dialog_views.cc b/browser/ui/views/select_file_dialog_views.cc
+new file mode 100644
+index 000000000..da636184a
+--- /dev/null
++++ b/browser/ui/views/select_file_dialog_views.cc
+@@ -0,0 +1,971 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/select_file_dialog_views.h"
++
++#include <dirent.h>
++#include <errno.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <optional>
++#include <utility>
++
++#include "base/byte_size.h"
++#include "base/files/file.h"
++#include "base/files/file_enumerator.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/functional/callback_helpers.h"
++#include "base/i18n/case_conversion.h"
++#include "base/i18n/rtl.h"
++#include "base/i18n/time_formatting.h"
++#include "base/memory/raw_ptr.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "chrome/browser/ui/views/chrome_layout_provider.h"
++#include "components/vector_icons/vector_icons.h"
++#include "ui/base/accelerators/accelerator.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/dialog_model.h"
++#include "ui/base/models/image_model.h"
++#include "ui/base/models/simple_combobox_model.h"
++#include "ui/base/models/table_model.h"
++#include "ui/base/models/table_model_observer.h"
++#include "ui/base/mojom/dialog_button.mojom.h"
++#include "ui/base/mojom/ui_base_types.mojom-shared.h"
++#include "ui/base/text/bytes_formatting.h"
++#include "ui/color/color_id.h"
++#include "ui/events/event.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/shell_dialogs/select_file_policy.h"
++#include "ui/shell_dialogs/selected_file_info.h"
++#include "ui/strings/grit/ui_strings.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
++#include "ui/views/bubble/bubble_dialog_model_host.h"
++#include "ui/views/controls/button/checkbox.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/combobox/combobox.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/scroll_view.h"
++#include "ui/views/controls/table/table_view.h"
++#include "ui/views/controls/table/table_view_observer.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/box_layout_view.h"
++#include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/window/client_view.h"
++#include "ui/views/window/dialog_delegate.h"
++
++namespace {
++
++using Type = ui::SelectFileDialog::Type;
++using FileTypeInfo = ui::SelectFileDialog::FileTypeInfo;
++using DoneCallback =
++    base::OnceCallback<void(std::vector<base::FilePath>, int)>;
++
++enum ColumnId { kNameColumn, kSizeColumn, kModifiedColumn };
++
++// The few texts that Chromium has no translated string for.
++std::u16string Text(const char16_t* english, const char16_t* japanese) {
++  return base::StartsWith(base::i18n::GetConfiguredLocale(), "ja") ? japanese
++                                                                   : english;
++}
++
++// File names are UTF-8, whatever the locale of the process is. The original
++// bytes are kept beside the text, so files with other names can be chosen too.
++std::u16string ToText(const base::FilePath& path) {
++  return base::UTF8ToUTF16(path.value());
++}
++
++base::FilePath FromText(std::u16string_view text) {
++  return base::FilePath(base::UTF16ToUTF8(text));
++}
++
++struct Entry {
++  base::FilePath name;
++  std::u16string text;
++  std::u16string sort_key;
++  bool is_directory = false;
++  int64_t size = 0;
++  base::Time modified;
++};
++
++struct Listing {
++  base::FilePath directory;
++  // The proposed file name. Only set for the first listing.
++  base::FilePath name;
++  int error = 0;
++  std::vector<Entry> entries;
++};
++
++struct PathState {
++  base::FilePath path;
++  int error = 0;
++  bool exists = false;
++  bool is_directory = false;
++  bool is_regular = false;
++  bool readable = false;
++  bool writable = false;
++  // Only looked at if `path` doesn't exist.
++  bool parent_exists = false;
++  bool parent_writable = false;
++};
++
++bool IsFolderType(Type type) {
++  return type == Type::SELECT_FOLDER || type == Type::SELECT_UPLOAD_FOLDER ||
++         type == Type::SELECT_EXISTING_FOLDER;
++}
++
++// The functions from here to CheckPaths() run on the thread pool.
++Listing ReadDirectory(base::FilePath directory) {
++  Listing listing;
++  if (directory.ReferencesParent()) {
++    base::FilePath absolute = base::MakeAbsoluteFilePath(directory);
++    if (!absolute.empty()) {
++      directory = absolute;
++    }
++  }
++  listing.directory = directory.StripTrailingSeparators();
++
++  // FileEnumerator doesn't tell why it found nothing.
++  DIR* dir = opendir(listing.directory.value().c_str());
++  if (!dir) {
++    listing.error = errno ? errno : ENOENT;
++    return listing;
++  }
++  closedir(dir);
++  if (access(listing.directory.value().c_str(), X_OK) != 0) {
++    listing.error = errno;
++    return listing;
++  }
++
++  base::FileEnumerator enumerator(
++      listing.directory, /*recursive=*/false,
++      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
++  for (base::FilePath path = enumerator.Next(); !path.empty();
++       path = enumerator.Next()) {
++    const base::FileEnumerator::FileInfo info = enumerator.GetInfo();
++    // Devices, pipes, sockets and dangling links can't be chosen.
++    if (!S_ISDIR(info.stat().st_mode) && !S_ISREG(info.stat().st_mode)) {
++      continue;
++    }
++    Entry entry;
++    entry.name = path.BaseName();
++    entry.text = ToText(entry.name);
++    entry.sort_key = base::i18n::ToLower(entry.text);
++    entry.is_directory = info.IsDirectory();
++    entry.size = info.GetSize();
++    entry.modified = info.GetLastModifiedTime();
++    listing.entries.push_back(std::move(entry));
++  }
++  std::sort(listing.entries.begin(), listing.entries.end(),
++            [](const Entry& a, const Entry& b) {
++              if (a.is_directory != b.is_directory) {
++                return a.is_directory;
++              }
++              if (a.sort_key != b.sort_key) {
++                return a.sort_key < b.sort_key;
++              }
++              return a.name < b.name;
++            });
++  return listing;
++}
++
++// Starts in the directory of `default_path`, or else in the first of
++// `last_directory`, the home directory and the root that can be read.
++Listing ReadFirstDirectory(base::FilePath default_path,
++                           base::FilePath last_directory) {
++  base::FilePath name;
++  std::vector<base::FilePath> candidates;
++  if (!default_path.empty()) {
++    if (default_path.IsAbsolute() && base::DirectoryExists(default_path)) {
++      candidates.push_back(default_path);
++    } else {
++      name = default_path.BaseName();
++      if (default_path.IsAbsolute()) {
++        candidates.push_back(default_path.DirName());
++      }
++    }
++  }
++  if (!last_directory.empty()) {
++    candidates.push_back(last_directory);
++  }
++  candidates.push_back(base::GetHomeDir());
++  candidates.push_back(base::FilePath("/"));
++
++  Listing listing;
++  for (const base::FilePath& candidate : candidates) {
++    listing = ReadDirectory(candidate);
++    if (!listing.error) {
++      break;
++    }
++  }
++  listing.name = name;
++  return listing;
++}
++
++Listing ReadHomeDirectory() {
++  return ReadDirectory(base::GetHomeDir());
++}
++
++std::vector<PathState> CheckPaths(std::vector<base::FilePath> paths) {
++  std::vector<PathState> states;
++  for (base::FilePath& path : paths) {
++    PathState state;
++    const char* name = path.value().c_str();
++    struct stat info;
++    if (stat(name, &info) == 0) {
++      state.exists = true;
++      state.is_directory = S_ISDIR(info.st_mode);
++      state.is_regular = S_ISREG(info.st_mode);
++      state.readable = access(name, R_OK) == 0;
++      state.writable = access(name, W_OK) == 0;
++    } else {
++      state.error = errno;
++      const base::FilePath parent = path.DirName();
++      state.parent_exists = base::DirectoryExists(parent);
++      state.parent_writable = access(parent.value().c_str(), W_OK | X_OK) == 0;
++    }
++    state.path = std::move(path);
++    states.push_back(std::move(state));
++  }
++  return states;
++}
++
++std::u16string ErrorText(const base::FilePath& path, int error) {
++  std::u16string reason;
++  switch (error) {
++    case EACCES:
++    case EPERM:
++      reason = Text(u"You don't have permission to read this.",
++                    u"読み取る権限がありません。");
++      break;
++    case ENOENT:
++      reason = Text(u"This doesn't exist.", u"見つかりません。");
++      break;
++    case ENOTDIR:
++      reason = Text(u"This is not a folder.", u"フォルダーではありません。");
++      break;
++    default:
++      reason = base::UTF8ToUTF16(base::File::ErrorToString(
++          base::File::OSErrorToFileError(error)));
++  }
++  return base::StrCat({ToText(path), u": ", reason});
++}
++
++class FileTableModel : public ui::TableModel {
++ public:
++  FileTableModel() = default;
++
++  // Shows the entries of `listing` that the arguments don't exclude.
++  void Update(const Listing& listing,
++              bool folders_only,
++              bool show_hidden,
++              const std::vector<base::FilePath::StringType>& extensions) {
++    rows_.clear();
++    for (const Entry& entry : listing.entries) {
++      if (!show_hidden && entry.name.value().starts_with(".")) {
++        continue;
++      }
++      if (!entry.is_directory &&
++          (folders_only || !HasExtension(entry, extensions))) {
++        continue;
++      }
++      rows_.push_back(entry);
++    }
++    if (observer_) {
++      observer_->OnModelChanged();
++    }
++  }
++
++  const Entry& row(size_t index) const { return rows_[index]; }
++
++  // ui::TableModel:
++  size_t RowCount() override { return rows_.size(); }
++
++  std::u16string GetText(size_t row, int column_id) override {
++    const Entry& entry = rows_[row];
++    switch (column_id) {
++      case kNameColumn:
++        return entry.text;
++      case kSizeColumn:
++        return entry.is_directory || entry.size < 0
++                   ? std::u16string()
++                   : ui::FormatBytes(
++                         base::ByteSize(static_cast<uint64_t>(entry.size)));
++      case kModifiedColumn:
++        return base::TimeFormatShortDateAndTime(entry.modified);
++    }
++    return std::u16string();
++  }
++
++  ui::ImageModel GetIcon(size_t row) override {
++    return ui::ImageModel::FromVectorIcon(
++        rows_[row].is_directory ? vector_icons::kFolderIcon
++                                : vector_icons::kInsertDriveFileOutlineIcon,
++        ui::kColorIcon, kIconSize);
++  }
++
++  void SetObserver(ui::TableModelObserver* observer) override {
++    observer_ = observer;
++  }
++
++ private:
++  static bool HasExtension(
++      const Entry& entry,
++      const std::vector<base::FilePath::StringType>& extensions) {
++    if (extensions.empty()) {
++      return true;
++    }
++    return std::any_of(
++        extensions.begin(), extensions.end(), [&](const std::string& extension) {
++          return base::EndsWith(entry.name.value(),
++                                base::StrCat({".", extension}),
++                                base::CompareCase::INSENSITIVE_ASCII);
++        });
++  }
++
++  std::vector<Entry> rows_;
++  raw_ptr<ui::TableModelObserver> observer_ = nullptr;
++};
++
++class FileDialogView : public views::View,
++                       public views::TableViewObserver,
++                       public views::TextfieldController {
++  METADATA_HEADER(FileDialogView, views::View)
++
++ public:
++  // Sets up `delegate`, which has to outlive the view.
++  FileDialogView(views::DialogDelegate* delegate,
++                 Type type,
++                 const std::u16string& title,
++                 const base::FilePath& default_path,
++                 const base::FilePath& last_directory,
++                 const FileTypeInfo& file_types,
++                 int file_type_index,
++                 bool has_parent,
++                 DoneCallback callback)
++      : type_(type),
++        file_types_(file_types),
++        callback_(std::move(callback)) {
++    delegate->SetModalType(has_parent ? ui::mojom::ModalType::kWindow
++                                      : ui::mojom::ModalType::kNone);
++    // The window manager draws the frame, so the dialog can be moved out of the
++    // way and made larger.
++    delegate->set_use_custom_frame(false);
++    delegate->SetCanResize(true);
++    delegate->SetTitle(title.empty() ? DefaultTitle() : title);
++    delegate->SetButtonLabel(ui::mojom::DialogButton::kOk, AcceptLabel());
++    delegate->SetAcceptCallbackWithClose(base::BindRepeating(
++        &FileDialogView::OnAccept, base::Unretained(this)));
++
++    auto* provider = ChromeLayoutProvider::Get();
++    delegate->set_margins(provider->GetDialogInsetsForContentType(
++        views::DialogContentType::kControl,
++        views::DialogContentType::kControl));
++    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(),
++        provider->GetDistanceMetric(
++            views::DISTANCE_RELATED_CONTROL_VERTICAL)));
++
++    // The folder.
++    auto* folder_row = AddRow();
++    directory_field_ =
++        folder_row->AddChildView(std::make_unique<views::Textfield>());
++    directory_field_->set_controller(this);
++    directory_field_->GetViewAccessibility().SetName(
++        Text(u"Folder", u"フォルダー"));
++    folder_row->SetFlexForView(directory_field_, 1);
++    folder_row->AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&FileDialogView::GoUp, base::Unretained(this)),
++        Text(u"Up", u"上へ")));
++    folder_row->AddChildView(std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&FileDialogView::GoHome, base::Unretained(this)),
++        Text(u"Home", u"ホーム")));
++
++    // The files.
++    std::vector<ui::TableColumn> columns;
++    columns.emplace_back(kNameColumn, ui::TableColumn::LEFT, -1, 1.0f);
++    columns.back().title = Text(u"Name", u"名前");
++    columns.emplace_back(kSizeColumn, ui::TableColumn::RIGHT, 90, 0.0f);
++    columns.back().title = Text(u"Size", u"サイズ");
++    columns.emplace_back(kModifiedColumn, ui::TableColumn::LEFT, 170, 0.0f);
++    columns.back().title = Text(u"Modified", u"更新日時");
++    auto table = std::make_unique<views::TableView>(
++        &model_, columns, views::TableType::kIconAndText,
++        /*single_selection=*/type_ != Type::SELECT_OPEN_MULTI_FILE);
++    table->GetViewAccessibility().SetName(Text(u"Files", u"ファイル"));
++    table->set_observer(this);
++    table_ = table.get();
++    layout->SetFlexForView(
++        AddChildView(
++            views::TableView::CreateScrollViewWithTable(std::move(table))),
++        1);
++
++    // The name.
++    if (!IsFolderType(type_)) {
++      auto* name_row = AddRow();
++      const std::u16string label = Text(u"Name:", u"名前:");
++      name_row->AddChildView(std::make_unique<views::Label>(label));
++      name_field_ =
++          name_row->AddChildView(std::make_unique<views::Textfield>());
++      name_field_->set_controller(this);
++      name_field_->GetViewAccessibility().SetName(label);
++      name_row->SetFlexForView(name_field_, 1);
++    }
++
++    // The options.
++    auto* option_row = AddRow();
++    hidden_box_ = option_row->AddChildView(std::make_unique<views::Checkbox>(
++        Text(u"Show hidden files", u"隠しファイルを表示"),
++        base::BindRepeating(&FileDialogView::ShowEntries,
++                            base::Unretained(this))));
++    if (!IsFolderType(type_)) {
++      AddTypeBox(option_row, file_type_index);
++    }
++
++    error_label_ = AddChildView(std::make_unique<views::Label>());
++    error_label_->SetMultiLine(true);
++    error_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    error_label_->SetEnabledColor(ui::kColorAlertHighSeverity);
++    error_label_->SetVisible(false);
++
++    delegate->SetInitiallyFocusedView(type_ == Type::SELECT_SAVEAS_FILE
++                                ? static_cast<views::View*>(name_field_)
++                                : table_);
++
++    AddAccelerator(ui::Accelerator(ui::VKEY_UP, ui::EF_ALT_DOWN));
++    AddAccelerator(ui::Accelerator(ui::VKEY_H, ui::EF_CONTROL_DOWN));
++    AddAccelerator(ui::Accelerator(ui::VKEY_L, ui::EF_CONTROL_DOWN));
++
++    Read(base::BindOnce(&ReadFirstDirectory, default_path, last_directory));
++  }
++
++  FileDialogView(const FileDialogView&) = delete;
++  FileDialogView& operator=(const FileDialogView&) = delete;
++
++  ~FileDialogView() override {
++    table_->set_observer(nullptr);
++    table_->SetModel(nullptr);
++    if (directory_field_) {
++      directory_field_->set_controller(nullptr);
++    }
++    if (name_field_) {
++      name_field_->set_controller(nullptr);
++    }
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(680, 440);
++  }
++
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
++    switch (accelerator.key_code()) {
++      case ui::VKEY_UP:
++        GoUp();
++        return true;
++      case ui::VKEY_H:
++        hidden_box_->SetChecked(!hidden_box_->GetChecked());
++        ShowEntries();
++        return true;
++      case ui::VKEY_L:
++        directory_field_->RequestFocus();
++        directory_field_->SelectAll(/*reversed=*/false);
++        return true;
++      default:
++        return views::View::AcceleratorPressed(accelerator);
++    }
++  }
++
++  // views::TableViewObserver:
++  void OnSelectionChanged() override {
++    const bool had_selection = use_selection_;
++    const std::vector<size_t> rows = SelectedRows();
++    use_selection_ = !rows.empty();
++    if (!name_field_ || (!use_selection_ && !had_selection)) {
++      return;
++    }
++    std::u16string names;
++    for (size_t row : rows) {
++      if (model_.row(row).is_directory) {
++        continue;
++      }
++      if (!names.empty()) {
++        names += u", ";
++      }
++      names += model_.row(row).text;
++    }
++    // A folder that is selected on the way doesn't replace the name to save.
++    if (type_ == Type::SELECT_SAVEAS_FILE && names.empty()) {
++      return;
++    }
++    name_field_->SetText(names);
++  }
++
++  void OnDoubleClick() override { OnAccept(); }
++
++  void OnKeyDown(ui::KeyboardCode code) override {
++    if (code == ui::VKEY_BACK) {
++      GoUp();
++    }
++  }
++
++  // views::TextfieldController:
++  void ContentsChanged(views::Textfield* sender,
++                       const std::u16string& new_contents) override {
++    if (sender == name_field_) {
++      use_selection_ = false;
++    }
++    ShowError(std::u16string());
++  }
++
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& event) override {
++    if (sender != directory_field_ ||
++        event.type() != ui::EventType::kKeyPressed ||
++        event.key_code() != ui::VKEY_RETURN) {
++      return false;
++    }
++    GoTo(Resolve(directory_field_->GetText()));
++    return true;
++  }
++
++ private:
++  views::BoxLayoutView* AddRow() {
++    auto* row = AddChildView(std::make_unique<views::BoxLayoutView>());
++    row->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
++    row->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
++    row->SetBetweenChildSpacing(ChromeLayoutProvider::Get()->GetDistanceMetric(
++        views::DISTANCE_RELATED_CONTROL_HORIZONTAL));
++    return row;
++  }
++
++  void AddTypeBox(views::BoxLayoutView* row, int file_type_index) {
++    std::vector<ui::SimpleComboboxModel::Item> items;
++    for (size_t i = 0; i < file_types_.extensions.size(); ++i) {
++      std::u16string text;
++      if (i < file_types_.extension_description_overrides.size()) {
++        text = file_types_.extension_description_overrides[i];
++      }
++      if (text.empty()) {
++        for (const std::string& extension : file_types_.extensions[i]) {
++          text += base::UTF8ToUTF16(
++              base::StrCat({text.empty() ? "*." : ", *.", extension}));
++        }
++      }
++      items.emplace_back(text);
++    }
++    if (items.empty()) {
++      return;
++    }
++    if (file_types_.include_all_files) {
++      items.emplace_back(l10n_util::GetStringUTF16(IDS_SAVEAS_ALL_FILES));
++    }
++    const int last = static_cast<int>(items.size()) - 1;
++    auto* space = row->AddChildView(std::make_unique<views::View>());
++    row->SetFlexForView(space, 1);
++    type_box_ = row->AddChildView(std::make_unique<views::Combobox>(
++        std::make_unique<ui::SimpleComboboxModel>(std::move(items))));
++    type_box_->GetViewAccessibility().SetName(
++        Text(u"File type", u"ファイルの種類"));
++    // The index of the first type is 1.
++    type_box_->SetSelectedIndex(
++        static_cast<size_t>(std::clamp(file_type_index - 1, 0, last)));
++    type_box_->SetCallback(base::BindRepeating(&FileDialogView::ShowEntries,
++                                               base::Unretained(this)));
++  }
++
++  std::u16string DefaultTitle() const {
++    switch (type_) {
++      case Type::SELECT_UPLOAD_FOLDER:
++        return l10n_util::GetStringUTF16(IDS_SELECT_UPLOAD_FOLDER_DIALOG_TITLE);
++      case Type::SELECT_SAVEAS_FILE:
++        return l10n_util::GetStringUTF16(IDS_SAVE_AS_DIALOG_TITLE);
++      case Type::SELECT_OPEN_FILE:
++        return l10n_util::GetStringUTF16(IDS_OPEN_FILE_DIALOG_TITLE);
++      case Type::SELECT_OPEN_MULTI_FILE:
++        return l10n_util::GetStringUTF16(IDS_OPEN_FILES_DIALOG_TITLE);
++      default:
++        return l10n_util::GetStringUTF16(IDS_SELECT_FOLDER_DIALOG_TITLE);
++    }
++  }
++
++  std::u16string AcceptLabel() const {
++    switch (type_) {
++      case Type::SELECT_UPLOAD_FOLDER:
++        return Text(u"Upload", u"アップロード");
++      case Type::SELECT_SAVEAS_FILE:
++        return Text(u"Save", u"保存");
++      case Type::SELECT_OPEN_FILE:
++      case Type::SELECT_OPEN_MULTI_FILE:
++        return Text(u"Open", u"開く");
++      default:
++        return Text(u"Select", u"選択");
++    }
++  }
++
++  void ShowError(const std::u16string& text) {
++    if (error_label_->GetText() == text) {
++      return;
++    }
++    error_label_->SetText(text);
++    error_label_->SetVisible(!text.empty());
++    InvalidateLayout();
++  }
++
++  base::FilePath Resolve(std::u16string_view text) const {
++    const base::FilePath path = FromText(text);
++    if (path.empty() || path.IsAbsolute()) {
++      return path;
++    }
++    if (path.value() == "~" || path.value().starts_with("~/")) {
++      return base::FilePath(base::GetHomeDir().value() +
++                            path.value().substr(1));
++    }
++    return listing_.directory.Append(path);
++  }
++
++  std::vector<size_t> SelectedRows() const {
++    const auto& selected = table_->selection_model().selected_indices();
++    return std::vector<size_t>(selected.begin(), selected.end());
++  }
++
++  void Read(base::OnceCallback<Listing()> task) {
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
++        std::move(task),
++        base::BindOnce(&FileDialogView::OnRead, weak_factory_.GetWeakPtr(),
++                       ++read_id_));
++  }
++
++  void OnRead(int id, Listing listing) {
++    if (id != read_id_) {
++      return;  // The user has moved on.
++    }
++    if (listing.error) {
++      ShowError(ErrorText(listing.directory, listing.error));
++      return;
++    }
++    listing_ = std::move(listing);
++    directory_field_->SetText(ToText(listing_.directory));
++    if (name_field_ && !listing_.name.empty()) {
++      name_field_->SetText(ToText(listing_.name));
++      if (type_ == Type::SELECT_SAVEAS_FILE) {
++        // Typing replaces the name and keeps the extension.
++        const std::u16string stem = ToText(listing_.name.RemoveExtension());
++        name_field_->SetSelectedRange(gfx::Range(0, stem.size()));
++      }
++    }
++    ShowError(std::u16string());
++    ShowEntries();
++  }
++
++  void ShowEntries() {
++    std::vector<base::FilePath::StringType> extensions;
++    if (type_box_) {
++      const size_t index = type_box_->GetSelectedIndex().value_or(0);
++      if (index < file_types_.extensions.size()) {
++        extensions = file_types_.extensions[index];
++      }
++    }
++    table_->Select(std::nullopt);
++    model_.Update(listing_, IsFolderType(type_), hidden_box_->GetChecked(),
++                  extensions);
++  }
++
++  void GoTo(const base::FilePath& directory) {
++    if (!directory.empty()) {
++      Read(base::BindOnce(&ReadDirectory, directory));
++    }
++  }
++
++  void GoUp() { GoTo(listing_.directory.DirName()); }
++
++  void GoHome() { Read(base::BindOnce(&ReadHomeDirectory)); }
++
++  // Returns whether to close the dialog. That is never decided at once, since
++  // the files are looked at on another thread first.
++  bool OnAccept() {
++    if (checking_ || !callback_) {
++      return false;
++    }
++    std::vector<base::FilePath> paths;
++    if (use_selection_) {
++      for (size_t row : SelectedRows()) {
++        paths.push_back(listing_.directory.Append(model_.row(row).name));
++      }
++    } else if (name_field_ && !name_field_->GetText().empty()) {
++      paths.push_back(Resolve(name_field_->GetText()));
++    } else if (IsFolderType(type_)) {
++      paths.push_back(listing_.directory);
++    }
++    if (paths.empty() || paths.front().empty()) {
++      ShowError(type_ == Type::SELECT_SAVEAS_FILE
++                    ? Text(u"Enter a name.", u"名前を入力してください。")
++                    : Text(u"Choose a file.",
++                           u"ファイルを選択してください。"));
++      return false;
++    }
++    checking_ = true;
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
++        base::BindOnce(&CheckPaths, std::move(paths)),
++        base::BindOnce(&FileDialogView::OnChecked,
++                       weak_factory_.GetWeakPtr()));
++    return false;
++  }
++
++  void OnChecked(std::vector<PathState> states) {
++    checking_ = false;
++    if (!IsFolderType(type_) && states.size() == 1 &&
++        states.front().is_directory) {
++      GoTo(states.front().path);
++      return;
++    }
++    std::vector<base::FilePath> paths;
++    for (const PathState& state : states) {
++      const std::u16string error = Problem(state);
++      if (!error.empty()) {
++        ShowError(error);
++        return;
++      }
++      paths.push_back(state.path);
++    }
++    if (type_ == Type::SELECT_SAVEAS_FILE && states.front().exists) {
++      AskToReplace(paths.front());
++      return;
++    }
++    Finish(std::move(paths));
++  }
++
++  // Returns why the file or folder can't be used, or nothing if it can.
++  std::u16string Problem(const PathState& state) const {
++    if (type_ == Type::SELECT_SAVEAS_FILE) {
++      if (state.exists && !state.is_regular) {
++        return base::StrCat({ToText(state.path), u": ",
++                             Text(u"This is not an ordinary file.",
++                                  u"通常のファイルではありません。")});
++      }
++      if (!state.exists && !state.parent_exists) {
++        return ErrorText(state.path.DirName(), ENOENT);
++      }
++      if (state.exists ? !state.writable : !state.parent_writable) {
++        return base::StrCat(
++            {ToText(state.exists ? state.path : state.path.DirName()), u": ",
++             Text(u"You don't have permission to write here.",
++                  u"書き込む権限がありません。")});
++      }
++      return std::u16string();
++    }
++    if (!state.exists) {
++      return ErrorText(state.path, state.error);
++    }
++    if (IsFolderType(type_)) {
++      if (!state.is_directory) {
++        return ErrorText(state.path, ENOTDIR);
++      }
++    } else if (!state.is_regular) {
++      return base::StrCat({ToText(state.path), u": ",
++                           Text(u"This is not an ordinary file.",
++                                u"通常のファイルではありません。")});
++    }
++    return state.readable ? std::u16string() : ErrorText(state.path, EACCES);
++  }
++
++  void AskToReplace(const base::FilePath& path) {
++    auto model =
++        ui::DialogModel::Builder()
++            .SetTitle(Text(u"Replace the file?", u"置き換えますか？"))
++            .AddParagraph(ui::DialogModelLabel(base::StrCat(
++                {ToText(path.BaseName()),
++                 Text(u" already exists. Its present contents will be lost.",
++                      u" はすでにあります。今の内容は失われます。")})))
++            .AddOkButton(
++                base::BindOnce(&FileDialogView::Finish,
++                               weak_factory_.GetWeakPtr(),
++                               std::vector<base::FilePath>{path}),
++                ui::DialogModel::Button::Params().SetLabel(
++                    Text(u"Replace", u"置き換える")))
++            .AddCancelButton(base::DoNothing())
++            // Return pressed twice must not replace anything.
++            .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
++            .Build();
++    views::DialogDelegate::CreateDialogWidget(
++        views::BubbleDialogModelHost::CreateModal(
++            std::move(model), ui::mojom::ModalType::kWindow),
++        gfx::NativeWindow(), GetWidget()->GetNativeView())
++        ->Show();
++  }
++
++  void Finish(std::vector<base::FilePath> paths) {
++    if (!callback_) {
++      return;
++    }
++    const int index =
++        type_box_ ? static_cast<int>(
++                        type_box_->GetSelectedIndex().value_or(0)) +
++                        1
++                  : 0;
++    std::move(callback_).Run(std::move(paths), index);
++  }
++
++  const Type type_;
++  const FileTypeInfo file_types_;
++  DoneCallback callback_;
++
++  Listing listing_;
++  FileTableModel model_;
++  // Whether the table and not the name field tells what was chosen.
++  bool use_selection_ = false;
++  bool checking_ = false;
++  int read_id_ = 0;
++
++  raw_ptr<views::Textfield> directory_field_ = nullptr;
++  raw_ptr<views::TableView> table_ = nullptr;
++  raw_ptr<views::Textfield> name_field_ = nullptr;
++  raw_ptr<views::Checkbox> hidden_box_ = nullptr;
++  raw_ptr<views::Combobox> type_box_ = nullptr;
++  raw_ptr<views::Label> error_label_ = nullptr;
++
++  base::WeakPtrFactory<FileDialogView> weak_factory_{this};
++};
++
++BEGIN_METADATA(FileDialogView)
++END_METADATA
++
++}  // namespace
++
++SelectFileDialogViews::SelectFileDialogViews(
++    Listener* listener,
++    std::unique_ptr<ui::SelectFilePolicy> policy)
++    : SelectFileDialogLinux(listener, std::move(policy)) {}
++
++SelectFileDialogViews::~SelectFileDialogViews() {
++  weak_factory_.InvalidateWeakPtrs();
++  for (auto& [id, dialog] : dialogs_) {
++    Dispose(std::move(dialog));
++  }
++}
++
++SelectFileDialogViews::OpenDialog::OpenDialog() = default;
++SelectFileDialogViews::OpenDialog::~OpenDialog() = default;
++
++// static
++void SelectFileDialogViews::Dispose(std::unique_ptr<OpenDialog> dialog) {
++  dialog->widget->Hide();
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(dialog));
++}
++
++bool SelectFileDialogViews::IsRunning(gfx::NativeWindow owning_window) const {
++  return std::any_of(dialogs_.begin(), dialogs_.end(), [&](const auto& pair) {
++    return pair.second->parent == owning_window;
++  });
++}
++
++void SelectFileDialogViews::SelectFileImpl(
++    Type type,
++    const std::u16string& title,
++    const base::FilePath& default_path,
++    const FileTypeInfo* file_types,
++    int file_type_index,
++    const base::FilePath::StringType& default_extension,
++    gfx::NativeWindow owning_window,
++    const GURL* caller) {
++  set_file_types(file_types ? *file_types : FileTypeInfo());
++
++  const int id = next_id_++;
++  auto dialog = std::make_unique<OpenDialog>();
++  dialog->parent = owning_window;
++  dialog->delegate = std::make_unique<views::DialogDelegate>();
++  dialog->delegate->SetOwnershipOfNewWidget(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET);
++  dialog->delegate->SetContentsView(std::make_unique<FileDialogView>(
++      dialog->delegate.get(), type, title, default_path,
++      type == SELECT_SAVEAS_FILE ? *last_saved_path() : *last_opened_path(),
++      this->file_types(), file_type_index, !!owning_window,
++      base::BindOnce(&SelectFileDialogViews::OnDone,
++                     weak_factory_.GetWeakPtr(), id, type)));
++
++  dialog->widget = std::make_unique<views::Widget>();
++  views::Widget* widget = dialog->widget.get();
++  views::Widget::InitParams params =
++      views::DialogDelegate::GetDialogWidgetInitParams(
++          dialog->delegate.get(), gfx::NativeWindow(), owning_window,
++          gfx::Rect());
++  // A window of its own, since the parent may be smaller than the dialog.
++  params.native_widget = new views::DesktopNativeWidgetAura(widget);
++  widget->Init(std::move(params));
++  widget->client_view()->SetBackground(
++      views::CreateSolidBackground(ui::kColorDialogBackground));
++  // The user cancels, or the parent goes away. OnDone() ignores all calls but
++  // the first.
++  auto canceled = base::BindRepeating(
++      &SelectFileDialogViews::OnDone, weak_factory_.GetWeakPtr(), id, type,
++      std::vector<base::FilePath>(), 0);
++  widget->MakeCloseSynchronous(
++      base::IgnoreArgs<views::Widget::ClosedReason>(canceled));
++  dialog->delegate->RegisterWindowClosingCallback(canceled);
++  dialogs_[id] = std::move(dialog);
++  widget->Show();
++}
++
++bool SelectFileDialogViews::HasMultipleFileTypeChoicesImpl() {
++  return file_types().extensions.size() > 1;
++}
++
++void SelectFileDialogViews::OnDone(int id,
++                                   Type type,
++                                   std::vector<base::FilePath> paths,
++                                   int file_type_index) {
++  // The listener may drop its reference.
++  scoped_refptr<SelectFileDialogViews> keep(this);
++  auto it = dialogs_.find(id);
++  if (it == dialogs_.end()) {
++    return;
++  }
++  std::unique_ptr<OpenDialog> dialog = std::move(it->second);
++  dialogs_.erase(it);
++  Dispose(std::move(dialog));
++  if (!paths.empty()) {
++    const base::FilePath directory =
++        IsFolderType(type) ? paths.front() : paths.front().DirName();
++    if (type == SELECT_SAVEAS_FILE) {
++      set_last_saved_path(directory);
++    } else {
++      set_last_opened_path(directory);
++    }
++  }
++  if (!listener_) {
++    return;
++  }
++  if (paths.empty()) {
++    listener_->FileSelectionCanceled();
++  } else if (type == SELECT_OPEN_MULTI_FILE) {
++    listener_->MultiFilesSelected(
++        ui::FilePathListToSelectedFileInfoList(paths));
++  } else {
++    listener_->FileSelected(ui::SelectedFileInfo(paths.front()),
++                            file_type_index);
++  }
++}
++
++ui::SelectFileDialog* SelectFileDialogViewsFactory::Create(
++    ui::SelectFileDialog::Listener* listener,
++    std::unique_ptr<ui::SelectFilePolicy> policy) {
++  return new SelectFileDialogViews(listener, std::move(policy));
++}
+diff --git a/browser/ui/views/select_file_dialog_views.h b/browser/ui/views/select_file_dialog_views.h
+new file mode 100644
+index 000000000..114408117
+--- /dev/null
++++ b/browser/ui/views/select_file_dialog_views.h
+@@ -0,0 +1,81 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_SELECT_FILE_DIALOG_VIEWS_H_
++#define CHROME_BROWSER_UI_VIEWS_SELECT_FILE_DIALOG_VIEWS_H_
++
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/memory/weak_ptr.h"
++#include "ui/shell_dialogs/select_file_dialog_factory.h"
++#include "ui/shell_dialogs/select_file_dialog_linux.h"
++
++namespace views {
++class DialogDelegate;
++class Widget;
++}  // namespace views
++
++// A file dialog drawn with Views, for systems without a toolkit such as GTK
++// and without a desktop portal.
++class SelectFileDialogViews : public ui::SelectFileDialogLinux {
++ public:
++  SelectFileDialogViews(Listener* listener,
++                        std::unique_ptr<ui::SelectFilePolicy> policy);
++  SelectFileDialogViews(const SelectFileDialogViews&) = delete;
++  SelectFileDialogViews& operator=(const SelectFileDialogViews&) = delete;
++
++  // ui::BaseShellDialog:
++  bool IsRunning(gfx::NativeWindow owning_window) const override;
++
++ protected:
++  ~SelectFileDialogViews() override;
++
++  // ui::SelectFileDialog:
++  void SelectFileImpl(Type type,
++                      const std::u16string& title,
++                      const base::FilePath& default_path,
++                      const FileTypeInfo* file_types,
++                      int file_type_index,
++                      const base::FilePath::StringType& default_extension,
++                      gfx::NativeWindow owning_window,
++                      const GURL* caller) override;
++  bool HasMultipleFileTypeChoicesImpl() override;
++
++ private:
++  struct OpenDialog {
++    OpenDialog();
++    ~OpenDialog();
++
++    std::unique_ptr<views::DialogDelegate> delegate;
++    // Uses `delegate`, so it goes first.
++    std::unique_ptr<views::Widget> widget;
++    gfx::NativeWindow parent = gfx::NativeWindow();
++  };
++
++  // Hides the dialog at once and deletes it later, since it may be running.
++  static void Dispose(std::unique_ptr<OpenDialog> dialog);
++
++  // `paths` is empty if the user canceled.
++  void OnDone(int id,
++              Type type,
++              std::vector<base::FilePath> paths,
++              int file_type_index);
++
++  int next_id_ = 0;
++  std::map<int, std::unique_ptr<OpenDialog>> dialogs_;
++  base::WeakPtrFactory<SelectFileDialogViews> weak_factory_{this};
++};
++
++class SelectFileDialogViewsFactory : public ui::SelectFileDialogFactory {
++ public:
++  ui::SelectFileDialog* Create(
++      ui::SelectFileDialog::Listener* listener,
++      std::unique_ptr<ui::SelectFilePolicy> policy) override;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_SELECT_FILE_DIALOG_VIEWS_H_

@@ -1,0 +1,1168 @@
+From b4c64c4d8c344448d88be293961d80c06112fda7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:16:20 -0600
+Subject: [PATCH] AIX: the desktop build conditions of Linux
+
+Made with aixify.py: is_linux becomes (is_linux || current_os == "aix"). GN accepts the chrome target now; it isn't compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                                         | 16 ++++++++--------
+ compose/features.gni                             |  2 +-
+ crash/core/app/BUILD.gn                          |  8 ++++----
+ crash/core/common/BUILD.gn                       |  2 +-
+ dbus/BUILD.gn                                    |  4 ++--
+ device_signals/core/browser/BUILD.gn             |  6 +++---
+ device_signals/core/common/BUILD.gn              |  6 +++---
+ device_signals/core/system_signals/BUILD.gn      |  6 +++---
+ enterprise/buildflags/buildflags.gni             | 14 +++++++-------
+ gwp_asan/BUILD.gn                                |  4 ++--
+ gwp_asan/buildflags/buildflags.gni               |  2 +-
+ metrics/BUILD.gn                                 |  8 ++++----
+ metrics/structured/buildflags/buildflags.gni     |  4 ++--
+ named_mojo_ipc_server/BUILD.gn                   |  4 ++--
+ named_system_lock/BUILD.gn                       |  4 ++--
+ ntp_tiles/BUILD.gn                               |  4 ++--
+ omnibox/browser/BUILD.gn                         |  2 +-
+ on_device_translation/buildflags/features.gni    |  2 +-
+ on_device_translation/service/BUILD.gn           |  2 +-
+ optimization_guide/features.gni                  |  2 +-
+ os_crypt/async/browser/BUILD.gn                  |  4 ++--
+ os_crypt/sync/BUILD.gn                           |  6 +++---
+ password_manager/core/browser/BUILD.gn           |  4 ++--
+ payments/content/BUILD.gn                        |  2 +-
+ payments/content/browser_binding/BUILD.gn        |  2 +-
+ policy/BUILD.gn                                  |  2 +-
+ policy/core/common/BUILD.gn                      | 14 +++++++-------
+ policy/test_support/BUILD.gn                     |  8 ++++----
+ power_metrics/BUILD.gn                           |  6 +++---
+ power_monitor/BUILD.gn                           |  2 +-
+ printing/common/BUILD.gn                         |  4 ++--
+ search_engines/BUILD.gn                          |  4 ++--
+ services/font/BUILD.gn                           |  2 +-
+ services/paint_preview_compositor/BUILD.gn       |  4 ++--
+ services/print_compositor/BUILD.gn               |  2 +-
+ signin/features.gni                              |  2 +-
+ stability_report/BUILD.gn                        |  6 +++---
+ storage_monitor/BUILD.gn                         |  6 +++---
+ supervised_user/buildflags.gni                   |  2 +-
+ surface_embed/buildflags/buildflags.gni          |  2 +-
+ sync_bookmarks/BUILD.gn                          |  4 ++--
+ sync_device_info/BUILD.gn                        |  2 +-
+ system_cpu/BUILD.gn                              |  4 ++--
+ .../linux/buildflags/buildflags.gni              |  2 +-
+ themes/BUILD.gn                                  |  4 ++--
+ variations/proto/BUILD.gn                        |  2 +-
+ variations/proto/devtools/BUILD.gn               |  2 +-
+ viz/viz.gni                                      |  4 ++--
+ webapps/isolated_web_apps/BUILD.gn               |  2 +-
+ webapps/isolated_web_apps/test_support/BUILD.gn  |  2 +-
+ 50 files changed, 107 insertions(+), 107 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index dc955866..ebca5a0d 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -107,7 +107,7 @@ disallowed_extension_deps_ = [
+ test("components_unittests") {
+   use_xvfb = use_xvfb_in_this_config
+ 
+-  if (is_android || is_linux || is_chromeos || is_mac || is_win || is_fuchsia) {
++  if (is_android || (is_linux || current_os == "aix") || is_chromeos || is_mac || is_win || is_fuchsia) {
+     # Ideally these would be added to the specific :unit_tests targets they are
+     # relevant for. Please try to do this rather than add to this list.
+     data = [
+@@ -575,11 +575,11 @@ test("components_unittests") {
+     ]
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_android || is_ios) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac || is_android || is_ios) {
+     deps += [ "//components/enterprise/idle:unit_tests" ]
+   }
+ 
+-  if (is_linux || is_win || is_mac) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac) {
+     deps += [ "//components/named_system_lock:unit_tests" ]
+   }
+ 
+@@ -655,7 +655,7 @@ test("components_unittests") {
+     ]
+   }  # iOS / !iOS
+ 
+-  if (is_mac || is_linux || is_chromeos) {
++  if (is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     data_deps += [ "//content/shell:pak" ]
+   }
+ 
+@@ -816,14 +816,14 @@ test("components_unittests") {
+     deps += [ "//components/constrained_window:unit_tests" ]
+   }
+ 
+-  if (is_win || is_linux || is_chromeos || is_mac) {
++  if (is_win || (is_linux || current_os == "aix") || is_chromeos || is_mac) {
+     deps += [
+       "//components/stability_report:unit_tests",
+       "//components/webapps/isolated_web_apps:unit_tests",
+     ]
+   }
+ 
+-  if (is_win || is_linux) {
++  if (is_win || (is_linux || current_os == "aix")) {
+     deps += [ "//components/services/font_data:unit_tests" ]
+   }
+ 
+@@ -911,7 +911,7 @@ test("components_unittests") {
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     deps += [
+       "//components/metrics/private_metrics:unit_tests",
+       "//components/metrics/structured:unit_tests",
+@@ -1278,7 +1278,7 @@ if (use_blink) {
+       ]
+     }
+ 
+-    if (is_linux || is_chromeos) {
++    if ((is_linux || current_os == "aix") || is_chromeos) {
+       # content_extractor_browsertest is a standalone content extraction tool built as
+       # a MANUAL component_browsertest.
+       sources += [ "dom_distiller/standalone/content_extractor_browsertest.cc" ]
+diff --git a/compose/features.gni b/compose/features.gni
+index a646cb40..1be8994b 100644
+--- a/compose/features.gni
++++ b/compose/features.gni
+@@ -4,5 +4,5 @@
+ 
+ declare_args() {
+   # Whether Compose is enabled in the build.
+-  enable_compose = is_mac || is_win || is_linux || is_chromeos
++  enable_compose = is_mac || is_win || (is_linux || current_os == "aix") || is_chromeos
+ }
+diff --git a/crash/core/app/BUILD.gn b/crash/core/app/BUILD.gn
+index 3b42ebec..bdea186b 100644
+--- a/crash/core/app/BUILD.gn
++++ b/crash/core/app/BUILD.gn
+@@ -35,7 +35,7 @@ source_set("crashpad_handler_main") {
+     "//third_party/crashpad/crashpad/handler",
+   ]
+ 
+-  if (is_linux || is_chromeos || is_mac) {
++  if ((is_linux || current_os == "aix") || is_chromeos || is_mac) {
+     deps += [ "//components/stability_report" ]
+   }
+ 
+@@ -83,7 +83,7 @@ static_library("app") {
+     "//third_party/crashpad/crashpad/util",
+   ]
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "crashpad_linux.cc" ]
+     data_deps = [ ":chrome_crashpad_handler" ]
+   }
+@@ -105,7 +105,7 @@ static_library("app") {
+     libs = [ "log" ]
+   }
+ 
+-  if (is_android || is_linux || is_chromeos) {
++  if (is_android || (is_linux || current_os == "aix") || is_chromeos) {
+     deps += [
+       "//base:base_static",
+       "//components/crash/core/common",
+@@ -236,7 +236,7 @@ if (is_win) {
+   }
+ }
+ 
+-if (is_mac || is_android || is_linux || is_chromeos) {
++if (is_mac || is_android || (is_linux || current_os == "aix") || is_chromeos) {
+   # We build a chromium-specific crashpad_handler executable so that we can
+   # define custom UserStreamDataSources.
+   executable("chrome_crashpad_handler") {
+diff --git a/crash/core/common/BUILD.gn b/crash/core/common/BUILD.gn
+index d8d4c9c3..874efa9d 100644
+--- a/crash/core/common/BUILD.gn
++++ b/crash/core/common/BUILD.gn
+@@ -28,7 +28,7 @@ group("common") {
+ 
+ use_crashpad_annotation =
+     (is_mac || is_ios || is_win || is_android || is_chromeos ||
+-     (is_linux && !is_castos)) && !use_crash_key_stubs
++     ((is_linux || current_os == "aix") && !is_castos)) && !use_crash_key_stubs
+ 
+ # Make sure that breakpad use is limited to is_castos here so that there's no
+ # unknown unenumerated target.
+diff --git a/dbus/BUILD.gn b/dbus/BUILD.gn
+index 4873abe9..3cc66a2b 100644
+--- a/dbus/BUILD.gn
++++ b/dbus/BUILD.gn
+@@ -7,7 +7,7 @@ component("dbus") {
+     "//components/dbus/properties",
+     "//components/dbus/utils",
+   ]
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     public_deps += [
+       "//components/dbus/menu",
+       "//components/dbus/thread_linux",
+@@ -22,7 +22,7 @@ group("unit_tests") {
+     "//components/dbus/properties:unit_tests",
+     "//components/dbus/utils:unit_tests",
+   ]
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     public_deps += [
+       "//components/dbus/menu:unit_tests",
+       "//components/dbus/xdg:unit_tests",
+diff --git a/device_signals/core/browser/BUILD.gn b/device_signals/core/browser/BUILD.gn
+index 78d983e8..7a094fcd 100644
+--- a/device_signals/core/browser/BUILD.gn
++++ b/device_signals/core/browser/BUILD.gn
+@@ -69,7 +69,7 @@ static_library("browser") {
+       "//components/safe_browsing/android:safe_browsing_api_handler",
+       "//components/safe_browsing/android:safe_browsing_api_handler_util",
+     ]
+-  } else if (is_win || is_mac || is_linux) {
++  } else if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     public += [
+       "agent_signals_collector.h",
+       "crowdstrike_client.h",
+@@ -93,7 +93,7 @@ static_library("browser") {
+     sources += [ "mac/browser_utils_mac.cc" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "linux/browser_utils_linux.cc" ]
+   }
+ 
+@@ -166,7 +166,7 @@ source_set("unit_tests") {
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "agent_signals_collector_unittest.cc",
+       "crowdstrike_client_unittest.cc",
+diff --git a/device_signals/core/common/BUILD.gn b/device_signals/core/common/BUILD.gn
+index e6caf6a4..458e31d5 100644
+--- a/device_signals/core/common/BUILD.gn
++++ b/device_signals/core/common/BUILD.gn
+@@ -36,7 +36,7 @@ static_library("common") {
+     ]
+   }
+ 
+-  if (is_mac || is_linux || is_chromeos) {
++  if (is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "posix/platform_utils_posix.cc" ]
+   }
+ 
+@@ -45,7 +45,7 @@ static_library("common") {
+     deps += [ ":features" ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     if (use_glib) {
+       deps += [ "//ui/base/glib" ]
+     }
+@@ -77,7 +77,7 @@ source_set("unit_tests") {
+   sources = []
+   deps = []
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "platform_utils_unittest.cc" ]
+ 
+     deps += [
+diff --git a/device_signals/core/system_signals/BUILD.gn b/device_signals/core/system_signals/BUILD.gn
+index f20d8d00..ec6db7ba 100644
+--- a/device_signals/core/system_signals/BUILD.gn
++++ b/device_signals/core/system_signals/BUILD.gn
+@@ -17,7 +17,7 @@ static_library("system_signals") {
+     "platform_delegate.cc",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     public += [ "base_platform_delegate.h" ]
+ 
+     sources += [ "base_platform_delegate.cc" ]
+@@ -58,7 +58,7 @@ source_set("unit_tests") {
+     "file_system_service_unittest.cc",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [ "base_platform_delegate_unittest.cc" ]
+   }
+ 
+@@ -80,7 +80,7 @@ source_set("unit_tests") {
+     deps += [ "//components/device_signals/core/system_signals/mac:unit_tests" ]
+   }
+ 
+-  if (is_mac || is_linux) {
++  if (is_mac || (is_linux || current_os == "aix")) {
+     deps +=
+         [ "//components/device_signals/core/system_signals/posix:unit_tests" ]
+   }
+diff --git a/enterprise/buildflags/buildflags.gni b/enterprise/buildflags/buildflags.gni
+index af60b8a8..6421cd69 100644
+--- a/enterprise/buildflags/buildflags.gni
++++ b/enterprise/buildflags/buildflags.gni
+@@ -10,33 +10,33 @@ declare_args() {
+   # Indicates support for content analysis against a cloud agent for Enterprise
+   # Connector policies.
+   enterprise_cloud_content_analysis =
+-      is_win || is_mac || is_linux || is_chromeos || is_ios
++      is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_ios
+ 
+   # Indicates support for content analysis against a cloud agent for Enterprise
+   # Connector policies.
+-  enterprise_local_content_analysis = is_win || is_mac || is_linux
++  enterprise_local_content_analysis = is_win || is_mac || (is_linux || current_os == "aix")
+ 
+   # Indicates support for Data Control rules.
+   enterprise_data_controls =
+-      is_win || is_mac || is_linux || is_chromeos || is_android || is_ios
++      is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_android || is_ios
+ 
+   # Indicates support for client certificates provisioning.
+   # iOS support is currently under development
+   enterprise_client_certificates =
+-      is_win || is_mac || is_linux || is_android || is_ios
++      is_win || is_mac || (is_linux || current_os == "aix") || is_android || is_ios
+ 
+   # The watermark is currently implemented using the views framework.
+   enterprise_watermark =
+-      toolkit_views && (is_win || is_mac || is_linux || is_chromeos) &&
++      toolkit_views && (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) &&
+       !is_castos
+ 
+   enterprise_screenshot_protection = is_win || is_mac
+ 
+-  enterprise_telomere_reporting = is_win || is_mac || is_linux
++  enterprise_telomere_reporting = is_win || is_mac || (is_linux || current_os == "aix")
+ 
+   # Support on all platforms except for iOS since it uses `WKWebView` cache.
+   enterprise_cache_encryption =
+-      is_win || is_mac || is_linux || is_chromeos || is_android
++      is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_android
+ }
+ 
+ declare_args() {
+diff --git a/gwp_asan/BUILD.gn b/gwp_asan/BUILD.gn
+index 4e4abb71..e1b81ec8 100644
+--- a/gwp_asan/BUILD.gn
++++ b/gwp_asan/BUILD.gn
+@@ -15,7 +15,7 @@ test("gwp_asan_unittests") {
+     "//testing/gtest",
+     "//third_party/boringssl",
+   ]
+-  if (is_win || is_mac || is_linux || is_chromeos || is_android || is_ios) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_android || is_ios) {
+     deps += [
+       "//components/gwp_asan/client:unit_tests",
+       "//components/gwp_asan/crash_handler:unit_tests",
+@@ -27,7 +27,7 @@ test("gwp_asan_unittests") {
+   data_deps = [ "//testing/buildbot/filters:gwp_asan_unittests_filters" ]
+ }
+ 
+-if (is_win || is_mac || is_linux || is_chromeos || is_android) {
++if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos || is_android) {
+   executable("dump_gwp_asan") {
+     sources = [ "tools/dump_gwp_asan/dump_gwp_asan.cc" ]
+ 
+diff --git a/gwp_asan/buildflags/buildflags.gni b/gwp_asan/buildflags/buildflags.gni
+index 44721b2e..d45d1820 100644
+--- a/gwp_asan/buildflags/buildflags.gni
++++ b/gwp_asan/buildflags/buildflags.gni
+@@ -12,7 +12,7 @@ import("//build/config/compiler/compiler.gni")
+ # official builds.
+ # iOS is disabled when !use_partition_alloc due to https://crbug.com/446856826
+ supported_platform =
+-    is_linux || is_chromeos || is_mac || (is_ios && use_partition_alloc) ||
++    (is_linux || current_os == "aix") || is_chromeos || is_mac || (is_ios && use_partition_alloc) ||
+     (is_win && (current_cpu == "x64" || current_cpu == "arm64")) ||
+     (is_android && !is_component_build && enable_frame_pointers)
+ 
+diff --git a/metrics/BUILD.gn b/metrics/BUILD.gn
+index 0e35ba2d..8149ae85 100644
+--- a/metrics/BUILD.gn
++++ b/metrics/BUILD.gn
+@@ -340,7 +340,7 @@ if (!is_cronet_build || is_ios) {
+       sources += [ "machine_id_provider_nonwin.cc" ]
+     }
+ 
+-    if (is_win || is_linux) {
++    if (is_win || (is_linux || current_os == "aix")) {
+       sources += [
+         "motherboard.cc",
+         "motherboard.h",
+@@ -571,7 +571,7 @@ if (!is_cronet_build) {
+     ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     static_library("serialization") {
+       sources = [
+         "serialization/metric_sample.cc",
+@@ -675,7 +675,7 @@ if (!is_cronet_build) {
+       sources += [ "machine_id_provider_nonwin_unittest.cc" ]
+     }
+ 
+-    if (is_linux || is_chromeos) {
++    if ((is_linux || current_os == "aix") || is_chromeos) {
+       sources += [ "serialization/serialization_utils_unittest.cc" ]
+       deps += [ ":serialization" ]
+     }
+@@ -718,7 +718,7 @@ if (!is_cronet_build) {
+       deps += [ "//extensions/buildflags" ]
+     }
+ 
+-    if (is_win || is_linux) {
++    if (is_win || (is_linux || current_os == "aix")) {
+       sources += [ "motherboard_metrics_provider_unittest.cc" ]
+     }
+ 
+diff --git a/metrics/structured/buildflags/buildflags.gni b/metrics/structured/buildflags/buildflags.gni
+index 0f491fea..b27de7c9 100644
+--- a/metrics/structured/buildflags/buildflags.gni
++++ b/metrics/structured/buildflags/buildflags.gni
+@@ -3,6 +3,6 @@
+ # found in the LICENSE file.
+ 
+ declare_args() {
+-  structured_metrics_enabled = is_win || is_mac || is_linux || is_chromeos
+-  structured_metrics_debug_enabled = is_win || is_mac || is_linux || is_chromeos
++  structured_metrics_enabled = is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos
++  structured_metrics_debug_enabled = is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos
+ }
+diff --git a/named_mojo_ipc_server/BUILD.gn b/named_mojo_ipc_server/BUILD.gn
+index b4231731..e96eff03 100644
+--- a/named_mojo_ipc_server/BUILD.gn
++++ b/named_mojo_ipc_server/BUILD.gn
+@@ -35,7 +35,7 @@ static_library("named_mojo_ipc_server") {
+     "//mojo/public/cpp/system",
+   ]
+   libs = []
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "named_mojo_server_endpoint_connector_linux.cc" ]
+   } else if (is_win) {
+     sources += [ "named_mojo_server_endpoint_connector_win.cc" ]
+@@ -70,7 +70,7 @@ source_set("unit_tests") {
+   sources = []
+ 
+   # Disable MojoIpcServerTest on unsupported platforms.
+-  if (is_linux || is_win || is_mac) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac) {
+     sources += [ "named_mojo_ipc_server_unittest.cc" ]
+   }
+   deps = [
+diff --git a/named_system_lock/BUILD.gn b/named_system_lock/BUILD.gn
+index f66d83fb..309e7fcd 100644
+--- a/named_system_lock/BUILD.gn
++++ b/named_system_lock/BUILD.gn
+@@ -5,7 +5,7 @@
+ static_library("named_system_lock") {
+   sources = [ "lock.h" ]
+   deps = [ "//base" ]
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "lock_linux.cc" ]
+   } else if (is_mac) {
+     sources += [ "lock_mac.mm" ]
+@@ -20,7 +20,7 @@ source_set("unit_tests") {
+   sources = []
+ 
+   # Disable NamedSystemLockTest on unsupported platforms.
+-  if (is_linux || is_win || is_mac) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac) {
+     sources += [ "lock_unittest.cc" ]
+   }
+ 
+diff --git a/ntp_tiles/BUILD.gn b/ntp_tiles/BUILD.gn
+index afcafc5f..834e2d33 100644
+--- a/ntp_tiles/BUILD.gn
++++ b/ntp_tiles/BUILD.gn
+@@ -104,7 +104,7 @@ static_library("ntp_tiles") {
+     deps += [ "//components/supervised_user/core/browser" ]
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac || is_chromeos) {
+     sources += [
+       "enterprise/enterprise_shortcuts_manager_impl.cc",
+       "enterprise/enterprise_shortcuts_manager_impl.h",
+@@ -163,7 +163,7 @@ source_set("unit_tests") {
+     deps += [ "//components/supervised_user/core/browser" ]
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac || is_chromeos) {
+     sources += [
+       "enterprise/enterprise_shortcuts_manager_impl_unittest.cc",
+       "enterprise/enterprise_shortcuts_store_unittest.cc",
+diff --git a/omnibox/browser/BUILD.gn b/omnibox/browser/BUILD.gn
+index c9547697..b6e0aae6 100644
+--- a/omnibox/browser/BUILD.gn
++++ b/omnibox/browser/BUILD.gn
+@@ -95,7 +95,7 @@ aggregate_vector_icons("omnibox_vector_icons") {
+     sources += [ "share_win_chrome_refresh.icon" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "share_linux_chrome_refresh.icon" ]
+   }
+ }
+diff --git a/on_device_translation/buildflags/features.gni b/on_device_translation/buildflags/features.gni
+index ce4ecffc..34429036 100644
+--- a/on_device_translation/buildflags/features.gni
++++ b/on_device_translation/buildflags/features.gni
+@@ -5,5 +5,5 @@
+ declare_args() {
+   # On Device Translation is still not supported on other platforms.
+   # TODO(crbug.com/364795294): Support other platforms.
+-  enable_on_device_translation = is_mac || is_win || is_linux || is_chromeos
++  enable_on_device_translation = is_mac || is_win || (is_linux || current_os == "aix") || is_chromeos
+ }
+diff --git a/on_device_translation/service/BUILD.gn b/on_device_translation/service/BUILD.gn
+index 5acb4c73..0af2636e 100644
+--- a/on_device_translation/service/BUILD.gn
++++ b/on_device_translation/service/BUILD.gn
+@@ -29,7 +29,7 @@ source_set("on_device_translation_service") {
+     "//mojo/public/cpp/bindings",
+   ]
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "sandbox_hook.cc",
+       "sandbox_hook.h",
+diff --git a/optimization_guide/features.gni b/optimization_guide/features.gni
+index 1b2af13f..69e80e01 100644
+--- a/optimization_guide/features.gni
++++ b/optimization_guide/features.gni
+@@ -15,7 +15,7 @@ declare_args() {
+   # This enables build with TFLite library.
+   # TODO(b/269198471): Make sure the internal archive files for opt guide get
+   #   updated when win arm64 gets added as a supported platform for TFLite.
+-  build_with_tflite_lib = is_android || is_win || is_linux || is_mac ||
++  build_with_tflite_lib = is_android || is_win || (is_linux || current_os == "aix") || is_mac ||
+                           is_chromeos || is_fuchsia || is_ios
+ }
+ 
+diff --git a/os_crypt/async/browser/BUILD.gn b/os_crypt/async/browser/BUILD.gn
+index e01f0106..15daea06 100644
+--- a/os_crypt/async/browser/BUILD.gn
++++ b/os_crypt/async/browser/BUILD.gn
+@@ -93,7 +93,7 @@ if ((is_posix || is_fuchsia) && !is_apple) {
+   }
+ }
+ 
+-if (is_linux && use_dbus) {
++if ((is_linux || current_os == "aix") && use_dbus) {
+   source_set("secret_portal_key_provider") {
+     sources = [
+       "secret_portal_key_provider.cc",
+@@ -187,7 +187,7 @@ source_set("unit_tests") {
+     ]
+   }
+ 
+-  if (is_linux && use_dbus) {
++  if ((is_linux || current_os == "aix") && use_dbus) {
+     sources += [
+       "freedesktop_secret_key_provider_compat_unittest.cc",
+       "freedesktop_secret_key_provider_unittest.cc",
+diff --git a/os_crypt/sync/BUILD.gn b/os_crypt/sync/BUILD.gn
+index 57b209f5..c5d5aa57 100644
+--- a/os_crypt/sync/BUILD.gn
++++ b/os_crypt/sync/BUILD.gn
+@@ -65,7 +65,7 @@ component("sync") {
+     sources += [ "os_crypt_win.cc" ]
+     deps += [ "//components/version_info" ]
+     libs = [ "crypt32.lib" ]
+-  } else if (is_linux && !is_castos) {
++  } else if ((is_linux || current_os == "aix") && !is_castos) {
+     sources += [
+       "key_storage_config_linux.cc",
+       "key_storage_config_linux.h",
+@@ -118,7 +118,7 @@ static_library("test_support") {
+     sources += [ "os_crypt_mocker_mac.mm" ]
+     deps += [ "//crypto:mock_apple_keychain" ]
+   }
+-  if (is_linux && !is_castos) {
++  if ((is_linux || current_os == "aix") && !is_castos) {
+     sources += [
+       "os_crypt_mocker_linux.cc",
+       "os_crypt_mocker_linux.h",
+@@ -152,7 +152,7 @@ source_set("unit_tests") {
+   if (is_apple) {
+     sources += [ "os_crypt_mac_unittest.mm" ]
+     deps += [ "//crypto:mock_apple_keychain" ]
+-  } else if (is_linux && !is_castos) {
++  } else if ((is_linux || current_os == "aix") && !is_castos) {
+     sources += [
+       "key_storage_linux_unittest.cc",
+       "key_storage_util_linux_unittest.cc",
+diff --git a/password_manager/core/browser/BUILD.gn b/password_manager/core/browser/BUILD.gn
+index 646bf96b..9890ab3e 100644
+--- a/password_manager/core/browser/BUILD.gn
++++ b/password_manager/core/browser/BUILD.gn
+@@ -240,7 +240,7 @@ static_library("browser") {
+     deps += [ "//components/webauthn/core/browser:passkey_model" ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "password_manager_blocklist_policy.cc",
+       "password_manager_blocklist_policy.h",
+@@ -547,7 +547,7 @@ source_set("unit_tests") {
+     sources += [ "http_credentials_cleaner_unittest.cc" ]
+   }
+ 
+-  if (is_win || is_mac || is_linux || is_chromeos) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "hash_password_manager_unittest.cc" ]
+   }
+ 
+diff --git a/payments/content/BUILD.gn b/payments/content/BUILD.gn
+index 92fde857..f4e33250 100644
+--- a/payments/content/BUILD.gn
++++ b/payments/content/BUILD.gn
+@@ -228,7 +228,7 @@ group("unit_tests") {
+     deps +=
+         [ "//components/payments/content/browser_binding:android_unittests" ]
+   }
+-  if (is_mac || is_win || is_linux || is_chromeos) {
++  if (is_mac || is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     deps +=
+         [ "//components/payments/content/browser_binding:desktop_unittests" ]
+   }
+diff --git a/payments/content/browser_binding/BUILD.gn b/payments/content/browser_binding/BUILD.gn
+index 6e3fece6..3e2c0d0b 100644
+--- a/payments/content/browser_binding/BUILD.gn
++++ b/payments/content/browser_binding/BUILD.gn
+@@ -2,7 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
+-is_desktop = is_mac || is_win || is_linux || is_chromeos || is_fuchsia
++is_desktop = is_mac || is_win || (is_linux || current_os == "aix") || is_chromeos || is_fuchsia
+ 
+ source_set("browser_binding") {
+   visibility = [
+diff --git a/policy/BUILD.gn b/policy/BUILD.gn
+index 966203a8..6918c241 100644
+--- a/policy/BUILD.gn
++++ b/policy/BUILD.gn
+@@ -21,7 +21,7 @@ gen_policy_templates_local = false
+ # enable these flags (but don't check that in!).
+ gen_policy_templates_common = true
+ gen_policy_templates_win = is_win
+-gen_policy_templates_linux = is_linux || is_chromeos
++gen_policy_templates_linux = (is_linux || current_os == "aix") || is_chromeos
+ gen_policy_templates_android = is_android
+ gen_policy_templates_mac = is_mac
+ gen_policy_templates_ios = is_ios
+diff --git a/policy/core/common/BUILD.gn b/policy/core/common/BUILD.gn
+index 7558ce6b..13a5a810 100644
+--- a/policy/core/common/BUILD.gn
++++ b/policy/core/common/BUILD.gn
+@@ -284,7 +284,7 @@ source_set("internal") {
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "cloud/profile_cloud_policy_manager.cc",
+       "cloud/profile_cloud_policy_manager.h",
+@@ -294,7 +294,7 @@ source_set("internal") {
+   }
+ 
+   # Compile on Linux for fuzzer and since code is reused on Chrome OS.
+-  if (is_win || is_linux || is_chromeos) {
++  if (is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "registry_dict.cc",
+       "registry_dict.h",
+@@ -443,14 +443,14 @@ static_library("test_support") {
+     ]
+   }
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "cloud/mock_profile_cloud_policy_store.cc",
+       "cloud/mock_profile_cloud_policy_store.h",
+     ]
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac || is_chromeos) {
+     sources += [
+       "field_validation_test_utils.cc",
+       "field_validation_test_utils.h",
+@@ -560,7 +560,7 @@ source_set("unit_tests") {
+     ]
+   }
+ 
+-  if (is_win || is_linux || is_chromeos) {
++  if (is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "registry_dict_unittest.cc" ]
+   }
+   if (is_chromeos) {
+@@ -587,7 +587,7 @@ source_set("unit_tests") {
+     sources += [ "policy_loader_common_unittest.cc" ]
+   }
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "cloud/profile_cloud_policy_manager_unittest.cc",
+       "cloud/profile_cloud_policy_store_unittest.cc",
+@@ -629,7 +629,7 @@ source_set("unit_tests") {
+       sources += [ "policy_loader_ios_unittest.mm" ]
+     }
+   }
+-  if (is_win || is_linux || is_chromeos) {
++  if (is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     # Needed by policy_loader_win_unittest.cc
+     data = [ "//chrome/test/data/policy/" ]
+   }
+diff --git a/policy/test_support/BUILD.gn b/policy/test_support/BUILD.gn
+index 69675ac0..4f2112ce 100644
+--- a/policy/test_support/BUILD.gn
++++ b/policy/test_support/BUILD.gn
+@@ -65,7 +65,7 @@ static_library("test_support") {
+     "test_server_helpers.cc",
+     "test_server_helpers.h",
+   ]
+-  if (is_chromeos || (is_linux && !is_cfi)) {
++  if (is_chromeos || ((is_linux || current_os == "aix") && !is_cfi)) {
+     sources += [
+       "fake_dmserver.cc",
+       "fake_dmserver.h",
+@@ -92,7 +92,7 @@ static_library("test_support") {
+     "//third_party/re2",
+   ]
+ 
+-  if (is_chromeos || (is_linux && !is_cfi)) {
++  if (is_chromeos || ((is_linux || current_os == "aix") && !is_cfi)) {
+     public_deps += [ ":remote_commands_service_castcore" ]
+   }
+   if (is_chromeos) {
+@@ -110,7 +110,7 @@ static_library("test_support") {
+   configs += [ "//build/config/compiler:no_exit_time_destructors" ]
+ }
+ 
+-if (is_chromeos || (is_linux && !is_cfi)) {
++if (is_chromeos || ((is_linux || current_os == "aix") && !is_cfi)) {
+   cast_core_grpc_library("remote_commands_service") {
+     testonly = true
+     sources = [ "remote_commands_service.proto" ]
+@@ -179,7 +179,7 @@ source_set("unittests") {
+     "signature_provider_unittest.cc",
+   ]
+ 
+-  if (is_chromeos || (is_linux && !is_cfi)) {
++  if (is_chromeos || ((is_linux || current_os == "aix") && !is_cfi)) {
+     sources += [ "fake_dmserver_unittest.cc" ]
+   }
+   if (is_chromeos) {
+diff --git a/power_metrics/BUILD.gn b/power_metrics/BUILD.gn
+index ddcc4237..17a7c12d 100644
+--- a/power_metrics/BUILD.gn
++++ b/power_metrics/BUILD.gn
+@@ -41,14 +41,14 @@ static_library("power_metrics") {
+     ldflags = [ "/DELAYLOAD:setupapi.dll" ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "energy_metrics_provider_linux.cc",
+       "energy_metrics_provider_linux.h",
+     ]
+   }
+ 
+-  if (is_win || is_linux || is_chromeos) {
++  if (is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "system_power_monitor.cc",
+       "system_power_monitor.h",
+@@ -76,7 +76,7 @@ source_set("unit_tests") {
+     data = [ "test/data/" ]
+   }
+ 
+-  if (is_win || is_linux || is_chromeos) {
++  if (is_win || (is_linux || current_os == "aix") || is_chromeos) {
+     sources += [ "system_power_monitor_unittest.cc" ]
+ 
+     deps += [ "//base/test:test_support" ]
+diff --git a/power_monitor/BUILD.gn b/power_monitor/BUILD.gn
+index b4ccf0b6..5595a6e3 100644
+--- a/power_monitor/BUILD.gn
++++ b/power_monitor/BUILD.gn
+@@ -8,7 +8,7 @@ source_set("power_monitor") {
+   public = [ "make_power_monitor_device_source.h" ]
+   deps = [ "//base" ]
+ 
+-  if (is_linux && use_dbus) {
++  if ((is_linux || current_os == "aix") && use_dbus) {
+     # Use the D-Bus-based implementation on Linux builds when enabled.
+     sources = [
+       "make_power_monitor_device_source_linux.cc",
+diff --git a/printing/common/BUILD.gn b/printing/common/BUILD.gn
+index 701ab537..00fa6ed4 100644
+--- a/printing/common/BUILD.gn
++++ b/printing/common/BUILD.gn
+@@ -26,7 +26,7 @@ static_library("common") {
+     "//printing/mojom",
+   ]
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     deps += [
+       "//build/config/linux/dbus:buildflags",
+       "//ui/linux:linux_ui",
+@@ -81,7 +81,7 @@ source_set("unit_tests") {
+     deps += [ "//printing" ]
+   }
+ 
+-  if (is_linux && use_dbus) {
++  if ((is_linux || current_os == "aix") && use_dbus) {
+     sources += [ "print_dialog_linux_portal_unittest.cc" ]
+     deps += [
+       "//components/dbus",
+diff --git a/search_engines/BUILD.gn b/search_engines/BUILD.gn
+index 1ac4232b..4b915ef5 100644
+--- a/search_engines/BUILD.gn
++++ b/search_engines/BUILD.gn
+@@ -139,7 +139,7 @@ static_library("search_engines") {
+     deps += [ "//third_party/search_engines_data:resources" ]
+   }
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac || is_chromeos) {
+     sources += [
+       "enterprise/search_aggregator_policy_handler.cc",
+       "enterprise/search_aggregator_policy_handler.h",
+@@ -260,7 +260,7 @@ source_set("unit_tests") {
+     "//url",
+   ]
+ 
+-  if (is_linux || is_win || is_mac || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_win || is_mac || is_chromeos) {
+     sources += [
+       "enterprise/search_aggregator_policy_handler_unittest.cc",
+       "enterprise/site_search_policy_handler_unittest.cc",
+diff --git a/services/font/BUILD.gn b/services/font/BUILD.gn
+index 91cf0272..fb1e4375 100644
+--- a/services/font/BUILD.gn
++++ b/services/font/BUILD.gn
+@@ -25,7 +25,7 @@ source_set("lib") {
+ 
+   public_deps = [ "//skia" ]
+ 
+-  if (enable_pdf && (is_linux || is_chromeos)) {
++  if (enable_pdf && ((is_linux || current_os == "aix") || is_chromeos)) {
+     sources += [
+       "pdf_fontconfig_matching.cc",
+       "pdf_fontconfig_matching.h",
+diff --git a/services/paint_preview_compositor/BUILD.gn b/services/paint_preview_compositor/BUILD.gn
+index 956cd0af..55ca1868 100644
+--- a/services/paint_preview_compositor/BUILD.gn
++++ b/services/paint_preview_compositor/BUILD.gn
+@@ -32,11 +32,11 @@ static_library("paint_preview_compositor") {
+     "//url",
+   ]
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     deps += [ "//components/services/font/public/cpp" ]
+   }
+ 
+-  if (is_win || is_linux) {
++  if (is_win || (is_linux || current_os == "aix")) {
+     deps += [ "//content/public/child" ]
+   }
+ 
+diff --git a/services/print_compositor/BUILD.gn b/services/print_compositor/BUILD.gn
+index 4b26db39..561238dc 100644
+--- a/services/print_compositor/BUILD.gn
++++ b/services/print_compositor/BUILD.gn
+@@ -23,7 +23,7 @@ static_library("print_compositor") {
+     "//ui/accessibility",
+   ]
+ 
+-  if (is_win || is_linux) {
++  if (is_win || (is_linux || current_os == "aix")) {
+     deps += [ "//content/public/child" ]
+   }
+ 
+diff --git a/signin/features.gni b/signin/features.gni
+index 04677b62..af5ac16b 100644
+--- a/signin/features.gni
++++ b/signin/features.gni
+@@ -6,7 +6,7 @@ import("//build/config/chrome_build.gni")
+ 
+ declare_args() {
+   # Compile time flag for Bound Session Credentials.
+-  enable_bound_session_credentials = is_linux || is_mac || is_win
++  enable_bound_session_credentials = (is_linux || current_os == "aix") || is_mac || is_win
+ }
+ 
+ # Dice is supported on the platform (but not necessarily enabled).
+diff --git a/stability_report/BUILD.gn b/stability_report/BUILD.gn
+index 56a416f9..587748e3 100644
+--- a/stability_report/BUILD.gn
++++ b/stability_report/BUILD.gn
+@@ -4,7 +4,7 @@
+ 
+ import("//third_party/protobuf/proto_library.gni")
+ 
+-if (is_win || is_linux || is_chromeos || is_mac) {
++if (is_win || (is_linux || current_os == "aix") || is_chromeos || is_mac) {
+   proto_library("stability_report_proto") {
+     sources = [ "stability_report.proto" ]
+   }
+@@ -34,7 +34,7 @@ if (is_win || is_linux || is_chromeos || is_mac) {
+       ]
+     }
+ 
+-    if (is_linux || is_chromeos || is_mac) {
++    if ((is_linux || current_os == "aix") || is_chromeos || is_mac) {
+       sources += [
+         "user_stream_data_source_posix.cc",
+         "user_stream_data_source_posix.h",
+@@ -63,7 +63,7 @@ if (is_win || is_linux || is_chromeos || is_mac) {
+       sources += [ "user_stream_data_source_win_unittest.cc" ]
+     }
+ 
+-    if (is_linux || is_chromeos || is_mac) {
++    if ((is_linux || current_os == "aix") || is_chromeos || is_mac) {
+       sources += [ "user_stream_data_source_posix_unittest.cc" ]
+ 
+       deps += [ "//base/test:test_support" ]
+diff --git a/storage_monitor/BUILD.gn b/storage_monitor/BUILD.gn
+index cf0dd936..4f437246 100644
+--- a/storage_monitor/BUILD.gn
++++ b/storage_monitor/BUILD.gn
+@@ -65,7 +65,7 @@ component("storage_monitor") {
+       ]
+       deps += [ "//services/device/public/mojom" ]
+     }
+-  } else if (is_linux) {
++  } else if ((is_linux || current_os == "aix")) {
+     if (use_udev) {
+       sources += [
+         "mtab_watcher_linux.cc",
+@@ -79,7 +79,7 @@ component("storage_monitor") {
+   }
+ 
+   if (use_udev) {
+-    if (is_linux || is_chromeos) {
++    if ((is_linux || current_os == "aix") || is_chromeos) {
+       sources += [
+         "udev_util_linux.cc",
+         "udev_util_linux.h",
+@@ -167,7 +167,7 @@ source_set("unit_tests") {
+         "storage_monitor_chromeos_unittest.cc",
+       ]
+     }
+-  } else if (is_linux) {
++  } else if ((is_linux || current_os == "aix")) {
+     if (use_udev) {
+       sources += [ "storage_monitor_linux_unittest.cc" ]
+     }
+diff --git a/supervised_user/buildflags.gni b/supervised_user/buildflags.gni
+index 7bb1f575..660c8b45 100644
+--- a/supervised_user/buildflags.gni
++++ b/supervised_user/buildflags.gni
+@@ -6,5 +6,5 @@ declare_args() {
+   # Enables supervision for Family Link users.
+   enable_supervised_users =
+       # Platforms which fully support supervision features:
+-      is_android || is_chromeos || is_ios || is_linux || is_mac || is_win
++      is_android || is_chromeos || is_ios || (is_linux || current_os == "aix") || is_mac || is_win
+ }
+diff --git a/surface_embed/buildflags/buildflags.gni b/surface_embed/buildflags/buildflags.gni
+index 19dc10f3..a95f8c7b 100644
+--- a/surface_embed/buildflags/buildflags.gni
++++ b/surface_embed/buildflags/buildflags.gni
+@@ -6,5 +6,5 @@ import("//build/config/cast.gni")
+ import("//build/config/chrome_build.gni")
+ 
+ declare_args() {
+-  enable_surface_embed = is_linux || is_mac || is_win || is_chromeos
++  enable_surface_embed = (is_linux || current_os == "aix") || is_mac || is_win || is_chromeos
+ }
+diff --git a/sync_bookmarks/BUILD.gn b/sync_bookmarks/BUILD.gn
+index 55deeeb2..cb468299 100644
+--- a/sync_bookmarks/BUILD.gn
++++ b/sync_bookmarks/BUILD.gn
+@@ -36,7 +36,7 @@ static_library("sync_bookmarks") {
+     "synced_bookmark_tracker_entity.h",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [
+       "initial_account_bookmark_deduplicator.cc",
+       "initial_account_bookmark_deduplicator.h",
+@@ -77,7 +77,7 @@ source_set("unit_tests") {
+     "test_node_builders.h",
+   ]
+ 
+-  if (is_win || is_mac || is_linux) {
++  if (is_win || is_mac || (is_linux || current_os == "aix")) {
+     sources += [ "initial_account_bookmark_deduplicator_unittest.cc" ]
+   }
+ 
+diff --git a/sync_device_info/BUILD.gn b/sync_device_info/BUILD.gn
+index 2ce756e2..113a9618 100644
+--- a/sync_device_info/BUILD.gn
++++ b/sync_device_info/BUILD.gn
+@@ -70,7 +70,7 @@ static_library("sync_device_info") {
+     sources += [ "local_device_info_util_ios.mm" ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [ "local_device_info_util_linux.cc" ]
+   }
+ 
+diff --git a/system_cpu/BUILD.gn b/system_cpu/BUILD.gn
+index 5d8b1a4f..93b0f519 100644
+--- a/system_cpu/BUILD.gn
++++ b/system_cpu/BUILD.gn
+@@ -15,7 +15,7 @@ source_set("system_cpu") {
+ 
+   libs = []
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "core_times.cc",
+       "core_times.h",
+@@ -66,7 +66,7 @@ source_set("unit_tests") {
+     "//testing/gmock",
+   ]
+ 
+-  if (is_linux || is_chromeos) {
++  if ((is_linux || current_os == "aix") || is_chromeos) {
+     sources += [
+       "core_times_unittest.cc",
+       "cpu_probe_linux_unittest.cc",
+diff --git a/system_media_controls/linux/buildflags/buildflags.gni b/system_media_controls/linux/buildflags/buildflags.gni
+index 539eea3c..c38c2419 100644
+--- a/system_media_controls/linux/buildflags/buildflags.gni
++++ b/system_media_controls/linux/buildflags/buildflags.gni
+@@ -7,5 +7,5 @@ import("//build/config/features.gni")
+ declare_args() {
+   # Enables Chromium implementation of the MPRIS D-Bus interface for controlling
+   # media playback. See ../README.md for details.
+-  use_mpris = is_linux && use_dbus
++  use_mpris = (is_linux || current_os == "aix") && use_dbus
+ }
+diff --git a/themes/BUILD.gn b/themes/BUILD.gn
+index d2e20904..6449343c 100644
+--- a/themes/BUILD.gn
++++ b/themes/BUILD.gn
+@@ -68,7 +68,7 @@ source_set("unit_tests") {
+     "//url",
+   ]
+ 
+-  if (is_win || is_mac || is_linux || is_ios) {
++  if (is_win || is_mac || (is_linux || current_os == "aix") || is_ios) {
+     sources += [ "theme_color_policy_handler_unittest.cc" ]
+     deps += [
+       ":policy",
+@@ -81,7 +81,7 @@ source_set("unit_tests") {
+   data = [ "//media/test/data/" ]
+ }
+ 
+-if (is_win || is_mac || is_linux || is_ios) {
++if (is_win || is_mac || (is_linux || current_os == "aix") || is_ios) {
+   source_set("policy") {
+     public = [ "theme_color_policy_handler.h" ]
+     sources = [ "theme_color_policy_handler.cc" ]
+diff --git a/variations/proto/BUILD.gn b/variations/proto/BUILD.gn
+index dced6f20..b63ee62d 100644
+--- a/variations/proto/BUILD.gn
++++ b/variations/proto/BUILD.gn
+@@ -45,7 +45,7 @@ proto_library("client_variations_proto") {
+ # dependency for this build target. The fuzzable_proto_library doesn't support
+ # building JS protos when use_fuzzing_engine_with_lpm is true.This target is only built
+ # manually, so it's fine to limit it to Linux non-fuzzer builds.
+-if (is_linux && !use_fuzzing_engine_with_lpm) {
++if ((is_linux || current_os == "aix") && !use_fuzzing_engine_with_lpm) {
+   group("devtools") {
+     deps = [ "devtools" ]
+   }
+diff --git a/variations/proto/devtools/BUILD.gn b/variations/proto/devtools/BUILD.gn
+index eabb8898..27a8edd4 100644
+--- a/variations/proto/devtools/BUILD.gn
++++ b/variations/proto/devtools/BUILD.gn
+@@ -11,7 +11,7 @@ import("//third_party/closure_compiler/compile_js.gni")
+ # building JS protos when we're using a fuzzing engine that supports
+ # libprotobuf-mutator, such as libfuzzer. This target is only built
+ # manually, so it's fine to limit it to Linux non-fuzzer builds.
+-if (is_linux && !use_fuzzing_engine_with_lpm) {
++if ((is_linux || current_os == "aix") && !use_fuzzing_engine_with_lpm) {
+   # Build this target to generate a small, self-contained utility for parsing a
+   # serialized ClientVariations proto from the X-Client-Data header.
+   #
+diff --git a/viz/viz.gni b/viz/viz.gni
+index 38764bf6..3ab5588b 100644
+--- a/viz/viz.gni
++++ b/viz/viz.gni
+@@ -15,11 +15,11 @@ enable_gl_backend_tests = !is_fuchsia
+ # Fuchsia: TODO(crbug.com/42050537): Enable on ARM64 when bots support Vulkan.
+ enable_vulkan_backend_tests =
+     enable_vulkan &&
+-    ((is_linux && !is_castos && !is_cfi) || (is_fuchsia && target_cpu == "x64"))
++    (((is_linux || current_os == "aix") && !is_castos && !is_cfi) || (is_fuchsia && target_cpu == "x64"))
+ 
+ enable_skia_graphite_tests =
+     (skia_use_dawn || skia_use_metal) &&
+-    (is_mac || is_win || is_linux || (is_ios && use_blink))
++    (is_mac || is_win || (is_linux || current_os == "aix") || (is_ios && use_blink))
+ 
+ # TODO(crbug.com/1336055): Determine whether is_cast_android needs this.
+ enable_cast_overlay_strategy = is_castos || is_cast_android
+diff --git a/webapps/isolated_web_apps/BUILD.gn b/webapps/isolated_web_apps/BUILD.gn
+index 1a550a3f..deb1495f 100644
+--- a/webapps/isolated_web_apps/BUILD.gn
++++ b/webapps/isolated_web_apps/BUILD.gn
+@@ -2,7 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
+-assert(is_chromeos || is_win || is_mac || is_linux,
++assert(is_chromeos || is_win || is_mac || (is_linux || current_os == "aix"),
+        "components/webapps/isolated_web_apps are no-op on Android or iOS.")
+ 
+ # TODO(crbug.com/431980377): Should this be a group()?
+diff --git a/webapps/isolated_web_apps/test_support/BUILD.gn b/webapps/isolated_web_apps/test_support/BUILD.gn
+index 4d52351a..e45e36a8 100644
+--- a/webapps/isolated_web_apps/test_support/BUILD.gn
++++ b/webapps/isolated_web_apps/test_support/BUILD.gn
+@@ -2,7 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
+-assert(is_chromeos || is_win || is_mac || is_linux,
++assert(is_chromeos || is_win || is_mac || (is_linux || current_os == "aix"),
+        "components/webapps/isolated_web_apps are no-op on Android or iOS.")
+ 
+ source_set("test_support") {

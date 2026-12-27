@@ -1,0 +1,57 @@
+From aecb6cb91ac6a732a81bd1f405d037df63417145 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:45:45 -0600
+Subject: [PATCH] AIX: byte order functions and thread IDs
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ rtc_base/byte_order.h             | 4 ++--
+ rtc_base/platform_thread_types.cc | 6 ++++++
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/rtc_base/byte_order.h b/rtc_base/byte_order.h
+index 3a9bfe4..faa64ba 100644
+--- a/rtc_base/byte_order.h
++++ b/rtc_base/byte_order.h
+@@ -39,7 +39,7 @@
+ #define le32toh(v) OSSwapLittleToHostInt32(v)
+ #define le64toh(v) OSSwapLittleToHostInt64(v)
+ 
+-#elif defined(WEBRTC_WIN)
++#elif defined(WEBRTC_WIN) || defined(_AIX)
+ 
+ #if defined(WEBRTC_WIN)
+ #include <winsock2.h>
+@@ -74,7 +74,7 @@
+ #define le16toh(v) __builtin_bswap16(v)
+ #define le32toh(v) __builtin_bswap32(v)
+ #define le64toh(v) __builtin_bswap64(v)
+-#if defined(WEBRTC_WIN)
++#if defined(WEBRTC_WIN) || defined(_AIX)
+ #define htobe64(v) (v)
+ #define be64toh(v) (v)
+ #endif  // defined(WEBRTC_WIN)
+diff --git a/rtc_base/platform_thread_types.cc b/rtc_base/platform_thread_types.cc
+index 20bf4af..061fe63 100644
+--- a/rtc_base/platform_thread_types.cc
++++ b/rtc_base/platform_thread_types.cc
+@@ -31,6 +31,10 @@ typedef HRESULT(WINAPI* RTC_SetThreadDescription)(HANDLE hThread,
+                                                   PCWSTR lpThreadDescription);
+ #endif
+ 
++#if defined(_AIX)
++#include <sys/thread.h>
++#endif
++
+ #if defined(WEBRTC_FUCHSIA)
+ #include <zircon/syscalls.h>
+ 
+@@ -52,6 +56,8 @@ PlatformThreadId CurrentThreadId() {
+   return zx_thread_self();
+ #elif defined(WEBRTC_LINUX)
+   return syscall(__NR_gettid);
++#elif defined(_AIX)
++  return static_cast<PlatformThreadId>(thread_self());
+ #elif defined(__EMSCRIPTEN__)
+   return static_cast<PlatformThreadId>(pthread_self());
+ #else

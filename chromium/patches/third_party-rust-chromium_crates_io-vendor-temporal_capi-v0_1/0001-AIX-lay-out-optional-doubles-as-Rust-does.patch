@@ -1,0 +1,37 @@
+From ea8d2e1c1c4117d37c03ad6b6ff8da425115a48c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 16:58:36 -0600
+Subject: [PATCH] AIX: lay out optional doubles as Rust does
+
+Rust aligns f64 to 4 bytes on AIX, the C++ compiler gives a structure that starts with a double a multiple of 8. The nanoseconds of a Duration were read from the wrong place.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ bindings/cpp/temporal_rs/diplomat_runtime.hpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/bindings/cpp/temporal_rs/diplomat_runtime.hpp b/bindings/cpp/temporal_rs/diplomat_runtime.hpp
+index a3fd939..a588646 100644
+--- a/bindings/cpp/temporal_rs/diplomat_runtime.hpp
++++ b/bindings/cpp/temporal_rs/diplomat_runtime.hpp
+@@ -72,7 +72,20 @@ MAKE_SLICES_AND_OPTIONS(U64, uint64_t)
+ MAKE_SLICES_AND_OPTIONS(Isize, intptr_t)
+ MAKE_SLICES_AND_OPTIONS(Usize, size_t)
+ MAKE_SLICES_AND_OPTIONS(F32, float)
++#if defined(_AIX)
++// Rust aligns f64 to 4 bytes on AIX, also as the first member of a structure,
++// so its DiplomatOption<f64> has 12 bytes. The C++ compiler would use 16.
++MAKE_SLICES(F64, double)
++#pragma pack(push, 4)
++typedef struct OptionF64 {union { double ok; }; bool is_ok; } OptionF64;
++#pragma pack(pop)
++static_assert(sizeof(OptionF64) == 12);
++typedef struct OptionF64View {union { DiplomatF64View ok; }; bool is_ok; } OptionF64View;
++typedef struct OptionF64ViewMut {union { DiplomatF64ViewMut ok; }; bool is_ok; } OptionF64ViewMut;
++typedef struct OptionF64Array {union { DiplomatF64Array ok; }; bool is_ok; } OptionF64Array;
++#else
+ MAKE_SLICES_AND_OPTIONS(F64, double)
++#endif
+ MAKE_SLICES_AND_OPTIONS(Bool, bool)
+ MAKE_SLICES_AND_OPTIONS(Char, char32_t)
+ MAKE_SLICES_AND_OPTIONS(String, char)

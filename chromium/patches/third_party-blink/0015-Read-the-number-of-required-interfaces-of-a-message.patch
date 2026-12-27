@@ -1,0 +1,37 @@
+From 735a172cc906f62ec3ca0b2073099d3551e755d0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 17:29:21 -0600
+Subject: [PATCH] Read the number of required interfaces of a message in
+ big-endian order
+
+The trailer of a serialized value stores it big-endian, but the reader always swapped its bytes. On big-endian machines every message with a Blob, File, ImageData or DOMMatrix ended as a messageerror event.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/bindings/core/v8/serialization/trailer_reader.cc | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/renderer/bindings/core/v8/serialization/trailer_reader.cc b/renderer/bindings/core/v8/serialization/trailer_reader.cc
+index 81a6ef3c..ac7c3168 100644
+--- a/renderer/bindings/core/v8/serialization/trailer_reader.cc
++++ b/renderer/bindings/core/v8/serialization/trailer_reader.cc
+@@ -5,7 +5,6 @@
+ #include "third_party/blink/renderer/bindings/core/v8/serialization/trailer_reader.h"
+ 
+ #include <algorithm>
+-#include <bit>
+ 
+ #include "base/numerics/byte_conversions.h"
+ #include "base/numerics/clamped_math.h"
+@@ -105,8 +104,9 @@ base::expected<void, TrailerReader::Error> TrailerReader::Read() {
+       return base::unexpected(Error::kInvalidTrailer);
+ 
+     uint32_t num_exposed = 0;
+-    if (auto num_exposed_raw = iterator_.CopyObject<uint32_t>()) {
+-      num_exposed = std::byteswap(*num_exposed_raw);  // Big-endian.
++    if (auto num_exposed_raw = iterator_.Span<uint8_t, sizeof(uint32_t)>();
++        num_exposed_raw.has_value()) {
++      num_exposed = base::U32FromBigEndian(*num_exposed_raw);
+     } else {
+       return base::unexpected(Error::kInvalidTrailer);
+     }

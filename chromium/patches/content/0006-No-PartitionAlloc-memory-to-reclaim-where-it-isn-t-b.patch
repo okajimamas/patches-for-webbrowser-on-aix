@@ -1,0 +1,32 @@
+From 12ab498d1b8a24b30789fbef473eb909d48c2b88 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:23:54 -0600
+Subject: [PATCH] No PartitionAlloc memory to reclaim where it isn't built
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/memory_reclaimer_pressure_listener.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/renderer/memory_reclaimer_pressure_listener.cc b/renderer/memory_reclaimer_pressure_listener.cc
+index 267d879..9d73f7c 100644
+--- a/renderer/memory_reclaimer_pressure_listener.cc
++++ b/renderer/memory_reclaimer_pressure_listener.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "content/renderer/memory_reclaimer_pressure_listener.h"
+ 
++#include "partition_alloc/buildflags.h"
+ #include "partition_alloc/memory_reclaimer.h"
+ 
+ namespace content {
+@@ -22,7 +23,9 @@ void MemoryReclaimerPressureListener::OnMemoryPressure(
+     return;
+   }
+ 
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
++#endif
+ }
+ 
+ }  // namespace content

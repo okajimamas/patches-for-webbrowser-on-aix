@@ -1,0 +1,85 @@
+From 06b7b95ed008b73dc3aca22e286853f94c62c003 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 21:10:35 -0600
+Subject: [PATCH] Decode audio and video in the RDD and utility
+ processes on AIX
+
+These preferences are on for each operating system by name, so AIX got the
+value false. As the content process does not decode by itself, no audio or
+video could be played at all.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ modules/libpref/init/StaticPrefList.yaml | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
+index b42d260522..fe587f5144 100644
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -12412,6 +12412,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+@@ -12456,6 +12458,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+@@ -12489,6 +12493,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+@@ -12508,6 +12514,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+@@ -12527,6 +12535,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+@@ -12546,6 +12556,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+@@ -12574,6 +12586,8 @@
+   value: true
+ #elif defined(XP_SOLARIS)
+   value: true
++#elif defined(XP_AIX)
++  value: true
+ #else
+   value: false
+ #endif
+-- 
+2.51.2
+

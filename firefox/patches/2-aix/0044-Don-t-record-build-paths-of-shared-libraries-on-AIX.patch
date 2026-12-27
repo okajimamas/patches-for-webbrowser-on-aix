@@ -1,0 +1,27 @@
+From 065f79f5cdd6a3fce2b98993d0f75ccce950cc2d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:53:54 -0600
+Subject: [PATCH] Don't record build paths of shared libraries on AIX
+
+---
+ build/moz.configure/flags.configure | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/build/moz.configure/flags.configure b/build/moz.configure/flags.configure
+index 54d95f34cb..3eea8d3728 100644
+--- a/build/moz.configure/flags.configure
++++ b/build/moz.configure/flags.configure
+@@ -463,7 +463,9 @@ def moz_fix_link_paths(target, build_env):
+     if target.kernel == "SunOS":
+         return [f"-L{dist}/bin", "-Wl,-R,$ORIGIN"]
+     if target.kernel == "AIX":
+-        return [f"-L{dist}/bin"]
++        # Without -bnoipath, the path that a shared library was given with
++        # ("../../dist/bin/libmozglue.so") is where the system loader looks.
++        return [f"-L{dist}/bin", "-Wl,-bnoipath"]
+     if target.os == "WASI":
+         return []
+ 
+-- 
+2.51.2
+

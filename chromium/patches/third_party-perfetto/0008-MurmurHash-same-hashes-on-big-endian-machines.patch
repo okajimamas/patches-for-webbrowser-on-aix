@@ -1,0 +1,35 @@
+From 6cfc12db7df4b2b6f8e9d1be694005ad2513411b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:09:20 -0600
+Subject: [PATCH] MurmurHash: same hashes on big-endian machines
+
+Trace IDs are such hashes. The SQL modules are also loaded in the order of a hash table, and some only work in the order that little-endian machines get.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/perfetto/ext/base/murmur_hash.h | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/include/perfetto/ext/base/murmur_hash.h b/include/perfetto/ext/base/murmur_hash.h
+index 6fd9a5cd..4a3b68e3 100644
+--- a/include/perfetto/ext/base/murmur_hash.h
++++ b/include/perfetto/ext/base/murmur_hash.h
+@@ -27,6 +27,7 @@
+ #include <utility>
+ 
+ #include "perfetto/ext/base/hash.h"
++#include "perfetto/base/compiler.h"
+ #include "perfetto/ext/base/string_view.h"
+ #include "perfetto/public/compiler.h"
+ 
+@@ -118,6 +119,10 @@ inline uint64_t MurmurHashBytes(const void* input, size_t len) {
+     uint64_t k;
+     memcpy(&k, data, sizeof(k));
+     data += sizeof(k);  // Advance the pointer by 8 bytes
++#if !PERFETTO_IS_LITTLE_ENDIAN()
++    // Hashes are the same on all machines.
++    k = __builtin_bswap64(k);
++#endif
+ 
+     k *= kMulConstant;
+     k ^= k >> kShift;

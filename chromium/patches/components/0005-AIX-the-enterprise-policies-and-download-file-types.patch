@@ -1,0 +1,59 @@
+From 3b2246e1a72ecba70eb71ff1d5de7a39c80443d9 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 15:51:29 -0600
+Subject: [PATCH] AIX: the enterprise policies and download file types of Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ policy/tools/generate_policy_source.py                 | 3 +++
+ safe_browsing/content/resources/gen_file_type_proto.py | 9 +++++++--
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/policy/tools/generate_policy_source.py b/policy/tools/generate_policy_source.py
+index 328d9635..2ae81d76 100755
+--- a/policy/tools/generate_policy_source.py
++++ b/policy/tools/generate_policy_source.py
+@@ -327,6 +327,9 @@ def main():
+   # used within GN. Within policy templates, "chrome_os" is used instead.
+   if target_platform == 'chromeos':
+     target_platform = 'chrome_os'
++  # AIX has the policies of Linux.
++  if target_platform == 'aix':
++    target_platform = 'linux'
+ 
+   if args.all_chrome_versions:
+     chrome_major_version = None
+diff --git a/safe_browsing/content/resources/gen_file_type_proto.py b/safe_browsing/content/resources/gen_file_type_proto.py
+index f33b8ec6..8a04521b 100755
+--- a/safe_browsing/content/resources/gen_file_type_proto.py
++++ b/safe_browsing/content/resources/gen_file_type_proto.py
+@@ -43,6 +43,11 @@ def PlatformTypes():
+     }
+ 
+ 
++def ToPlatformType(target_os):
++    # AIX has the settings of Linux.
++    return "linux" if target_os == "aix" else target_os
++
++
+ def PrunePlatformSettings(file_type, default_settings, platform_type):
+     # Modify this file_type's platform_settings by keeping the only the
+     # best one for this platform_type. In order of preference:
+@@ -157,7 +162,7 @@ class DownloadFileTypeProtoGenerator(BinaryProtoGenerator):
+         """ Generate one or more binary protos using the parsed proto. """
+         if opts.type is not None:
+             # Just one platform type
+-            platform_enum = PlatformTypes()[opts.type]
++            platform_enum = PlatformTypes()[ToPlatformType(opts.type)]
+             outfile = os.path.join(opts.outdir, opts.outbasename)
+             FilterForPlatformAndWrite(pb, platform_enum, outfile)
+         else:
+@@ -188,7 +193,7 @@ class DownloadFileTypeProtoGenerator(BinaryProtoGenerator):
+             command += ['-a']
+ 
+     def VerifyArgs(self, opts):
+-        if (not opts.all and opts.type not in PlatformTypes()):
++        if (not opts.all and ToPlatformType(opts.type) not in PlatformTypes()):
+             print("ERROR: Unknown platform type '%s'" % opts.type)
+             self.opt_parser.print_help()
+             return False

@@ -1,0 +1,68 @@
+From 0d1302aeb4e8417e93c791d68e2eb4d057782705 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:50:38 -0600
+Subject: [PATCH] AIX: the time zone can't change while running
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ device/time_zone_monitor/BUILD.gn             |  4 +++
+ .../time_zone_monitor_aix.cc                  | 35 +++++++++++++++++++
+ 2 files changed, 39 insertions(+)
+ create mode 100644 device/time_zone_monitor/time_zone_monitor_aix.cc
+
+diff --git a/device/time_zone_monitor/BUILD.gn b/device/time_zone_monitor/BUILD.gn
+index 2009e85..d33d5ca 100644
+--- a/device/time_zone_monitor/BUILD.gn
++++ b/device/time_zone_monitor/BUILD.gn
+@@ -46,6 +46,10 @@ source_set("time_zone_monitor") {
+     sources += [ "time_zone_monitor_linux.cc" ]
+   }
+ 
++  if (current_os == "aix") {
++    sources += [ "time_zone_monitor_aix.cc" ]
++  }
++
+   if (is_chromeos) {
+     sources += [ "time_zone_monitor_ash.cc" ]
+     deps += [ "//chromeos/ash/components/settings" ]
+diff --git a/device/time_zone_monitor/time_zone_monitor_aix.cc b/device/time_zone_monitor/time_zone_monitor_aix.cc
+new file mode 100644
+index 0000000..1302314
+--- /dev/null
++++ b/device/time_zone_monitor/time_zone_monitor_aix.cc
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <memory>
++
++#include "base/memory/scoped_refptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "services/device/time_zone_monitor/time_zone_monitor.h"
++
++namespace device {
++
++namespace {
++
++// On AIX the time zone comes from the environment variable TZ, which is set at
++// login and can't change for a running process.
++class TimeZoneMonitorAix : public TimeZoneMonitor {
++ public:
++  TimeZoneMonitorAix() = default;
++
++  TimeZoneMonitorAix(const TimeZoneMonitorAix&) = delete;
++  TimeZoneMonitorAix& operator=(const TimeZoneMonitorAix&) = delete;
++
++  ~TimeZoneMonitorAix() override = default;
++};
++
++}  // namespace
++
++// static
++std::unique_ptr<TimeZoneMonitor> TimeZoneMonitor::Create(
++    scoped_refptr<base::SequencedTaskRunner> file_task_runner) {
++  return std::make_unique<TimeZoneMonitorAix>();
++}
++
++}  // namespace device

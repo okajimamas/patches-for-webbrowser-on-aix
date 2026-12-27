@@ -1,0 +1,36 @@
+From 8678130e52b8f09708e8e8d81fd6d18208b2e7cb Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:12:25 -0600
+Subject: [PATCH] siphash_test: name the namespace of CRYPTO_bswap8
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/crypto/siphash/siphash_test.cc | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/crypto/siphash/siphash_test.cc b/src/crypto/siphash/siphash_test.cc
+index 2804429..57ea134 100644
+--- a/src/crypto/siphash/siphash_test.cc
++++ b/src/crypto/siphash/siphash_test.cc
+@@ -30,8 +30,8 @@ TEST(SipHash, Basic) {
+   uint64_t key[2];
+   memcpy(key, key_bytes, sizeof(key));
+ #ifdef OPENSSL_BIGENDIAN
+-  key[0] = CRYPTO_bswap8(key[0]);
+-  key[1] = CRYPTO_bswap8(key[1]);
++  key[0] = bssl::CRYPTO_bswap8(key[0]);
++  key[1] = bssl::CRYPTO_bswap8(key[1]);
+ #endif
+ 
+   uint8_t input[15];
+@@ -55,8 +55,8 @@ TEST(SipHash, Vectors) {
+     uint64_t key_words[2];
+     memcpy(key_words, key.data(), key.size());
+ #ifdef OPENSSL_BIGENDIAN
+-    key_words[0] = CRYPTO_bswap8(key_words[0]);
+-    key_words[1] = CRYPTO_bswap8(key_words[1]);
++    key_words[0] = bssl::CRYPTO_bswap8(key_words[0]);
++    key_words[1] = bssl::CRYPTO_bswap8(key_words[1]);
+     std::reverse(hash.begin(), hash.end());
+ #endif
+     uint64_t result = SIPHASH_24(key_words, msg.data(), msg.size());

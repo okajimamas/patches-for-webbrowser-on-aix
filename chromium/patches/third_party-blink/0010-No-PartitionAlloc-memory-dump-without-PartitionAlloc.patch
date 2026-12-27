@@ -1,0 +1,40 @@
+From 035bb095d604d4d09ff2f43e7287b8165644ae90 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 18:00:51 -0600
+Subject: [PATCH] No PartitionAlloc memory dump without PartitionAlloc
+
+The partitions use malloc then, so there are no partition statistics.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../instrumentation/partition_alloc_memory_dump_provider.cc    | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/renderer/platform/instrumentation/partition_alloc_memory_dump_provider.cc b/renderer/platform/instrumentation/partition_alloc_memory_dump_provider.cc
+index 5bc52265..655cf2d5 100644
+--- a/renderer/platform/instrumentation/partition_alloc_memory_dump_provider.cc
++++ b/renderer/platform/instrumentation/partition_alloc_memory_dump_provider.cc
+@@ -8,6 +8,7 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/trace_event/malloc_dump_provider.h"
+ #include "base/trace_event/process_memory_dump.h"
++#include "partition_alloc/buildflags.h"
+ #include "partition_alloc/partition_alloc.h"
+ #include "third_party/blink/renderer/platform/wtf/allocator/partitions.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+@@ -24,6 +25,7 @@ PartitionAllocMemoryDumpProvider* PartitionAllocMemoryDumpProvider::Instance() {
+ bool PartitionAllocMemoryDumpProvider::OnMemoryDump(
+     const base::trace_event::MemoryDumpArgs& args,
+     base::trace_event::ProcessMemoryDump* memory_dump) {
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   using base::trace_event::MemoryDumpLevelOfDetail;
+ 
+   MemoryDumpLevelOfDetail level_of_detail = args.level_of_detail;
+@@ -48,6 +50,7 @@ bool PartitionAllocMemoryDumpProvider::OnMemoryDump(
+       "size", "bytes", partition_stats_dumper.total_active_bytes());
+   memory_dump->AddOwnershipEdge(allocated_objects_dump->guid(),
+                                 partitions_dump->guid());
++#endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC)
+ 
+   return true;
+ }

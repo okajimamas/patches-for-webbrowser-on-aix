@@ -1,0 +1,40 @@
+From 4450ea64b84a7a0f2f2685a74d3f7bd780e8fe0a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:30 -0600
+Subject: [PATCH] AIX: the main thread has no more stack than its limit
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/platform/wtf/stack_util.cc | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/renderer/platform/wtf/stack_util.cc b/renderer/platform/wtf/stack_util.cc
+index ba07d946..50f7073d 100644
+--- a/renderer/platform/wtf/stack_util.cc
++++ b/renderer/platform/wtf/stack_util.cc
+@@ -10,6 +10,7 @@
+ 
+ #if BUILDFLAG(IS_AIX)
+ #include <pthread.h>
++#include <sys/resource.h>
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -113,8 +114,15 @@ size_t GetUnderestimatedStackSize() {
+ #elif BUILDFLAG(IS_AIX)
+   __pthrdsinfo info;
+   if (GetThreadInfo(&info)) {
+-    return static_cast<size_t>(static_cast<char*>(info.__pi_stackend) -
+-                               static_cast<char*>(info.__pi_stackaddr));
++    size_t size = static_cast<size_t>(static_cast<char*>(info.__pi_stackend) -
++                                      static_cast<char*>(info.__pi_stackaddr));
++    // For the main thread this is the whole segment, not what may be used.
++    struct rlimit limit;
++    if (getrlimit(RLIMIT_STACK, &limit) == 0 &&
++        limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < size) {
++      size = static_cast<size_t>(limit.rlim_cur);
++    }
++    return size;
+   }
+   return 512 * 1024;
+ #elif BUILDFLAG(IS_WIN) && defined(COMPILER_MSVC)

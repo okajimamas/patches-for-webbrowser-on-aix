@@ -1,0 +1,27 @@
+From 8b05dd2c2f7fe73a856b3e5f481bf8b3d642ed43 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:54:31 -0600
+Subject: [PATCH] AIX: packed bit-fields in the CBOR reader
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ fido/cbor_extract.h | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/fido/cbor_extract.h b/fido/cbor_extract.h
+index 59177b0..729bdc7 100644
+--- a/fido/cbor_extract.h
++++ b/fido/cbor_extract.h
+@@ -109,7 +109,12 @@ struct Step {
+         value_type(in_value_type),
+         output_index(in_output_index) {}
+ 
++#if defined(_AIX)
++  // Bit-fields take at least four bytes on AIX unless they are packed.
++  struct __attribute__((packed)) {
++#else
+   struct {
++#endif
+     bool required : 1;
+     uint8_t value_type : 3;
+     uint8_t output_index : 4;

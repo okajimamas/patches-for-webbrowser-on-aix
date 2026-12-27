@@ -1,0 +1,177 @@
+From b255bd64d81bc5644acce3e27c36dab670832c51 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:30 -0600
+Subject: [PATCH] AIX: leave out process, sandbox, memory and audio parts of
+ Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/chrome_content_browser_client.cc                      | 4 ++++
+ .../browser/commands/linux_key_rotation_command.cc            | 3 +++
+ browser/extensions/api/messaging/launch_context_posix.cc      | 2 ++
+ browser/first_run/upgrade_util_linux.cc                       | 3 +++
+ browser/media/webrtc/desktop_media_picker_controller.cc       | 2 +-
+ browser/memory_details.cc                                     | 3 ++-
+ browser/metrics/process_memory_metrics_emitter.cc             | 4 ++--
+ browser/renderer_preferences_util.cc                          | 2 +-
+ browser/ui/startup/bad_flags_prompt.cc                        | 2 +-
+ 9 files changed, 19 insertions(+), 6 deletions(-)
+
+diff --git a/browser/chrome_content_browser_client.cc b/browser/chrome_content_browser_client.cc
+index 8a3ac8112..fadb3ef06 100644
+--- a/browser/chrome_content_browser_client.cc
++++ b/browser/chrome_content_browser_client.cc
+@@ -5156,7 +5156,9 @@ std::wstring ChromeContentBrowserClient::GetAppContainerSidForSandboxType(
+ #endif
+     case sandbox::mojom::Sandbox::kPrintCompositor:
+     case sandbox::mojom::Sandbox::kAudio:
++#if !BUILDFLAG(IS_AIX)
+     case sandbox::mojom::Sandbox::kScreenAI:
++#endif
+     case sandbox::mojom::Sandbox::kSpeechRecognition:
+     case sandbox::mojom::Sandbox::kPdfConversion:
+     case sandbox::mojom::Sandbox::kService:
+@@ -5252,7 +5254,9 @@ bool ChromeContentBrowserClient::PreSpawnChild(
+     case sandbox::mojom::Sandbox::kPrintBackend:
+ #endif
+     case sandbox::mojom::Sandbox::kPrintCompositor:
++#if !BUILDFLAG(IS_AIX)
+     case sandbox::mojom::Sandbox::kScreenAI:
++#endif
+     case sandbox::mojom::Sandbox::kAudio:
+     case sandbox::mojom::Sandbox::kOnDeviceModelExecution:
+     case sandbox::mojom::Sandbox::kSpeechRecognition:
+diff --git a/browser/enterprise/connectors/device_trust/key_management/browser/commands/linux_key_rotation_command.cc b/browser/enterprise/connectors/device_trust/key_management/browser/commands/linux_key_rotation_command.cc
+index 6382f1788..f2b54337b 100644
+--- a/browser/enterprise/connectors/device_trust/key_management/browser/commands/linux_key_rotation_command.cc
++++ b/browser/enterprise/connectors/device_trust/key_management/browser/commands/linux_key_rotation_command.cc
+@@ -7,6 +7,7 @@
+ #include <string>
+ #include <utility>
+ 
++#include "build/build_config.h"
+ #include "base/base64.h"
+ #include "base/base_paths.h"
+ #include "base/check.h"
+@@ -119,7 +120,9 @@ void LinuxKeyRotationCommand::Trigger(const Params& params, Callback callback) {
+ 
+             mojo::PlatformChannel channel;
+             base::LaunchOptions options;
++#if !BUILDFLAG(IS_AIX)
+             options.allow_new_privs = true;
++#endif
+             channel.PrepareToPassRemoteEndpoint(&options, &command_line);
+ 
+             base::Process process = launch_callback.Run(command_line, options);
+diff --git a/browser/extensions/api/messaging/launch_context_posix.cc b/browser/extensions/api/messaging/launch_context_posix.cc
+index ff13da4b3..daf961f66 100644
+--- a/browser/extensions/api/messaging/launch_context_posix.cc
++++ b/browser/extensions/api/messaging/launch_context_posix.cc
+@@ -86,8 +86,10 @@ std::optional<LaunchContext::ProcessState> LaunchContext::LaunchNativeProcess(
+ 
+ #if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Don't use no_new_privs mode, e.g. in case the host needs to use sudo.
++#if !BUILDFLAG(IS_AIX)
+   options.allow_new_privs = true;
+ #endif
++#endif
+ 
+ #if BUILDFLAG(IS_MAC)
+   // This is executing a third-party binary, so do not associate any system
+diff --git a/browser/first_run/upgrade_util_linux.cc b/browser/first_run/upgrade_util_linux.cc
+index 659a2a31b..96a1724df 100644
+--- a/browser/first_run/upgrade_util_linux.cc
++++ b/browser/first_run/upgrade_util_linux.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/first_run/upgrade_util.h"
+ 
++#include "build/build_config.h"
+ #include "base/base_paths.h"
+ #include "base/command_line.h"
+ #include "base/files/file_path.h"
+@@ -24,7 +25,9 @@ namespace upgrade_util {
+ bool RelaunchChromeBrowserImpl(const base::CommandLine& command_line) {
+   base::LaunchOptions options;
+   // Don't set NO_NEW_PRIVS on the relaunched browser process.
++#if !BUILDFLAG(IS_AIX)
+   options.allow_new_privs = true;
++#endif
+   return base::LaunchProcess(command_line, options).IsValid();
+ }
+ 
+diff --git a/browser/media/webrtc/desktop_media_picker_controller.cc b/browser/media/webrtc/desktop_media_picker_controller.cc
+index bb8db91cb..9156ed888 100644
+--- a/browser/media/webrtc/desktop_media_picker_controller.cc
++++ b/browser/media/webrtc/desktop_media_picker_controller.cc
+@@ -100,7 +100,7 @@ bool DesktopMediaPickerController::IsSystemAudioCaptureSupported(
+             base::FeatureList::IsEnabled(
+                 media::kMacCatapLoopbackAudioForScreenShare));
+   }
+-#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#elif BUILDFLAG(IS_LINUX)
+   if (request_source == Params::RequestSource::kCast) {
+     return base::FeatureList::IsEnabled(media::kPulseaudioLoopbackForCast);
+   } else {
+diff --git a/browser/memory_details.cc b/browser/memory_details.cc
+index ea4bf2fa6..c56c6d01f 100644
+--- a/browser/memory_details.cc
++++ b/browser/memory_details.cc
+@@ -334,7 +334,8 @@ void MemoryDetails::CollectChildInfoOnUIThread() {
+           });
+     }
+ 
+-#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC) && \
++    !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_AIX)
+     if (content::ZygoteHost::GetInstance()->IsZygotePid(process.pid)) {
+       process.process_type = content::PROCESS_TYPE_ZYGOTE;
+     }
+diff --git a/browser/metrics/process_memory_metrics_emitter.cc b/browser/metrics/process_memory_metrics_emitter.cc
+index 0ba5ec2b1..5bda35295 100644
+--- a/browser/metrics/process_memory_metrics_emitter.cc
++++ b/browser/metrics/process_memory_metrics_emitter.cc
+@@ -1055,7 +1055,7 @@ void EmitProcessUmaAndUkm(const GlobalMemoryDump::ProcessDump& pmd,
+ 
+   builder->SetPrivateMemoryFootprint(pmd.os_dump().private_footprint_kb / kKiB);
+   builder->SetSharedMemoryFootprint(pmd.os_dump().shared_footprint_kb / kKiB);
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+   builder->SetPrivateSwapFootprint(pmd.os_dump().private_footprint_swap_kb /
+                                    kKiB);
+ #endif
+@@ -1075,7 +1075,7 @@ void EmitProcessUmaAndUkm(const GlobalMemoryDump::ProcessDump& pmd,
+       base::StrCat(
+           {kMemoryHistogramPrefix, process_name, ".SharedMemoryFootprint"}),
+       pmd.os_dump().shared_footprint_kb / kKiB);
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+   MEMORY_METRICS_HISTOGRAM_MB(
+       base::StrCat(
+           {kMemoryHistogramPrefix, process_name, ".PrivateSwapFootprint"}),
+diff --git a/browser/renderer_preferences_util.cc b/browser/renderer_preferences_util.cc
+index 2a1a3ecc2..f83c2794e 100644
+--- a/browser/renderer_preferences_util.cc
++++ b/browser/renderer_preferences_util.cc
+@@ -142,7 +142,7 @@ void UpdateFromSystemSettings(blink::RendererPreferences* prefs,
+ #endif  // BUILDFLAG(IS_LINUX)
+ #endif  // BUILDFLAG(USE_AURA)
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+   if (auto* linux_ui = ui::LinuxUi::instance()) {
+     prefs->middle_click_paste_allowed = linux_ui->PrimaryPasteEnabled();
+   }
+diff --git a/browser/ui/startup/bad_flags_prompt.cc b/browser/ui/startup/bad_flags_prompt.cc
+index f7bedc8e5..f2ee6c90a 100644
+--- a/browser/ui/startup/bad_flags_prompt.cc
++++ b/browser/ui/startup/bad_flags_prompt.cc
+@@ -111,7 +111,7 @@ const char* const kBadFlags[] = {
+     extensions::switches::kExtensionsOnExtensionURLs,
+ #endif
+ 
+-#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#if BUILDFLAG(IS_LINUX)
+     // Speech dispatcher is buggy, it can crash and it can make Chrome freeze.
+     // http://crbug.com/327295
+     switches::kEnableSpeechDispatcher,

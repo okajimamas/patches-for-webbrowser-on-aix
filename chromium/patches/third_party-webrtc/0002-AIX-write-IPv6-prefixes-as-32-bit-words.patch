@@ -1,0 +1,40 @@
+From c823fdbb3ce29b25ac258a70f898e20953baf6f4 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:46:09 -0600
+Subject: [PATCH] AIX: write IPv6 prefixes as 32-bit words
+
+The first member of the union in in6_addr is an array of words there, so bytes in the initializer ended up in the wrong place.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ rtc_base/ip_address.cc | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/rtc_base/ip_address.cc b/rtc_base/ip_address.cc
+index 179bc37..43b736c 100644
+--- a/rtc_base/ip_address.cc
++++ b/rtc_base/ip_address.cc
+@@ -31,6 +31,15 @@
+ namespace webrtc {
+ 
+ // Prefixes used for categorizing IPv6 addresses.
++#if defined(_AIX)
++// The first member of the union in in6_addr is an array of 32-bit words.
++static const in6_addr kV4MappedPrefix = {{{0, 0, 0xFFFF, 0}}};
++static const in6_addr k6To4Prefix = {{{0x20020000}}};
++static const in6_addr kTeredoPrefix = {{{0x20010000}}};
++static const in6_addr kV4CompatibilityPrefix = {{{0}}};
++static const in6_addr k6BonePrefix = {{{0x3ffe0000}}};
++static const in6_addr kPrivateNetworkPrefix = {{{0xFD000000}}};
++#else
+ static const in6_addr kV4MappedPrefix = {
+     {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0}}};
+ static const in6_addr k6To4Prefix = {{{0x20, 0x02, 0}}};
+@@ -38,6 +47,7 @@ static const in6_addr kTeredoPrefix = {{{0x20, 0x01, 0x00, 0x00}}};
+ static const in6_addr kV4CompatibilityPrefix = {{{0}}};
+ static const in6_addr k6BonePrefix = {{{0x3f, 0xfe, 0}}};
+ static const in6_addr kPrivateNetworkPrefix = {{{0xFD}}};
++#endif
+ 
+ static bool IPIsHelper(const IPAddress& ip,
+                        const in6_addr& tomatch,

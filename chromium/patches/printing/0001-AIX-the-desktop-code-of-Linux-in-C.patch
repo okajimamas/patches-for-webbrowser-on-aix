@@ -1,0 +1,429 @@
+From b8b3da1aa8e5b13a01f2e08c517265574e7f4f8c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:21:57 -0600
+Subject: [PATCH] AIX: the desktop code of Linux in C++
+
+Made with aixify.py: BUILDFLAG(IS_LINUX) becomes (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)). Conditions around zygote, crashpad, the sandbox, /proc and /sys are left as they were. Not compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ backend/cups_helper.cc                          | 12 ++++++------
+ backend/cups_helper.h                           |  2 +-
+ backend/cups_ipp_helper.cc                      |  2 +-
+ backend/cups_jobs.cc                            |  2 +-
+ backend/cups_printer.cc                         |  2 +-
+ backend/print_backend_cups_ipp.cc               |  2 +-
+ mojom/printing_context_mojom_traits.cc          |  6 +++---
+ mojom/printing_context_mojom_traits.h           |  2 +-
+ mojom/printing_context_mojom_traits_unittest.cc | 16 ++++++++--------
+ print_settings.cc                               |  8 ++++----
+ print_settings.h                                | 10 +++++-----
+ print_settings_conversion.cc                    |  2 +-
+ print_settings_conversion_unittest.cc           |  2 +-
+ printing_features.cc                            |  4 ++--
+ printing_features.h                             |  2 +-
+ test_printing_context.cc                        |  2 +-
+ 16 files changed, 38 insertions(+), 38 deletions(-)
+
+diff --git a/backend/cups_helper.cc b/backend/cups_helper.cc
+index 889fc93..14e133f 100644
+--- a/backend/cups_helper.cc
++++ b/backend/cups_helper.cc
+@@ -8,7 +8,7 @@
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include <cups/ppd.h>
+ #include <stddef.h>
+ #include <stdio.h>
+@@ -38,11 +38,11 @@
+ #include "url/gurl.h"
+ #endif  // BUILDFLAG(IS_LINUX)
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "printing/backend/cups_weak_functions.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ using base::EqualsCaseInsensitiveASCII;
+ #endif  // BUILDFLAG(IS_LINUX)
+ 
+@@ -55,7 +55,7 @@ namespace {
+ // able to start and respond on all systems within this duration.
+ constexpr base::TimeDelta kCupsTimeout = base::Seconds(5);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // CUPS default max copies value (parsed from kCupsMaxCopies PPD attribute).
+ constexpr int32_t kDefaultMaxCopies = 9999;
+ constexpr char kCupsMaxCopies[] = "cupsMaxCopies";
+@@ -761,7 +761,7 @@ const int kDefaultIPPServerPort = 631;
+ 
+ }  // namespace
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Helper wrapper around http_t structure, with connection and cleanup
+ // functionality.
+ HttpConnectionCUPS::HttpConnectionCUPS(const GURL& print_server_url,
+@@ -966,7 +966,7 @@ ScopedHttpPtr HttpConnect2(const char* host,
+                            int blocking,
+                            int msec,
+                            int* cancel) {
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   ScopedHttpPtr http;
+   if (httpConnect2) {
+     http.reset(httpConnect2(host, port,
+diff --git a/backend/cups_helper.h b/backend/cups_helper.h
+index 83a7997..9b4e0e9 100644
+--- a/backend/cups_helper.h
++++ b/backend/cups_helper.h
+@@ -32,7 +32,7 @@ constexpr int kCupsTimeoutMs = 3000;
+ constexpr cups_ptype_t kDestinationsFilterMask =
+     CUPS_PRINTER_FAX | CUPS_PRINTER_SCANNER | CUPS_PRINTER_DISCOVERED;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Helper wrapper around http_t structure, with connection and cleanup
+ // functionality.
+ class COMPONENT_EXPORT(PRINT_BACKEND) HttpConnectionCUPS {
+diff --git a/backend/cups_ipp_helper.cc b/backend/cups_ipp_helper.cc
+index cf252e4..5c9de7d 100644
+--- a/backend/cups_ipp_helper.cc
++++ b/backend/cups_ipp_helper.cc
+@@ -201,7 +201,7 @@ void ExtractResolutions(const CupsOptionProvider& printer,
+   // Provide a default DPI if no valid DPI is found.
+ #if BUILDFLAG(IS_MAC)
+   constexpr gfx::Size kDefaultMissingDpi(kDefaultMacDpi, kDefaultMacDpi);
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   constexpr gfx::Size kDefaultMissingDpi(kPixelsPerInch, kPixelsPerInch);
+ #else
+   constexpr gfx::Size kDefaultMissingDpi(kDefaultPdfDpi, kDefaultPdfDpi);
+diff --git a/backend/cups_jobs.cc b/backend/cups_jobs.cc
+index 21319e9..300d983 100644
+--- a/backend/cups_jobs.cc
++++ b/backend/cups_jobs.cc
+@@ -26,7 +26,7 @@
+ #include "printing/backend/cups_ipp_helper.h"
+ #include "printing/printer_status.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "printing/backend/cups_weak_functions.h"
+ #endif
+ 
+diff --git a/backend/cups_printer.cc b/backend/cups_printer.cc
+index f85cfd7..8be883f 100644
+--- a/backend/cups_printer.cc
++++ b/backend/cups_printer.cc
+@@ -24,7 +24,7 @@
+ #include "printing/print_job_constants.h"
+ #include "url/gurl.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "printing/backend/cups_weak_functions.h"
+ #endif
+ 
+diff --git a/backend/print_backend_cups_ipp.cc b/backend/print_backend_cups_ipp.cc
+index 3d99298..bce6ff8 100644
+--- a/backend/print_backend_cups_ipp.cc
++++ b/backend/print_backend_cups_ipp.cc
+@@ -20,7 +20,7 @@
+ #include "printing/mojom/print.mojom.h"
+ #include "printing/units.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "printing/backend/cups_weak_functions.h"
+ #endif
+ 
+diff --git a/mojom/printing_context_mojom_traits.cc b/mojom/printing_context_mojom_traits.cc
+index b09fa6e..e29b93b 100644
+--- a/mojom/printing_context_mojom_traits.cc
++++ b/mojom/printing_context_mojom_traits.cc
+@@ -19,7 +19,7 @@
+ #include "base/numerics/safe_conversions.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include "mojo/public/mojom/base/values.mojom.h"
+ #endif
+ 
+@@ -217,7 +217,7 @@ bool StructTraits<
+   }
+ 
+   out->set_pages_per_sheet(data.pages_per_sheet());
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   DCHECK(out->advanced_settings().empty());
+   if (!data.ReadAdvancedSettings(&out->advanced_settings()))
+     return false;
+@@ -294,7 +294,7 @@ bool StructTraits<
+     if (system_print_dialog_data.size() != dictionary_entries) {
+       return false;
+     }
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     // The dictionary should either contain the GTK print dialog data or the
+     // portal print dialog data, but not a mix of both.
+     if (system_print_dialog_data.size() == 3) {
+diff --git a/mojom/printing_context_mojom_traits.h b/mojom/printing_context_mojom_traits.h
+index 15fa43f..5207878 100644
+--- a/mojom/printing_context_mojom_traits.h
++++ b/mojom/printing_context_mojom_traits.h
+@@ -166,7 +166,7 @@ struct StructTraits<printing::mojom::PrintSettingsDataView,
+     return s.pages_per_sheet();
+   }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   static const printing::PrintSettings::AdvancedSettings& advanced_settings(
+       const printing::PrintSettings& s) {
+     return s.advanced_settings();
+diff --git a/mojom/printing_context_mojom_traits_unittest.cc b/mojom/printing_context_mojom_traits_unittest.cc
+index 7a59d55..5795934 100644
+--- a/mojom/printing_context_mojom_traits_unittest.cc
++++ b/mojom/printing_context_mojom_traits_unittest.cc
+@@ -81,7 +81,7 @@ base::DictValue GenerateSampleSystemPrintDialogData(
+              "file:///foo/bar.pdf");
+   }
+ 
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   data.Set(kLinuxSystemPrintDialogDataPrinter, "printer-name");
+   data.Set(kLinuxSystemPrintDialogDataPrintSettings, "print-settings-foo");
+   data.Set(kLinuxSystemPrintDialogDataPageSetup, "page-setup-bar");
+@@ -93,7 +93,7 @@ base::DictValue GenerateSampleSystemPrintDialogData(
+   return data;
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ base::DictValue GenerateSampleSystemPrintDialogDataPortal() {
+   base::DictValue data;
+   data.Set(kLinuxSystemPrintDialogDataPrintSettingsBin,
+@@ -132,7 +132,7 @@ const PageMargins kPrintSettingsCustomMarginsInMicrons(/*header=*/3528,
+                                                        /*top=*/10583,
+                                                        /*bottom=*/12347);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ PrintSettings::AdvancedSettings GenerateSampleAdvancedSettings() {
+   PrintSettings::AdvancedSettings advanced_settings;
+   advanced_settings.emplace("advanced-setting-A", base::Value("setting-A"));
+@@ -225,7 +225,7 @@ PrintSettings GenerateSamplePrintSettingsCommon() {
+   settings.set_device_name(kPrintSettingsDeviceName);
+   settings.set_requested_media(kPrintSettingsRequestedMedia);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   PrintSettings::AdvancedSettings& advanced_settings =
+       settings.advanced_settings();
+   for (const auto& item : kPrintSettingsAdvancedSettings)
+@@ -563,7 +563,7 @@ TEST(PrintingContextMojomTraitsTest,
+ 
+   EXPECT_EQ(output.pages_per_sheet(), kPrintSettingsPagesPerSheet1);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(output.advanced_settings(), kPrintSettingsAdvancedSettings);
+ #endif
+ 
+@@ -616,7 +616,7 @@ TEST(PrintingContextMojomTraitsTest,
+                                kPrintSettingsCustomMarginsInMicrons));
+   EXPECT_EQ(output.pages_per_sheet(), kPrintSettingsPagesPerSheet2);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   EXPECT_EQ(output.advanced_settings(), kPrintSettingsAdvancedSettings);
+ #endif
+ 
+@@ -689,7 +689,7 @@ TEST(PrintingContextMojomTraitsTest,
+   EXPECT_EQ(output.page_setup_device_units(), kInput.page_setup_device_units());
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ TEST(PrintingContextMojomTraitsTest,
+      TestSerializeAndDeserializePrintSettingsEmptyAdvancedSettings) {
+   PrintSettings input = GenerateSamplePrintSettingsDefaultMargins();
+@@ -887,7 +887,7 @@ TEST(
+ }
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ TEST(PrintingContextMojomTraitsTest,
+      TestSerializeAndDeserializePrintSettingsSystemPrintDialogDataPortal) {
+   PrintSettings input = GenerateSamplePrintSettingsDefaultMargins();
+diff --git a/print_settings.cc b/print_settings.cc
+index b5bfd38..81480d4 100644
+--- a/print_settings.cc
++++ b/print_settings.cc
+@@ -319,7 +319,7 @@ PrintSettings& PrintSettings::operator=(const PrintSettings& settings) {
+ #endif
+   is_modifiable_ = settings.is_modifiable_;
+   pages_per_sheet_ = settings.pages_per_sheet_;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   for (const auto& item : settings.advanced_settings_)
+     advanced_settings_.emplace(item.first, item.second.Clone());
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+@@ -349,7 +349,7 @@ bool PrintSettings::operator==(const PrintSettings& other) const {
+ #endif
+                   is_modifiable_, requested_custom_margins_in_microns_,
+                   pages_per_sheet_
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+                   ,
+                   advanced_settings_
+ #endif
+@@ -373,7 +373,7 @@ bool PrintSettings::operator==(const PrintSettings& other) const {
+                   other.is_modifiable_,
+                   other.requested_custom_margins_in_microns_,
+                   other.pages_per_sheet_
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+                   ,
+                   other.advanced_settings_
+ #endif
+@@ -413,7 +413,7 @@ void PrintSettings::Clear() {
+ #endif
+   is_modifiable_ = true;
+   pages_per_sheet_ = 1;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   advanced_settings_.clear();
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #if BUILDFLAG(IS_CHROMEOS)
+diff --git a/print_settings.h b/print_settings.h
+index 9f4e1e6..3d899f2 100644
+--- a/print_settings.h
++++ b/print_settings.h
+@@ -25,7 +25,7 @@
+ #include "base/values.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include <map>
+ 
+ #include "base/values.h"
+@@ -52,7 +52,7 @@ inline constexpr char kMacSystemPrintDialogDataPrintSettings[] =
+     "print_settings";
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Used by PrintDialogGtk
+ inline constexpr char kLinuxSystemPrintDialogDataPrinter[] = "printer_name";
+ inline constexpr char kLinuxSystemPrintDialogDataPrintSettings[] =
+@@ -112,7 +112,7 @@ class COMPONENT_EXPORT(PRINTING_SETTINGS) PrintSettings {
+     std::string vendor_id;
+   };
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   using AdvancedSettings = std::map<std::string, base::Value>;
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ 
+@@ -300,7 +300,7 @@ class COMPONENT_EXPORT(PRINTING_SETTINGS) PrintSettings {
+     pages_per_sheet_ = pages_per_sheet;
+   }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   AdvancedSettings& advanced_settings() { return advanced_settings_; }
+   const AdvancedSettings& advanced_settings() const {
+     return advanced_settings_;
+@@ -461,7 +461,7 @@ class COMPONENT_EXPORT(PRINTING_SETTINGS) PrintSettings {
+   // Number of pages per sheet.
+   int pages_per_sheet_;
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   // Advanced settings.
+   AdvancedSettings advanced_settings_;
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+diff --git a/print_settings_conversion.cc b/print_settings_conversion.cc
+index 997371a..f458cf5 100644
+--- a/print_settings_conversion.cc
++++ b/print_settings_conversion.cc
+@@ -290,7 +290,7 @@ std::unique_ptr<PrintSettings> PrintSettingsFromJobSettings(
+     settings->set_is_modifiable(is_modifiable.value());
+   }
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_CUPS))
++#if BUILDFLAG(IS_CHROMEOS) || ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_CUPS))
+   const base::DictValue* advanced_settings =
+       job_settings.FindDict(kSettingAdvancedSettings);
+   if (advanced_settings) {
+diff --git a/print_settings_conversion_unittest.cc b/print_settings_conversion_unittest.cc
+index 9651789..4cf7f8d 100644
+--- a/print_settings_conversion_unittest.cc
++++ b/print_settings_conversion_unittest.cc
+@@ -307,7 +307,7 @@ TEST(PrintSettingsConversionTest, DontSendUsername) {
+ }
+ #endif
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_CUPS))
++#if BUILDFLAG(IS_CHROMEOS) || ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_CUPS))
+ TEST(PrintSettingsConversionTest, FilterNonJobSettings) {
+   base::DictValue dict = base::test::ParseJsonDict(kPrinterSettings);
+ 
+diff --git a/printing_features.cc b/printing_features.cc
+index 110030f..9f461ad 100644
+--- a/printing_features.cc
++++ b/printing_features.cc
+@@ -23,7 +23,7 @@ BASE_FEATURE(kApiPrintingMarginsAndScale, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kAlignPdfDefaultPrintSettingsWithHTML,
+              base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ // Use the CUPS IPP printing backend instead of the original CUPS backend that
+ // calls the deprecated PPD API.
+ BASE_FEATURE(kCupsIppPrintingBackend, base::FEATURE_DISABLED_BY_DEFAULT);
+@@ -58,7 +58,7 @@ BASE_FEATURE(kUseXpsForPrintingFromPdf, base::FEATURE_DISABLED_BY_DEFAULT);
+ // Enables printing interactions with the operating system to be performed
+ // out-of-process.
+ BASE_FEATURE(kEnableOopPrintDrivers,
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_MAC)
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+              base::FEATURE_DISABLED_BY_DEFAULT
+diff --git a/printing_features.h b/printing_features.h
+index 0fbb82b..66c67b9 100644
+--- a/printing_features.h
++++ b/printing_features.h
+@@ -24,7 +24,7 @@ BASE_DECLARE_FEATURE(kApiPrintingMarginsAndScale);
+ COMPONENT_EXPORT(PRINTING_BASE)
+ BASE_DECLARE_FEATURE(kAlignPdfDefaultPrintSettingsWithHTML);
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ COMPONENT_EXPORT(PRINTING_BASE) BASE_DECLARE_FEATURE(kCupsIppPrintingBackend);
+ COMPONENT_EXPORT(PRINTING_BASE) BASE_DECLARE_FEATURE(kLinuxXdgPrintPortal);
+ #endif  // BUILDFLAG(IS_LINUX)
+diff --git a/test_printing_context.cc b/test_printing_context.cc
+index 502a7d1..a32f270 100644
+--- a/test_printing_context.cc
++++ b/test_printing_context.cc
+@@ -207,7 +207,7 @@ mojom::ResultCode TestPrintingContext::UpdatePrinterSettings(
+   if (!existing_settings->requested_media().IsDefault()) {
+     settings_->set_requested_media(existing_settings->requested_media());
+   }
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   for (const auto& item : existing_settings->advanced_settings())
+     settings_->advanced_settings().emplace(item.first, item.second.Clone());
+ #endif

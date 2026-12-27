@@ -1,0 +1,41 @@
+From f94586df3c9c8346c0562aa59f5d6ba35776d32b Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:58:57 -0600
+Subject: [PATCH] Convert the file times of struct stat on AIX
+
+---
+ xpcom/io/nsLocalFileUnix.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/xpcom/io/nsLocalFileUnix.cpp b/xpcom/io/nsLocalFileUnix.cpp
+index 138e391b68..cd546f4a3e 100644
+--- a/xpcom/io/nsLocalFileUnix.cpp
++++ b/xpcom/io/nsLocalFileUnix.cpp
+@@ -1335,7 +1335,11 @@ nsresult nsLocalFile::GetTimeImpl(PRTime* aTime,
+     return NSRESULT_FOR_ERRNO();
+   }
+ 
++#ifdef XP_AIX
++  st_timespec_t* timespec;
++#else
+   struct timespec* timespec;
++#endif
+   switch (aTimeField) {
+     case TimeField::AccessedTime:
+ #if (defined(__APPLE__) && defined(__MACH__))
+@@ -1357,7 +1361,12 @@ nsresult nsLocalFile::GetTimeImpl(PRTime* aTime,
+       MOZ_CRASH("Unknown TimeField");
+   }
+ 
++#ifdef XP_AIX
++  // The times in struct stat are of another type, with an int for tv_nsec.
++  *aTime = TimespecToMillis({timespec->tv_sec, timespec->tv_nsec});
++#else
+   *aTime = TimespecToMillis(*timespec);
++#endif
+ 
+   return NS_OK;
+ }
+-- 
+2.51.2
+

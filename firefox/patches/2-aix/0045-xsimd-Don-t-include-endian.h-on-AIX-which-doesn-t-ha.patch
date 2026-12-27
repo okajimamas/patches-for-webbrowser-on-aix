@@ -1,0 +1,27 @@
+From abc57dbe450bf20d0a7a3a4b050b9173f7de7d4b Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:54:26 -0600
+Subject: [PATCH] xsimd: Don't include <endian.h> on AIX, which doesn't
+ have it
+
+---
+ third_party/xsimd/include/xsimd/arch/xsimd_vsx.hpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/third_party/xsimd/include/xsimd/arch/xsimd_vsx.hpp b/third_party/xsimd/include/xsimd/arch/xsimd_vsx.hpp
+index 4a184136dc..667b7188c4 100644
+--- a/third_party/xsimd/include/xsimd/arch/xsimd_vsx.hpp
++++ b/third_party/xsimd/include/xsimd/arch/xsimd_vsx.hpp
+@@ -16,7 +16,9 @@
+ #include "../types/xsimd_vsx_register.hpp"
+ #include "./common/xsimd_common_cast.hpp"
+ 
++#ifndef _AIX // It has no <endian.h>. Nothing here uses it.
+ #include <endian.h>
++#endif
+ 
+ #include <complex>
+ #include <type_traits>
+-- 
+2.51.2
+

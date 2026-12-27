@@ -1,0 +1,34 @@
+From 8c4fa0ef9338bcdbcdfd90cf74ac7c922653cee2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 22:49:19 -0600
+Subject: [PATCH] Swap the bytes of images that are converted for the driver
+
+Copies to formats that can't be drawn to are converted here, in the byte order of the machine. The driver reads uploads as little-endian then, so float images were black.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/libANGLE/renderer/gl/BlitGL.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/libANGLE/renderer/gl/BlitGL.cpp b/src/libANGLE/renderer/gl/BlitGL.cpp
+index c0b34c7..f7b296f 100644
+--- a/src/libANGLE/renderer/gl/BlitGL.cpp
++++ b/src/libANGLE/renderer/gl/BlitGL.cpp
+@@ -871,6 +871,17 @@ angle::Result BlitGL::copySubTextureCPUReadback(const gl::Context *context,
+         destInternalFormatInfo.pixelBytes, 0, destFormatInfo.pixelWriteFunction,
+         destInternalFormatInfo.format, destInternalFormatInfo.componentType, readPixelsArea.width,
+         readPixelsArea.height, 1, unpackFlipY, unpackPremultiplyAlpha, unpackUnmultiplyAlpha);
++    if (gl::BuffersAreByteSwapped())
++    {
++        // The driver expects the byte order of web pages, but this was written in the native one.
++        const size_t typeBytes = gl::GetTypeInfo(destType).bytes;
++        const size_t size      = readPixelsArea.width * readPixelsArea.height *
++                            destInternalFormatInfo.pixelBytes;
++        for (size_t offset = 0; typeBytes > 1 && offset + typeBytes <= size; offset += typeBytes)
++        {
++            std::reverse(destMemory + offset, destMemory + offset + typeBytes);
++        }
++    }
+ 
+     gl::PixelPackState pack;
+     pack.alignment = 1;

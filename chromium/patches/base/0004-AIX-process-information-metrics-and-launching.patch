@@ -1,0 +1,896 @@
+From 6d55d647c1e37ff8b9dcd197716fdf51339aee49 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:09 -0600
+Subject: [PATCH] AIX: process information, metrics and launching
+
+Uses getprocs64(), getthrds64(), getargs() and perfstat. AIX has no clone() or prctl(), so launching doesn't offer the options that need them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ process/internal_aix.cc          | 162 +++++++------------------------
+ process/internal_aix.h           |  81 ++++------------
+ process/launch_posix.cc          |  36 +++++--
+ process/memory_aix.cc            |  49 ++++++++++
+ process/process_aix.cc           |  35 +++++++
+ process/process_handle_aix.cc    |  63 ++++++++++++
+ process/process_handle_linux.cc  |   8 --
+ process/process_iterator_aix.cc  |  57 +++++++++++
+ process/process_metrics.h        |   4 +
+ process/process_metrics_aix.cc   | 148 ++++++++++++++++++++++++++++
+ process/process_metrics_posix.cc |   2 +
+ 11 files changed, 439 insertions(+), 206 deletions(-)
+ create mode 100644 process/memory_aix.cc
+ create mode 100644 process/process_aix.cc
+ create mode 100644 process/process_handle_aix.cc
+ create mode 100644 process/process_iterator_aix.cc
+ create mode 100644 process/process_metrics_aix.cc
+
+diff --git a/process/internal_aix.cc b/process/internal_aix.cc
+index 71809dd..87bb6c9 100644
+--- a/process/internal_aix.cc
++++ b/process/internal_aix.cc
+@@ -1,155 +1,63 @@
+-// Copyright 2012 The Chromium Authors
++// Copyright 2026 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+ #include "base/process/internal_aix.h"
+ 
+-#include <errno.h>
+-#include <fcntl.h>
+ #include <limits.h>
+-#include <sys/procfs.h>
+-#include <unistd.h>
+ 
+-#include <map>
+-#include <string>
+-#include <vector>
++#include <string_view>
+ 
+-#include "base/logging.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+-#include "base/strings/string_util.h"
+-#include "base/threading/thread_restrictions.h"
+-#include "base/time/time.h"
+ 
+-// Not defined on AIX by default.
+-#define NAME_MAX 255
+-
+-namespace base {
+-namespace internalAIX {
+-
+-const char kProcDir[] = "/proc";
+-
+-const char kStatFile[] = "psinfo";  // AIX specific
++namespace base::internalAIX {
+ 
+ FilePath GetProcPidDir(pid_t pid) {
+-  return FilePath(kProcDir).Append(NumberToString(pid));
++  return FilePath("/proc").Append(NumberToString(pid));
+ }
+ 
+ pid_t ProcDirSlotToPid(const char* d_name) {
+-  int i;
+-  for (i = 0; i < NAME_MAX && d_name[i]; ++i) {
+-    if (!IsAsciiDigit(d_name[i])) {
+-      return 0;
+-    }
+-  }
+-  if (i == NAME_MAX) {
+-    return 0;
+-  }
+-
+-  // Read the process's command line.
+-  pid_t pid;
+-  std::string pid_string(d_name);
+-  if (!StringToInt(pid_string, &pid)) {
+-    NOTREACHED();
+-  }
+-  return pid;
+-}
+-
+-bool ReadProcFile(const FilePath& file, struct psinfo* info) {
+-  // Synchronously reading files in /proc is safe.
+-  ScopedAllowBlocking scoped_allow_blocking;
+-  int fileId;
+-  if ((fileId = open(file.value().c_str(), O_RDONLY)) < 0) {
+-    DPLOG(WARNING) << "Failed to open " << file.MaybeAsASCII();
+-    return false;
+-  }
+-
+-  if (read(fileId, info, sizeof(*info)) < 0) {
+-    DPLOG(WARNING) << "Failed to read " << file.MaybeAsASCII();
+-    return false;
+-  }
+-
+-  return true;
+-}
+-
+-bool ReadProcStats(pid_t pid, struct psinfo* info) {
+-  FilePath stat_file = internalAIX::GetProcPidDir(pid).Append(kStatFile);
+-  return ReadProcFile(stat_file, info);
++  int pid;
++  return StringToInt(d_name, &pid) && pid > 0 ? pid : 0;
+ }
+ 
+-bool ParseProcStats(struct psinfo& stats_data,
+-                    std::vector<std::string>* proc_stats) {
+-  // The stat file is formatted as:
+-  // struct psinfo
+-  // see -
+-  // https://www.ibm.com/support/knowledgecenter/ssw_aix_71/com.ibm.aix.files/proc.htm
+-  proc_stats->clear();
+-  // PID.
+-  proc_stats->push_back(NumberToString(stats_data.pr_pid));
+-  // Process name without parentheses. // 1
+-  proc_stats->push_back(stats_data.pr_fname);
+-  // Process State (Not available)  // 2
+-  proc_stats->push_back("0");
+-  // Process id of parent  // 3
+-  proc_stats->push_back(NumberToString(stats_data.pr_ppid));
+-
+-  // Process group id // 4
+-  proc_stats->push_back(NumberToString(stats_data.pr_pgid));
+-
+-  return true;
++bool GetProcEntry(pid_t pid, struct procentry64* entry) {
++  // getprocs64() returns the first process whose id is not less than `index`.
++  pid_t index = pid;
++  return getprocs64(entry, sizeof(*entry), nullptr, 0, &index, 1) == 1 &&
++         static_cast<pid_t>(entry->pi_pid) == pid;
+ }
+ 
+-typedef std::map<std::string, std::string> ProcStatMap;
+-void ParseProcStat(const std::string& contents, ProcStatMap* output) {
+-  StringPairs key_value_pairs;
+-  SplitStringIntoKeyValuePairs(contents, ' ', '\n', &key_value_pairs);
+-  for (size_t i = 0; i < key_value_pairs.size(); ++i) {
+-    output->insert(key_value_pairs[i]);
++std::vector<std::string> GetProcArgs(pid_t pid) {
++  struct procentry64 entry = {};
++  entry.pi_pid = pid;
++  // The arguments are separated by null characters, with two at the end.
++  std::string args(ARG_MAX, '\0');
++  if (getargs(&entry, sizeof(entry), args.data(), args.size()) != 0) {
++    return {};
+   }
++  const size_t end = args.find(std::string_view("\0\0", 2));
++  if (end != std::string::npos) {
++    args.resize(end);
++  }
++  return SplitString(args, std::string_view("\0", 1), KEEP_WHITESPACE,
++                     SPLIT_WANT_ALL);
+ }
+ 
+-int64_t GetProcStatsFieldAsInt64(const std::vector<std::string>& proc_stats,
+-                                 ProcStatsFields field_num) {
+-  DCHECK_GE(field_num, VM_PPID);
+-  CHECK_LT(static_cast<size_t>(field_num), proc_stats.size());
+-
+-  int64_t value;
+-  return StringToInt64(proc_stats[field_num], &value) ? value : 0;
+-}
+-
+-size_t GetProcStatsFieldAsSizeT(const std::vector<std::string>& proc_stats,
+-                                ProcStatsFields field_num) {
+-  DCHECK_GE(field_num, VM_PPID);
+-  CHECK_LT(static_cast<size_t>(field_num), proc_stats.size());
+-
+-  size_t value;
+-  return StringToSizeT(proc_stats[field_num], &value) ? value : 0;
+-}
+-
+-int64_t ReadProcStatsAndGetFieldAsInt64(pid_t pid, ProcStatsFields field_num) {
+-  struct psinfo stats_data;
+-  if (!ReadProcStats(pid, &stats_data)) {
+-    return 0;
+-  }
+-  std::vector<std::string> proc_stats;
+-  if (!ParseProcStats(stats_data, &proc_stats)) {
+-    return 0;
+-  }
++// Both functions read a structure whose fields are called tv_usec. The kernel
++// fills them with nanoseconds for processes, but with microseconds for threads.
+ 
+-  return GetProcStatsFieldAsInt64(proc_stats, field_num);
++TimeDelta GetCpuTime(const struct procentry64& process) {
++  const struct trusage64& usage = process.pi_ru;
++  return Seconds(usage.ru_utime.tv_sec) + Seconds(usage.ru_stime.tv_sec) +
++         Nanoseconds(int64_t{usage.ru_utime.tv_usec} + usage.ru_stime.tv_usec);
+ }
+ 
+-size_t ReadProcStatsAndGetFieldAsSizeT(pid_t pid, ProcStatsFields field_num) {
+-  struct psinfo stats_data;
+-  if (!ReadProcStats(pid, &stats_data)) {
+-    return 0;
+-  }
+-  std::vector<std::string> proc_stats;
+-  if (!ParseProcStats(stats_data, &proc_stats)) {
+-    return 0;
+-  }
+-  return GetProcStatsFieldAsSizeT(proc_stats, field_num);
++TimeDelta GetCpuTime(const struct thrdentry64& thread) {
++  const struct trusage64& usage = thread.ti_ru;
++  return Seconds(usage.ru_utime.tv_sec) + Seconds(usage.ru_stime.tv_sec) +
++         Microseconds(int64_t{usage.ru_utime.tv_usec} + usage.ru_stime.tv_usec);
+ }
+ 
+-}  // namespace internalAIX
+-}  // namespace base
++}  // namespace base::internalAIX
+diff --git a/process/internal_aix.h b/process/internal_aix.h
+index da650fb..497eee4 100644
+--- a/process/internal_aix.h
++++ b/process/internal_aix.h
+@@ -1,4 +1,4 @@
+-// Copyright 2013 The Chromium Authors
++// Copyright 2026 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+@@ -8,80 +8,35 @@
+ #ifndef BASE_PROCESS_INTERNAL_AIX_H_
+ #define BASE_PROCESS_INTERNAL_AIX_H_
+ 
+-#include <stddef.h>
+-#include <stdint.h>
+-#include <unistd.h>
++#include <procinfo.h>
++#include <sys/types.h>
+ 
+ #include <string>
+ #include <vector>
+ 
+ #include "base/files/file_path.h"
++#include "base/time/time.h"
+ 
+-namespace base {
++namespace base::internalAIX {
+ 
+-namespace internalAIX {
++// Returns "/proc/<pid>".
++FilePath GetProcPidDir(pid_t pid);
+ 
+-// "/proc"
+-extern const char kProcDir[];
+-
+-// "psinfo"
+-extern const char kStatFile[];
+-
+-// Returns a FilePath to "/proc/pid".
+-base::FilePath GetProcPidDir(pid_t pid);
+-
+-// Take a /proc directory entry named |d_name|, and if it is the directory for
+-// a process, convert it to a pid_t.
+-// Returns 0 on failure.
+-// e.g. /proc/self/ will return 0, whereas /proc/1234 will return 1234.
++// Converts the name of an entry in /proc to a process id. Returns 0 if the
++// entry is not a process.
+ pid_t ProcDirSlotToPid(const char* d_name);
+ 
+-// Reads /proc/<pid>/stat into |buffer|. Returns true if the file can be read
+-// and is non-empty.
+-bool ReadProcStats(pid_t pid, std::string* buffer);
+-
+-// Takes |stats_data| and populates |proc_stats| with the values split by
+-// spaces. Taking into account the 2nd field may, in itself, contain spaces.
+-// Returns true if successful.
+-bool ParseProcStats(const std::string& stats_data,
+-                    std::vector<std::string>* proc_stats);
+-
+-// Fields from /proc/<pid>/psinfo.
+-// If the ordering ever changes, carefully review functions that use these
+-// values.
+-// For AIX this is the bare minimum that we need. Most of the commented out
+-// fields can still be extracted but currently none of these are required.
+-enum ProcStatsFields {
+-  VM_COMM = 1,  // Filename of executable, without parentheses.
+-  //  VM_STATE          = 2,   // Letter indicating the state of the process.
+-  VM_PPID = 3,  // PID of the parent.
+-  VM_PGRP = 4,  // Process group id.
+-  //  VM_UTIME          = 13,  // Time scheduled in user mode in clock ticks.
+-  //  VM_STIME          = 14,  // Time scheduled in kernel mode in clock ticks.
+-  //  VM_NUMTHREADS     = 19,  // Number of threads.
+-  //  VM_STARTTIME      = 21,  // The time the process started in clock ticks.
+-  //  VM_VSIZE          = 22,  // Virtual memory size in bytes.
+-  //  VM_RSS            = 23,  // Resident Set Size in pages.
+-};
+-
+-// Reads the |field_num|th field from |proc_stats|. Returns 0 on failure.
+-// This version does not handle the first 3 values, since the first value is
+-// simply |pid|, and the next two values are strings.
+-int64_t GetProcStatsFieldAsInt64(const std::vector<std::string>& proc_stats,
+-                                 ProcStatsFields field_num);
+-
+-// Same as GetProcStatsFieldAsInt64(), but for size_t values.
+-size_t GetProcStatsFieldAsSizeT(const std::vector<std::string>& proc_stats,
+-                                ProcStatsFields field_num);
++// Gets the kernel's process table entry of `pid`. Returns false if there is no
++// such process.
++bool GetProcEntry(pid_t pid, struct procentry64* entry);
+ 
+-// Convenience wrapper around GetProcStatsFieldAsInt64(), ParseProcStats() and
+-// ReadProcStats(). See GetProcStatsFieldAsInt64() for details.
+-int64_t ReadProcStatsAndGetFieldAsInt64(pid_t pid, ProcStatsFields field_num);
++// Returns the command line of `pid`, or nothing if it can't be read.
++std::vector<std::string> GetProcArgs(pid_t pid);
+ 
+-// Same as ReadProcStatsAndGetFieldAsInt64() but for size_t values.
+-size_t ReadProcStatsAndGetFieldAsSizeT(pid_t pid, ProcStatsFields field_num);
++// Return the user and system time that a process or thread has used.
++TimeDelta GetCpuTime(const struct procentry64& process);
++TimeDelta GetCpuTime(const struct thrdentry64& thread);
+ 
+-}  // namespace internalAIX
+-}  // namespace base
++}  // namespace base::internalAIX
+ 
+ #endif  // BASE_PROCESS_INTERNAL_AIX_H_
+diff --git a/process/launch_posix.cc b/process/launch_posix.cc
+index 4f9ffed..f4d665a 100644
+--- a/process/launch_posix.cc
++++ b/process/launch_posix.cc
+@@ -14,7 +14,6 @@
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <sys/resource.h>
+-#include <sys/syscall.h>
+ #include <sys/time.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
+@@ -44,8 +43,9 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include <sys/prctl.h>
++#include <sys/syscall.h>
+ #endif
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -107,7 +107,7 @@ sigset_t SetSignalMask(const sigset_t& new_sigmask) {
+   return old_sigmask;
+ }
+ 
+-#if (!BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_AIX) && !BUILDFLAG(IS_CHROMEOS)) || \
++#if (!BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS)) || \
+     (!defined(__i386__) && !defined(__x86_64__) && !defined(__arm__))
+ void ResetChildSignalHandlersToDefaults() {
+   // The previous signal handlers are likely to be meaningless in the child's
+@@ -210,7 +210,7 @@ struct ScopedDIRClose {
+ // Automatically closes |DIR*|s.
+ typedef std::unique_ptr<DIR, ScopedDIRClose> ScopedDIR;
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ static const char kFDDir[] = "/proc/self/fd";
+ #elif BUILDFLAG(IS_SOLARIS)
+ static const char kFDDir[] = "/dev/fd";
+@@ -220,6 +220,9 @@ static const char kFDDir[] = "/dev/fd";
+ static const char kFDDir[] = "/dev/fd";
+ #elif BUILDFLAG(IS_ANDROID)
+ static const char kFDDir[] = "/proc/self/fd";
++#elif BUILDFLAG(IS_AIX)
++// Not used: DirReaderPosix can't read directories on AIX.
++static const char kFDDir[] = "";
+ #endif
+ 
+ void CloseSuperfluousFds(const base::InjectiveMultimap& saved_mapping) {
+@@ -229,6 +232,20 @@ void CloseSuperfluousFds(const base::InjectiveMultimap& saved_mapping) {
+   // Get the maximum number of FDs possible.
+   size_t max_fds = GetMaxFds();
+ 
++#if BUILDFLAG(IS_AIX)
++  // Close everything above the highest descriptor to keep with one call, and
++  // only try the ones below it one by one.
++  int first_unused_fd = STDERR_FILENO + 1;
++  for (size_t j = 0; j < saved_mapping.size(); j++) {
++    if (saved_mapping[j].dest >= first_unused_fd) {
++      first_unused_fd = saved_mapping[j].dest + 1;
++    }
++  }
++  if (fcntl(first_unused_fd, F_CLOSEM, 0) != -1) {
++    max_fds = static_cast<size_t>(first_unused_fd);
++  }
++#endif
++
+   DirReaderPosix fd_dir(kFDDir);
+   if (!fd_dir.IsValid()) {
+     // Fallback case: Try every possible fd.
+@@ -313,6 +330,9 @@ Process LaunchProcess(const std::vector<std::string>& argv,
+   }
+   argv_cstr.push_back(nullptr);
+ 
++  // TODO(aix): Programs that are not part of Chromium must not inherit
++  // XPG_SUS_ENV=ON, which Chromium will set for itself. Some don't start with
++  // it.
+   base::HeapArray<char*> new_environ;
+   char* const empty_environ = nullptr;
+   char* const* old_environ = GetEnvironment();
+@@ -333,7 +353,7 @@ Process LaunchProcess(const std::vector<std::string>& argv,
+   }
+ 
+   pid_t pid;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   if (options.clone_flags) {
+     // Signal handling in this function assumes the creation of a new
+     // process, so we check that a thread is not being created by mistake
+@@ -484,7 +504,7 @@ Process LaunchProcess(const std::vector<std::string>& argv,
+ 
+     CloseSuperfluousFds(fd_shuffle2);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #ifndef PR_SET_NO_NEW_PRIVS
+ #define PR_SET_NO_NEW_PRIVS 38
+ #endif
+@@ -723,7 +743,7 @@ bool GetAppOutputWithExitCode(const std::vector<std::string>& argv,
+   return GetAppOutputInternal(argv, nullptr, false, output, true, exit_code);
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ namespace {
+ 
+ // This function runs on the stack specified on the clone call. It uses longjmp
+@@ -801,6 +821,6 @@ pid_t ForkWithFlags(int flags, pid_t* ptid, pid_t* ctid) {
+ 
+   return 0;
+ }
+-#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ 
+ }  // namespace base
+diff --git a/process/memory_aix.cc b/process/memory_aix.cc
+new file mode 100644
+index 0000000..79e9e36
+--- /dev/null
++++ b/process/memory_aix.cc
+@@ -0,0 +1,49 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/process/memory.h"
++
++#include <stdlib.h>
++
++#include <new>
++
++namespace base {
++
++namespace {
++
++void ReleaseReservationOrTerminate() {
++  if (internal::ReleaseAddressSpaceReservation()) {
++    return;
++  }
++  TerminateBecauseOutOfMemory(0);
++}
++
++}  // namespace
++
++void EnableTerminationOnHeapCorruption() {}
++
++void EnableTerminationOnOutOfMemory() {
++  std::set_new_handler(&ReleaseReservationOrTerminate);
++}
++
++bool AdjustOOMScore(ProcessId process, int score) {
++  // AIX has no such setting.
++  return false;
++}
++
++bool UncheckedMalloc(size_t size, void** result) {
++  *result = malloc(size);
++  return *result != nullptr;
++}
++
++bool UncheckedCalloc(size_t num_items, size_t size, void** result) {
++  *result = calloc(num_items, size);
++  return *result != nullptr;
++}
++
++void UncheckedFree(void* ptr) {
++  free(ptr);
++}
++
++}  // namespace base
+diff --git a/process/process_aix.cc b/process/process_aix.cc
+new file mode 100644
+index 0000000..9ef8365
+--- /dev/null
++++ b/process/process_aix.cc
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/process/process.h"
++
++#include "base/check.h"
++#include "base/process/internal_aix.h"
++
++namespace base {
++
++Time Process::CreationTime() const {
++  struct procentry64 entry;
++  if (!internalAIX::GetProcEntry(Pid(), &entry)) {
++    return Time();
++  }
++  return Time::FromTimeT(entry.pi_start);
++}
++
++// static
++bool Process::CanSetPriority() {
++  return false;
++}
++
++Process::Priority Process::GetPriority() const {
++  DCHECK(IsValid());
++  return Priority::kUserBlocking;
++}
++
++bool Process::SetPriority(Priority priority) {
++  DCHECK(IsValid());
++  return false;
++}
++
++}  // namespace base
+diff --git a/process/process_handle_aix.cc b/process/process_handle_aix.cc
+new file mode 100644
+index 0000000..37abea1
+--- /dev/null
++++ b/process/process_handle_aix.cc
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/process/process_handle.h"
++
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/process/internal_aix.h"
++#include "base/strings/string_split.h"
++#include "base/threading/thread_restrictions.h"
++
++namespace base {
++
++ProcessId GetParentProcessId(ProcessHandle process) {
++  struct procentry64 entry;
++  if (!internalAIX::GetProcEntry(process, &entry)) {
++    return -1;
++  }
++  return static_cast<ProcessId>(entry.pi_ppid);
++}
++
++FilePath GetProcessExecutablePath(ProcessHandle process) {
++  // The kernel doesn't keep the path of the executable. Resolve the first
++  // argument in the way that the shell does.
++  const std::vector<std::string> args = internalAIX::GetProcArgs(process);
++  if (args.empty() || args[0].empty()) {
++    return FilePath();
++  }
++  const FilePath name(args[0]);
++  if (name.IsAbsolute()) {
++    return name;
++  }
++  if (args[0].find('/') != std::string::npos) {
++    FilePath directory;
++    if (!ReadSymbolicLink(internalAIX::GetProcPidDir(process).Append("cwd"),
++                          &directory)) {
++      return FilePath();
++    }
++    return directory.Append(name);
++  }
++  const char* path = getenv("PATH");
++  for (const std::string& directory :
++       SplitString(path ? path : "", ":", KEEP_WHITESPACE, SPLIT_WANT_ALL)) {
++    const FilePath candidate =
++        FilePath(directory.empty() ? "." : directory).Append(name);
++    struct stat info;
++    if (stat(candidate.value().c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
++        access(candidate.value().c_str(), X_OK) == 0) {
++      return candidate;
++    }
++  }
++  return FilePath();
++}
++
++}  // namespace base
+diff --git a/process/process_handle_linux.cc b/process/process_handle_linux.cc
+index f49a3bb..41aeb6b 100644
+--- a/process/process_handle_linux.cc
++++ b/process/process_handle_linux.cc
+@@ -8,21 +8,13 @@
+ #include "base/numerics/safe_conversions.h"
+ #include "base/process/internal_linux.h"
+ #include "build/build_config.h"
+-#if BUILDFLAG(IS_AIX)
+-#include "base/process/internal_aix.h"
+-#endif
+ 
+ namespace base {
+ 
+ ProcessId GetParentProcessId(ProcessHandle process) {
+   ProcessId pid =
+-#if BUILDFLAG(IS_AIX)
+-      internalAIX::ReadProcStatsAndGetFieldAsInt64(process,
+-                                                   internalAIX::VM_PPID);
+-#else
+       checked_cast<ProcessId>(internal::ReadProcStatsAndGetFieldAsInt64(
+           process, internal::VM_PPID));
+-#endif
+   // TODO(zijiehe): Returns 0 if |process| does not have a parent process.
+   if (pid) {
+     return pid;
+diff --git a/process/process_iterator_aix.cc b/process/process_iterator_aix.cc
+new file mode 100644
+index 0000000..d391015
+--- /dev/null
++++ b/process/process_iterator_aix.cc
+@@ -0,0 +1,57 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/process/process_iterator.h"
++
++#include <sys/proc.h>
++
++#include "base/logging.h"
++#include "base/process/internal_aix.h"
++
++namespace base {
++
++ProcessIterator::ProcessIterator(const ProcessFilter* filter)
++    : procfs_dir_(opendir("/proc")), filter_(filter) {
++  if (!procfs_dir_) {
++    PLOG(ERROR) << "opendir /proc";
++  }
++}
++
++ProcessIterator::~ProcessIterator() = default;
++
++bool ProcessIterator::CheckForNextProcess() {
++  if (!procfs_dir_) {
++    return false;
++  }
++
++  while (dirent* const slot = readdir(procfs_dir_.get())) {
++    const pid_t pid = internalAIX::ProcDirSlotToPid(slot->d_name);
++    struct procentry64 process;
++    if (!pid || !internalAIX::GetProcEntry(pid, &process) ||
++        process.pi_state == SZOMB) {
++      continue;
++    }
++    std::vector<std::string> args = internalAIX::GetProcArgs(pid);
++    if (args.empty()) {
++      continue;
++    }
++    entry_.pid_ = pid;
++    entry_.ppid_ = static_cast<ProcessId>(process.pi_ppid);
++    entry_.gid_ = static_cast<ProcessId>(process.pi_pgrp);
++    entry_.exe_file_ = process.pi_comm;
++    entry_.cmd_line_args_ = std::move(args);
++    return true;
++  }
++  return false;
++}
++
++bool NamedProcessIterator::IncludeEntry() {
++  // The kernel only keeps the start of long names.
++  if (executable_name_.substr(0, MAXCOMLEN) != entry().exe_file()) {
++    return false;
++  }
++  return ProcessIterator::IncludeEntry();
++}
++
++}  // namespace base
+diff --git a/process/process_metrics.h b/process/process_metrics.h
+index 5a6105d..9eee781 100644
+--- a/process/process_metrics.h
++++ b/process/process_metrics.h
+@@ -404,10 +404,12 @@ BASE_EXPORT bool GetSystemMemoryInfo(SystemMemoryInfo* meminfo);
+ 
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+     BUILDFLAG(IS_AIX)
++#if !BUILDFLAG(IS_AIX)
+ // Parse the data found in /proc/<pid>/stat and return the sum of the
+ // CPU-related ticks.  Returns -1 on parse error.
+ // Exposed for testing.
+ BASE_EXPORT int ParseProcStatCPU(std::string_view input);
++#endif
+ 
+ // Get the number of threads of |process| as available in /proc/<pid>/stat.
+ // This should be used with care as no synchronization with running threads is
+@@ -415,8 +417,10 @@ BASE_EXPORT int ParseProcStatCPU(std::string_view input);
+ // Returns 0 on failure.
+ BASE_EXPORT int64_t GetNumberOfThreads(ProcessHandle process);
+ 
++#if !BUILDFLAG(IS_AIX)
+ // /proc/self/exe refers to the current executable.
+ BASE_EXPORT extern const char kProcSelfExe[];
++#endif
+ 
+ // Parses a string containing the contents of /proc/meminfo
+ // returns true on success or false for a parsing error
+diff --git a/process/process_metrics_aix.cc b/process/process_metrics_aix.cc
+new file mode 100644
+index 0000000..c0a5b93
+--- /dev/null
++++ b/process/process_metrics_aix.cc
+@@ -0,0 +1,148 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/process/process_metrics.h"
++
++#include <dirent.h>
++#include <libperfstat.h>
++#include <procinfo.h>
++#include <sys/resource.h>
++
++#include <algorithm>
++#include <array>
++#include <limits>
++#include <memory>
++
++#include "base/memory/ptr_util.h"
++#include "base/process/internal_aix.h"
++
++namespace base {
++
++namespace {
++
++// perfstat counts memory in units of 4 KB, whatever the page size is.
++ByteSize FromFrames(u_longlong_t frames) {
++  return ByteSize(uint64_t{frames} * 4096);
++}
++
++}  // namespace
++
++// static
++std::unique_ptr<ProcessMetrics> ProcessMetrics::CreateProcessMetrics(
++    ProcessHandle process) {
++  return WrapUnique(new ProcessMetrics(process));
++}
++
++ProcessMetrics::ProcessMetrics(ProcessHandle process)
++    : process_(process), last_absolute_idle_wakeups_(0) {}
++
++base::expected<ProcessMemoryInfo, ProcessUsageError>
++ProcessMetrics::GetMemoryInfo() const {
++  struct procentry64 entry;
++  if (!internalAIX::GetProcEntry(process_, &entry)) {
++    return base::unexpected(ProcessUsageError::kProcessNotFound);
++  }
++  ProcessMemoryInfo info;
++  info.resident_set_bytes =
++      (uint64_t{entry.pi_drss} + uint64_t{entry.pi_trss}) * 4096;
++  return info;
++}
++
++base::expected<TimeDelta, ProcessCPUUsageError>
++ProcessMetrics::GetCumulativeCPUUsage() {
++  struct procentry64 entry;
++  if (!internalAIX::GetProcEntry(process_, &entry)) {
++    return base::unexpected(ProcessCPUUsageError::kProcessNotFound);
++  }
++  return base::ok(internalAIX::GetCpuTime(entry));
++}
++
++bool ProcessMetrics::GetCumulativeCPUUsagePerThread(
++    CPUUsagePerThread& cpu_per_thread) {
++  cpu_per_thread.clear();
++  std::array<struct thrdentry64, 16> threads;
++  tid64_t index = 0;
++  int count;
++  do {
++    count = getthrds64(process_, threads.data(), sizeof(threads[0]), &index,
++                       threads.size());
++    for (int i = 0; i < count; ++i) {
++      const struct thrdentry64& thread = threads[static_cast<size_t>(i)];
++      cpu_per_thread.emplace_back(
++          PlatformThreadId(static_cast<pid_t>(thread.ti_tid)),
++          internalAIX::GetCpuTime(thread));
++    }
++  } while (count == static_cast<int>(threads.size()));
++  return !cpu_per_thread.empty();
++}
++
++int ProcessMetrics::GetIdleWakeupsPerSecond() {
++  struct procentry64 entry;
++  if (!internalAIX::GetProcEntry(process_, &entry)) {
++    return 0;
++  }
++  return CalculateIdleWakeupsPerSecond(
++      static_cast<uint64_t>(entry.pi_ru.ru_nvcsw));
++}
++
++int ProcessMetrics::GetOpenFdCount() const {
++  std::unique_ptr<DIR, decltype(&closedir)> directory(
++      opendir(internalAIX::GetProcPidDir(process_).Append("fd").value().c_str()),
++      &closedir);
++  if (!directory) {
++    return -1;
++  }
++  int count = 0;
++  while (const dirent* entry = readdir(directory.get())) {
++    if (entry->d_name[0] != '.') {
++      ++count;
++    }
++  }
++  return count;
++}
++
++int ProcessMetrics::GetOpenFdSoftLimit() const {
++  struct procentry64 entry;
++  if (!internalAIX::GetProcEntry(process_, &entry)) {
++    return -1;
++  }
++  return static_cast<int>(
++      std::min<uint64_t>(entry.pi_rlimit[RLIMIT_NOFILE].rlim_cur,
++                         std::numeric_limits<int>::max()));
++}
++
++int64_t GetNumberOfThreads(ProcessHandle process) {
++  struct procentry64 entry;
++  return internalAIX::GetProcEntry(process, &entry) ? entry.pi_thcount : 0;
++}
++
++size_t GetSystemCommitCharge() {
++  perfstat_memory_total_t memory;
++  if (perfstat_memory_total(nullptr, &memory, sizeof(memory), 1) != 1) {
++    return 0;
++  }
++  return (memory.real_total - memory.real_free - memory.numperm) * 4;
++}
++
++bool GetSystemMemoryInfo(SystemMemoryInfo* meminfo) {
++  perfstat_memory_total_t memory;
++  if (perfstat_memory_total(nullptr, &memory, sizeof(memory), 1) != 1) {
++    return false;
++  }
++  meminfo->total = FromFrames(memory.real_total);
++  meminfo->free = FromFrames(memory.real_free);
++  // AIX fills free memory with file pages, so only this value says how much
++  // programs can still get.
++  meminfo->available = FromFrames(memory.real_avail);
++  meminfo->cached = FromFrames(memory.numperm);
++  meminfo->swap_total = FromFrames(memory.pgsp_total);
++  meminfo->swap_free = FromFrames(memory.pgsp_free);
++  return true;
++}
++
++ByteSize SystemMemoryInfo::GetAvailablePhysicalMemory() const {
++  return available;
++}
++
++}  // namespace base
+diff --git a/process/process_metrics_posix.cc b/process/process_metrics_posix.cc
+index 2052000..c63670b 100644
+--- a/process/process_metrics_posix.cc
++++ b/process/process_metrics_posix.cc
+@@ -136,6 +136,8 @@ size_t ProcessMetrics::GetMallocUsage() {
+   return stats.size_in_use;
+ #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+   return GetMallocUsageMallinfo();
++#elif BUILDFLAG(IS_AIX)
++  return mallinfo().arena;
+ #elif BUILDFLAG(IS_FUCHSIA)
+   // TODO(fuchsia): Not currently exposed. https://crbug.com/735087.
+   return 0;

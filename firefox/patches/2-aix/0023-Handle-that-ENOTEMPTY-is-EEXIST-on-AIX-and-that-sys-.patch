@@ -1,0 +1,78 @@
+From 32bf7790195059348b7bdfebaaac6571368aea93 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:40:13 -0600
+Subject: [PATCH] Handle that ENOTEMPTY is EEXIST on AIX, and that
+ <sys/dir.h> defines STAT
+
+---
+ third_party/abseil-cpp/absl/status/status.cc | 2 ++
+ xpcom/io/nsLocalFile.h                       | 2 ++
+ xpcom/io/nsLocalFileUnix.cpp                 | 6 ++++++
+ xpcom/io/nsLocalFileUnix.h                   | 5 +++++
+ 4 files changed, 15 insertions(+)
+
+diff --git a/third_party/abseil-cpp/absl/status/status.cc b/third_party/abseil-cpp/absl/status/status.cc
+index 72a2526083..539c44896c 100644
+--- a/third_party/abseil-cpp/absl/status/status.cc
++++ b/third_party/abseil-cpp/absl/status/status.cc
+@@ -298,7 +298,9 @@ StatusCode ErrnoToStatusCode(int error_number) {
+ #endif
+     case EROFS:  // Read only file system
+       return StatusCode::kPermissionDenied;
++#if ENOTEMPTY != EEXIST  // They are the same on AIX.
+     case ENOTEMPTY:   // Directory not empty
++#endif
+     case EISDIR:      // Is a directory
+     case ENOTDIR:     // Not a directory
+     case EADDRINUSE:  // Address already in use
+diff --git a/xpcom/io/nsLocalFile.h b/xpcom/io/nsLocalFile.h
+index 39c8388f56..bb265df98d 100644
+--- a/xpcom/io/nsLocalFile.h
++++ b/xpcom/io/nsLocalFile.h
+@@ -83,8 +83,10 @@ inline nsresult nsresultForErrno(int aErr) {
+     case EROFS: /*     Read-only file system. */
+       return NS_ERROR_FILE_READ_ONLY;
+ #endif
++#if ENOTEMPTY != EEXIST /* They are the same on AIX. */
+     case ENOTEMPTY:
+       return NS_ERROR_FILE_DIR_NOT_EMPTY;
++#endif
+     /* Note that nsIFile.createUnique() returns
+        NS_ERROR_FILE_TOO_BIG when it cannot create a temporary
+        file with a unique filename.
+diff --git a/xpcom/io/nsLocalFileUnix.cpp b/xpcom/io/nsLocalFileUnix.cpp
+index 3875223f98..138e391b68 100644
+--- a/xpcom/io/nsLocalFileUnix.cpp
++++ b/xpcom/io/nsLocalFileUnix.cpp
+@@ -1296,6 +1296,12 @@ nsLocalFile::Remove(bool aRecursive, uint32_t* aRemoveCount) {
+     }
+ 
+     rv = NSRESULT_FOR_RETURN(rmdir(mPath.get()));
++#ifdef XP_AIX
++    // ENOTEMPTY is EEXIST on AIX. rmdir() only fails with it for this reason.
++    if (rv == NS_ERROR_FILE_ALREADY_EXISTS) {
++      rv = NS_ERROR_FILE_DIR_NOT_EMPTY;
++    }
++#endif
+     if (NS_FAILED(rv)) {
+       return rv;
+     }
+diff --git a/xpcom/io/nsLocalFileUnix.h b/xpcom/io/nsLocalFileUnix.h
+index ad45a7a762..b1e81bd4c0 100644
+--- a/xpcom/io/nsLocalFileUnix.h
++++ b/xpcom/io/nsLocalFileUnix.h
+@@ -10,6 +10,11 @@
+ #define _nsLocalFileUNIX_H_
+ 
+ #include <sys/stat.h>
++#ifdef XP_AIX
++// This defines STAT. Include it here, so that it doesn't redefine ours later.
++#  include <sys/dir.h>
++#  undef STAT
++#endif
+ 
+ #include "nscore.h"
+ #include "nsString.h"
+-- 
+2.51.2
+

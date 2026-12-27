@@ -1,0 +1,88 @@
+From b7db976273b708fb1b4b6451d3bcca4a91d8902d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:11 -0600
+Subject: [PATCH] AIX: limits of the stack
+
+pthread_getthrds_np() gives them, as in V8. navigator.platform is the one of Linux.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../core/execution_context/navigator_base.cc  |  3 +-
+ renderer/platform/wtf/stack_util.cc           | 29 +++++++++++++++++++
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/renderer/core/execution_context/navigator_base.cc b/renderer/core/execution_context/navigator_base.cc
+index cccfafe8..15f7827c 100644
+--- a/renderer/core/execution_context/navigator_base.cc
++++ b/renderer/core/execution_context/navigator_base.cc
+@@ -32,7 +32,8 @@ String GetReducedNavigatorPlatform() {
+   return "Win32";
+ #elif BUILDFLAG(IS_FUCHSIA)
+   return "";
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
++    BUILDFLAG(IS_AIX)
+   return "Linux x86_64";
+ #elif BUILDFLAG(IS_IOS)
+   return "iPhone";
+diff --git a/renderer/platform/wtf/stack_util.cc b/renderer/platform/wtf/stack_util.cc
+index f9e1600a..ba07d946 100644
+--- a/renderer/platform/wtf/stack_util.cc
++++ b/renderer/platform/wtf/stack_util.cc
+@@ -8,6 +8,10 @@
+ #include "base/notreached.h"
+ #include "third_party/blink/renderer/platform/wtf/threading.h"
+ 
++#if BUILDFLAG(IS_AIX)
++#include <pthread.h>
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+ #include <windows.h>
+ 
+@@ -24,6 +28,20 @@ extern "C" void* __libc_stack_end;  // NOLINT
+ 
+ namespace blink {
+ 
++#if BUILDFLAG(IS_AIX)
++namespace {
++
++bool GetThreadInfo(__pthrdsinfo* info) {
++  pthread_t thread = pthread_self();
++  int regs_size = 0;
++  return pthread_getthrds_np(&thread, PTHRDSINFO_QUERY_ALL, info, sizeof(*info),
++                             nullptr, &regs_size) == 0 &&
++         info->__pi_stackend > info->__pi_stackaddr;
++}
++
++}  // namespace
++#endif
++
+ size_t GetUnderestimatedStackSize() {
+ // FIXME: ASAN bot uses a fake stack as a thread stack frame,
+ // and its size is different from the value which APIs tells us.
+@@ -92,6 +110,13 @@ size_t GetUnderestimatedStackSize() {
+ #endif
+   }
+   return pthread_get_stacksize_np(pthread_self());
++#elif BUILDFLAG(IS_AIX)
++  __pthrdsinfo info;
++  if (GetThreadInfo(&info)) {
++    return static_cast<size_t>(static_cast<char*>(info.__pi_stackend) -
++                               static_cast<char*>(info.__pi_stackaddr));
++  }
++  return 512 * 1024;
+ #elif BUILDFLAG(IS_WIN) && defined(COMPILER_MSVC)
+   return Threading::ThreadStackSize();
+ #else
+@@ -140,6 +165,10 @@ void* GetStackStartImpl() {
+ #endif
+ #elif BUILDFLAG(IS_APPLE)
+   return pthread_get_stackaddr_np(pthread_self());
++#elif BUILDFLAG(IS_AIX)
++  __pthrdsinfo info;
++  CHECK(GetThreadInfo(&info));
++  return info.__pi_stackend;
+ #elif BUILDFLAG(IS_WIN) && defined(COMPILER_MSVC)
+ // On Windows stack limits for the current thread are available in
+ // the thread information block (TIB).

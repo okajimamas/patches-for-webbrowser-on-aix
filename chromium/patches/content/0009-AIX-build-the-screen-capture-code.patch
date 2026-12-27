@@ -1,0 +1,36 @@
+From 07c2b671057f2b94fa9e80fdf850eeb4a6ab2786 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 23:48:43 -0600
+Subject: [PATCH] AIX: build the screen capture code
+
+Upstream expects it on every desktop system. WebRTC's capturers do nothing here, but tabs can be captured. The font of the system isn't part of the renderer preferences.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/renderer_host/render_view_host_impl.cc | 2 --
+ public/common/features.gni                     | 2 +-
+ 2 files changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/browser/renderer_host/render_view_host_impl.cc b/browser/renderer_host/render_view_host_impl.cc
+index 1c0b4a6..2702e08 100644
+--- a/browser/renderer_host/render_view_host_impl.cc
++++ b/browser/renderer_host/render_view_host_impl.cc
+@@ -284,8 +284,6 @@ void RenderViewHostImpl::GetPlatformSpecificPrefs(
+   } else {
+     prefs->system_font_family_name = gfx::Font().GetFontName();
+   }
+-#elif BUILDFLAG(IS_AIX)
+-  prefs->system_font_family_name = gfx::Font().GetFontName();
+ #elif BUILDFLAG(IS_FUCHSIA)
+   // Make Blink's "focus ring" invisible. The focus ring is a hairline border
+   // that's rendered around clickable targets.
+diff --git a/public/common/features.gni b/public/common/features.gni
+index 3f9e89a..fd6bbc0 100644
+--- a/public/common/features.gni
++++ b/public/common/features.gni
+@@ -20,4 +20,4 @@ declare_args() {
+ # is only enabled for desktop Android, but should be enabled on all Android
+ # at some point once the feature is stable. See crbug.com/40418135.
+ enable_screen_capture = is_linux || is_chromeos || (is_apple && use_blink) ||
+-                        is_win || is_android || is_fuchsia
++                        is_win || is_android || is_fuchsia || current_os == "aix"

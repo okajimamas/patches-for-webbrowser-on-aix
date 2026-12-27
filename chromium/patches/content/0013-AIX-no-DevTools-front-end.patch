@@ -1,0 +1,59 @@
+From 21052ae357fde6cc226744922cc44fa8a604f79d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 01:50:18 -0600
+Subject: [PATCH] AIX: no DevTools front end
+
+content_shell can't open its DevTools window; remote debugging works.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/BUILD.gn                              |  2 ++
+ .../devtools/devtools_frontend_host_none.cc   | 26 +++++++++++++++++++
+ 2 files changed, 28 insertions(+)
+ create mode 100644 browser/devtools/devtools_frontend_host_none.cc
+
+diff --git a/browser/BUILD.gn b/browser/BUILD.gn
+index 6004921..e4f20fb 100644
+--- a/browser/BUILD.gn
++++ b/browser/BUILD.gn
+@@ -3582,6 +3582,8 @@ source_set("browser") {
+       "//content/browser/devtools:devtools_resources",
+       "//content/browser/devtools:devtools_resources_extern",
+     ]
++  } else if (current_os == "aix") {
++    sources += [ "devtools/devtools_frontend_host_none.cc" ]
+   }
+ 
+   if (!is_android && !is_ios && !is_fuchsia) {
+diff --git a/browser/devtools/devtools_frontend_host_none.cc b/browser/devtools/devtools_frontend_host_none.cc
+new file mode 100644
+index 0000000..a41edfc
+--- /dev/null
++++ b/browser/devtools/devtools_frontend_host_none.cc
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// For builds without the DevTools front end.
++
++#include <memory>
++#include <string>
++
++#include "content/public/browser/devtools_frontend_host.h"
++
++namespace content {
++
++// static
++std::unique_ptr<DevToolsFrontendHost> DevToolsFrontendHost::Create(
++    RenderFrameHost* frame_host,
++    const HandleMessageCallback& handle_message_callback) {
++  return nullptr;
++}
++
++// static
++void DevToolsFrontendHost::SetupExtensionsAPI(
++    RenderFrameHost* frame_host,
++    const std::string& extension_api) {}
++
++}  // namespace content

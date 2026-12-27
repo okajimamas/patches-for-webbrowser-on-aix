@@ -1,0 +1,91 @@
+From b35eb93f5c153e4d06212df0d8cf10d8c9531f29 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:44:35 -0600
+Subject: [PATCH] Read 16-bit strings of DevTools messages correctly on big
+ endian
+
+They are sent with the low byte first. Values gave numbers where fromUTF16LE() wants bytes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crdtp/chromium/protocol_traits.cc | 23 ++++++++++++++++-------
+ lib/Values_cpp.template           | 11 +++++++++--
+ 2 files changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/crdtp/chromium/protocol_traits.cc b/crdtp/chromium/protocol_traits.cc
+index 1f06aa9..ea197bb 100644
+--- a/crdtp/chromium/protocol_traits.cc
++++ b/crdtp/chromium/protocol_traits.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/inspector_protocol/crdtp/chromium/protocol_traits.h"
+ 
++#include <string>
+ #include <string_view>
+ #include <utility>
+ 
+@@ -18,6 +19,19 @@
+ 
+ namespace crdtp {
+ 
++namespace {
++
++// Strings are sent with the low byte of each character first.
++std::u16string FromUTF16LE(span<uint8_t> bytes) {
++  std::u16string result(bytes.size() / 2, u'\0');
++  for (size_t i = 0; i < result.size(); ++i) {
++    result[i] = static_cast<char16_t>(bytes[2 * i] | bytes[2 * i + 1] << 8);
++  }
++  return result;
++}
++
++}  // namespace
++
+ Binary::Binary() : bytes_(new base::RefCountedBytes) {}
+ Binary::Binary(const Binary& binary) : bytes_(binary.bytes_) {}
+ Binary::Binary(scoped_refptr<base::RefCountedMemory> bytes) : bytes_(bytes) {}
+@@ -98,10 +112,7 @@ bool ProtocolTypeTraits<std::string>::Deserialize(DeserializerState* state,
+   }
+   if (tokenizer->TokenTag() == cbor::CBORTokenTag::STRING16) {
+     const auto str = tokenizer->GetString16WireRep();
+-    // In Chromium, we do not support big endian architectures, so no conversion
+-    // is needed to interpret UTF16LE.
+-    base::UTF16ToUTF8(reinterpret_cast<const char16_t*>(str.data()),
+-                      str.size() / 2, value);
++    *value = base::UTF16ToUTF8(FromUTF16LE(str));
+     return true;
+   }
+   state->RegisterError(Error::BINDINGS_STRING_VALUE_EXPECTED);
+@@ -181,9 +192,7 @@ bool ProtocolTypeTraits<base::Value>::Deserialize(DeserializerState* state,
+     }
+     case cbor::CBORTokenTag::STRING16: {
+       const auto str = tokenizer->GetString16WireRep();
+-      // TODO(caseq): support big-endian architectures when needed.
+-      *value = base::Value(std::u16string_view(
+-          reinterpret_cast<const char16_t*>(str.data()), str.size() / 2));
++      *value = base::Value(FromUTF16LE(str));
+       break;
+     }
+ 
+diff --git a/lib/Values_cpp.template b/lib/Values_cpp.template
+index abeee79..51d1281 100644
+--- a/lib/Values_cpp.template
++++ b/lib/Values_cpp.template
+@@ -82,8 +82,15 @@ class ValueParserHandler : public ParserHandler {
+   }
+ 
+   void HandleString16(span<uint16_t> chars) override {
+-    AddStringToParent(
+-        StringUtil::fromUTF16LE(chars.data(), chars.size()));
++    // The parser hands over numbers, but fromUTF16LE() wants bytes.
++    std::vector<uint8_t> bytes;
++    bytes.reserve(2 * chars.size());
++    for (uint16_t c : chars) {
++      bytes.push_back(static_cast<uint8_t>(c));
++      bytes.push_back(static_cast<uint8_t>(c >> 8));
++    }
++    AddStringToParent(StringUtil::fromUTF16LE(
++        reinterpret_cast<const uint16_t*>(bytes.data()), chars.size()));
+   }
+ 
+   void HandleBinary(span<uint8_t> bytes) override {

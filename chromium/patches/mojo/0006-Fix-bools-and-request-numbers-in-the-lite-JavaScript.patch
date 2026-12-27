@@ -1,0 +1,65 @@
+From 337fbb708fd5c7aac17e81d517205cd4f70fa068 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Fix bools and request numbers in the lite JavaScript bindings
+ on big endian
+
+Bit fields start at the most significant bit there, so every bool field from a WebUI page arrived wrong; the history page made the browser stop. The lower half of the 64-bit request number is in the second word, so no reply found its request.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ public/js/bindings_lite.js | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/public/js/bindings_lite.js b/public/js/bindings_lite.js
+index df0f4a9..8caf6f6 100644
+--- a/public/js/bindings_lite.js
++++ b/public/js/bindings_lite.js
+@@ -50,6 +50,17 @@ mojo.internal.kHostLittleEndian = (function() {
+   return !!wordBytes[0];
+ })();
+ 
++/**
++ * The bools of a struct or union are bit fields in C++. Compilers allocate
++ * those from the most significant bit on big-endian hosts. Bools in arrays are
++ * not bit fields: there the first one is always the least significant bit.
++ * @param {number} bitOffset
++ * @return {number}
++ */
++mojo.internal.toFieldBit = function(bitOffset) {
++  return mojo.internal.kHostLittleEndian ? bitOffset : 7 - bitOffset;
++};
++
+ /**
+  * @param {*} x
+  * @return {boolean}
+@@ -1276,7 +1287,10 @@ mojo.internal.deserializeMessageHeader = function(data) {
+     flags: data.getUint32(16, mojo.internal.kHostLittleEndian),
+     requestId: (headerVersion < 1) ?
+         0 :
+-        data.getUint32(24, mojo.internal.kHostLittleEndian),
++        // The lower half of a 64-bit number.
++        data.getUint32(
++            mojo.internal.kHostLittleEndian ? 24 : 28,
++            mojo.internal.kHostLittleEndian),
+   };
+ };
+ 
+@@ -1398,13 +1412,15 @@ mojo.internal.UnionSpec;
+ mojo.internal.Bool = {
+   $: {
+     encode: function(value, encoder, byteOffset, bitOffset, nullable) {
+-      encoder.encodeBool(byteOffset, bitOffset, value);
++      encoder.encodeBool(
++          byteOffset, mojo.internal.toFieldBit(bitOffset), value);
+     },
+     encodeNull: function(encoder, byteOffset) {
+       throw new Error('encoding bool null from type is not implemented');
+     },
+     decode: function(decoder, byteOffset, bitOffset, nullable) {
+-      return decoder.decodeBool(byteOffset, bitOffset);
++      return decoder.decodeBool(
++          byteOffset, mojo.internal.toFieldBit(bitOffset));
+     },
+     // Bool has specialized serialize/deserialize logic to bit pack. However,
+     // memory allocation is still a single byte.

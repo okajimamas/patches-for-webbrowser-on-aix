@@ -1,0 +1,114 @@
+From af5af967fb8653f4687a9a95110a0d57b0c315d5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 06:35:33 -0600
+Subject: [PATCH] AIX: build Rust code with the system's stable rustc
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ rust/allocator/BUILD.gn                       | 31 ++++++++++++++-----
+ .../alloc_error_handler_impl_ffi_aix.rs       | 15 +++++++++
+ rust/gni_impl/rustc_wrapper.py                | 10 ++++++
+ toolchain/gcc_toolchain.gni                   |  4 +++
+ 4 files changed, 52 insertions(+), 8 deletions(-)
+ create mode 100644 rust/allocator/alloc_error_handler_impl_ffi_aix.rs
+
+diff --git a/rust/allocator/BUILD.gn b/rust/allocator/BUILD.gn
+index fb03116..1d5df64 100644
+--- a/rust/allocator/BUILD.gn
++++ b/rust/allocator/BUILD.gn
+@@ -97,15 +97,30 @@ if (toolchain_has_rust) {
+     }
+   }
+ 
+-  rust_bindgen("alloc_error_handler_impl_ffi") {
+-    deps = [ ":alloc_error_handler_impl" ]
+-    header = "alloc_error_handler_impl.h"
+-    cpp = true
+-    visibility = [ ":*" ]
++  if (current_os == "aix") {
++    # There is no bindgen for AIX.
++    rust_static_library("alloc_error_handler_impl_ffi") {
++      deps = [ ":alloc_error_handler_impl" ]
++      sources = [ "alloc_error_handler_impl_ffi_aix.rs" ]
++      crate_root = "alloc_error_handler_impl_ffi_aix.rs"
++      visibility = [ ":*" ]
++      allow_unsafe = true
+ 
+-    # Giving an explicit `crate_name`, because `allocator` target needs to
+-    # set `no_chromium_prelude` and cannot import mangled crate names.
+-    crate_name = "alloc_error_handler_impl_ffi"
++      crate_name = "alloc_error_handler_impl_ffi"
++      no_allocator_crate = true
++      no_chromium_prelude = true
++    }
++  } else {
++    rust_bindgen("alloc_error_handler_impl_ffi") {
++      deps = [ ":alloc_error_handler_impl" ]
++      header = "alloc_error_handler_impl.h"
++      cpp = true
++      visibility = [ ":*" ]
++
++      # Giving an explicit `crate_name`, because `allocator` target needs to
++      # set `no_chromium_prelude` and cannot import mangled crate names.
++      crate_name = "alloc_error_handler_impl_ffi"
++    }
+   }
+ 
+   static_library("alloc_error_handler_impl") {
+diff --git a/rust/allocator/alloc_error_handler_impl_ffi_aix.rs b/rust/allocator/alloc_error_handler_impl_ffi_aix.rs
+new file mode 100644
+index 0000000..b801a3a
+--- /dev/null
++++ b/rust/allocator/alloc_error_handler_impl_ffi_aix.rs
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++//! Bindings of `alloc_error_handler_impl.h` in the shape that bindgen gives
++//! them. There is no bindgen for AIX.
++
++pub mod root {
++    pub mod rust_allocator_internal {
++        unsafe extern "C" {
++            #[link_name = "_ZN23rust_allocator_internal24alloc_error_handler_implEv"]
++            pub fn alloc_error_handler_impl();
++        }
++    }
++}
+diff --git a/rust/gni_impl/rustc_wrapper.py b/rust/gni_impl/rustc_wrapper.py
+index 9c0fd9e..c0367f3 100755
+--- a/rust/gni_impl/rustc_wrapper.py
++++ b/rust/gni_impl/rustc_wrapper.py
+@@ -320,6 +320,16 @@ def main():
+   _SaveRustEnvAndFlags(args.dump_rustc_env_and_flags, rustenv, rustc_args)
+   ConvertPathsToAbsolute(rustenv)
+   env = os.environ.copy() | rustenv
++  if sys.platform.startswith("aix"):
++    # The only Rust for AIX is a stable release. Allow the unstable features
++    # that Chromium uses.
++    env["RUSTC_BOOTSTRAP"] = "1"
++    # With clang as the linker, rustc passes options of the GNU linker. Let it
++    # run the system linker itself, which it knows how to do.
++    rustc_args = [
++        a for a in rustc_args
++        if not a.startswith(("-Clinker=", "-Clink-arg=", "-Clink-self"))
++    ]
+ 
+   # Add `--emit` and `-o` flags into the `rustc` invocation
+   # (but do this _after_ the `_SaveRustEnvAndFlags` call above).
+diff --git a/toolchain/gcc_toolchain.gni b/toolchain/gcc_toolchain.gni
+index 9ae9fff..5aa9394 100644
+--- a/toolchain/gcc_toolchain.gni
++++ b/toolchain/gcc_toolchain.gni
+@@ -783,6 +783,10 @@ template("single_gcc_toolchain") {
+         pool = "//build/toolchain:link_pool($default_toolchain)"
+ 
+         default_output_extension = default_shlib_extension
++        if (toolchain_args.current_os == "aix") {
++          # rustc only looks for shared objects with this suffix on AIX.
++          default_output_extension = ".a"
++        }
+         output_prefix = "lib"
+         default_output_dir = "{{root_out_dir}}${default_shlib_subdir}"
+         description = "RUST(MACRO) {{output}}"

@@ -1,0 +1,29 @@
+From 0242cd76a12eabe7118c71530b42a3ee0d842c04 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 22:49:19 -0600
+Subject: [PATCH] Read 16-bit images from Mesa without the workaround
+
+Mesa accepts RGBA with 16 bits, but not the formats the workaround uses.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/libANGLE/renderer/gl/renderergl_utils.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/libANGLE/renderer/gl/renderergl_utils.cpp b/src/libANGLE/renderer/gl/renderergl_utils.cpp
+index 5e61a84..d2498a4 100644
+--- a/src/libANGLE/renderer/gl/renderergl_utils.cpp
++++ b/src/libANGLE/renderer/gl/renderergl_utils.cpp
+@@ -2464,9 +2464,10 @@ void InitializeFeatures(const FunctionsGL *functions, angle::FeaturesGL *feature
+     // Ported from gpu_driver_bug_list.json (#184)
+     ANGLE_FEATURE_CONDITION(features, preAddTexelFetchOffsets, IsApple() && isIntel);
+ 
+-    // Workaround for the widespread OpenGL ES driver implementaion bug
++    // Workaround for the widespread OpenGL ES driver implementaion bug. Mesa doesn't have it, and
++    // rejects the formats that the workaround reads.
+     ANGLE_FEATURE_CONDITION(features, readPixelsUsingImplementationColorReadFormatForNorm16,
+-                            !isIntel && functions->standard == STANDARD_GL_ES &&
++                            !isIntel && !isMesa && functions->standard == STANDARD_GL_ES &&
+                                 functions->isAtLeastGLES(gl::Version(3, 1)) &&
+                                 functions->hasGLESExtension("GL_EXT_texture_norm16"));
+ 

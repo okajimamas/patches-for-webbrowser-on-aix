@@ -1,0 +1,56 @@
+From e6108f4dbe9acb5e62fac9981f6f36f82444f28e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:39 -0600
+Subject: [PATCH] Do not start Bluetooth on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/chrome_browser_main_linux.cc          | 5 +++--
+ browser/metrics/bluetooth_metrics_provider.cc | 6 ++++++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/browser/chrome_browser_main_linux.cc b/browser/chrome_browser_main_linux.cc
+index e81bd1eea..c6f9e6fdd 100644
+--- a/browser/chrome_browser_main_linux.cc
++++ b/browser/chrome_browser_main_linux.cc
+@@ -134,8 +134,9 @@ void ChromeBrowserMainPartsLinux::PostBrowserStart() {
+ #endif  // BUILDFLAG(USE_DBUS) && !BUILDFLAG(IS_CHROMEOS)
+ 
+ void ChromeBrowserMainPartsLinux::PostDestroyThreads() {
+-#if BUILDFLAG(IS_CHROMEOS)
+-  // No-op; per PostBrowserStart() comment, this is done elsewhere.
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++  // No-op; per PostBrowserStart() comment, this is done elsewhere. AIX has no
++  // Bluetooth.
+ #else
+   bluez::BluezDBusManager::Shutdown();
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+diff --git a/browser/metrics/bluetooth_metrics_provider.cc b/browser/metrics/bluetooth_metrics_provider.cc
+index 5def5490f..7f0fac226 100644
+--- a/browser/metrics/bluetooth_metrics_provider.cc
++++ b/browser/metrics/bluetooth_metrics_provider.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/functional/bind.h"
+ #include "base/metrics/histogram_functions.h"
++#include "build/build_config.h"
+ #include "device/bluetooth/floss/floss_features.h"
+ 
+ namespace metrics {
+@@ -15,11 +16,16 @@ BluetoothMetricsProvider::BluetoothMetricsProvider() = default;
+ BluetoothMetricsProvider::~BluetoothMetricsProvider() = default;
+ 
+ bool BluetoothMetricsProvider::ProvideHistograms() {
++#if BUILDFLAG(IS_AIX)
++  // There is no Bluetooth on AIX.
++  return false;
++#else
+   base::UmaHistogramEnumeration("Bluetooth.StackName",
+                                 floss::features::IsFlossEnabled()
+                                     ? BluetoothStackName::kFloss
+                                     : BluetoothStackName::kBlueZ);
+   return true;
++#endif
+ }
+ 
+ }  // namespace metrics

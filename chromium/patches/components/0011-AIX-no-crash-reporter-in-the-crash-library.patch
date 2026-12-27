@@ -1,0 +1,97 @@
+From 019e861c1c8f314d9fc84a93451a62ac5e987799 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 05:13:59 -0600
+Subject: [PATCH] AIX: no crash reporter in the crash library
+
+Crashpad has no AIX support. crashpad_aix.cc has the same interface and does nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crash/core/app/BUILD.gn        | 14 +++++++++--
+ crash/core/app/crashpad_aix.cc | 45 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 57 insertions(+), 2 deletions(-)
+ create mode 100644 crash/core/app/crashpad_aix.cc
+
+diff --git a/crash/core/app/BUILD.gn b/crash/core/app/BUILD.gn
+index bdea186b..b0513d32 100644
+--- a/crash/core/app/BUILD.gn
++++ b/crash/core/app/BUILD.gn
+@@ -83,7 +83,17 @@ static_library("app") {
+     "//third_party/crashpad/crashpad/util",
+   ]
+ 
+-  if ((is_linux || current_os == "aix") || is_chromeos) {
++  if (current_os == "aix") {
++    # Crashpad has no AIX support: the same interface without a handler.
++    sources -= [ "crashpad.cc" ]
++    sources += [ "crashpad_aix.cc" ]
++    deps -= [
++      "//third_party/crashpad/crashpad/client",
++      "//third_party/crashpad/crashpad/util",
++    ]
++  }
++
++  if (is_linux || is_chromeos) {
+     sources += [ "crashpad_linux.cc" ]
+     data_deps = [ ":chrome_crashpad_handler" ]
+   }
+@@ -236,7 +246,7 @@ if (is_win) {
+   }
+ }
+ 
+-if (is_mac || is_android || (is_linux || current_os == "aix") || is_chromeos) {
++if (is_mac || is_android || is_linux || is_chromeos) {
+   # We build a chromium-specific crashpad_handler executable so that we can
+   # define custom UserStreamDataSources.
+   executable("chrome_crashpad_handler") {
+diff --git a/crash/core/app/crashpad_aix.cc b/crash/core/app/crashpad_aix.cc
+new file mode 100644
+index 00000000..9afd1730
+--- /dev/null
++++ b/crash/core/app/crashpad_aix.cc
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Crashpad doesn't support AIX. The system writes core files itself, so
++// nothing is collected and there is nothing to upload.
++
++#include <unistd.h>
++
++#include "base/logging.h"
++#include "base/time/time.h"
++#include "components/crash/core/app/crashpad.h"
++
++namespace crash_reporter {
++
++bool InitializeCrashpad(bool initial_client, const std::string& process_type) {
++  return false;
++}
++
++void DestroyCrashpadClient() {}
++
++void SetUploadConsent(bool consent) {}
++
++void GetReports(std::vector<Report>* reports) {
++  reports->clear();
++}
++
++void RequestSingleCrashUpload(const std::string& local_id) {}
++
++void DumpWithoutCrashing() {
++  LOG(WARNING) << "DumpWithoutCrashing: no crash reporter on AIX";
++}
++
++[[noreturn]] void CrashWithoutDumping(const std::string& message) {
++  LOG(ERROR) << message;
++  _exit(1);
++}
++
++std::optional<base::FilePath> GetCrashpadDatabasePath() {
++  return std::nullopt;
++}
++
++void ClearReportsBetween(const base::Time& begin, const base::Time& end) {}
++
++}  // namespace crash_reporter

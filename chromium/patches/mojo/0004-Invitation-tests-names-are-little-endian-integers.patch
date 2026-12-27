@@ -1,0 +1,88 @@
+From 6802d3cf949a7893331b7098e68762eb707ed554 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 14:33:23 -0600
+Subject: [PATCH] Invitation tests: names are little endian integers
+
+As documented; the C API gets the bytes as they are. Takes back the change of the ipcz driver, which was right before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ core/invitation_unittest.cc    | 17 ++++++++++++-----
+ core/ipcz_driver/invitation.cc |  6 ++----
+ 2 files changed, 14 insertions(+), 9 deletions(-)
+
+diff --git a/core/invitation_unittest.cc b/core/invitation_unittest.cc
+index abfb442..3ef7775 100644
+--- a/core/invitation_unittest.cc
++++ b/core/invitation_unittest.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "mojo/public/c/system/invitation.h"
+ 
++#include <bit>
+ #include <cstdint>
+ #include <cstring>
+ #include <optional>
+@@ -61,6 +62,11 @@ namespace mojo {
+ namespace core {
+ namespace {
+ 
++// The bytes of an integer name are in little endian order.
++uint32_t IntegerName(uint32_t value) {
++  return std::endian::native == std::endian::big ? std::byteswap(value) : value;
++}
++
+ const char kSecondaryChannelHandleSwitch[] = "test-secondary-channel-handle";
+ 
+ // TODO(crbug.com/40900578): Flaky on Tsan.
+@@ -284,8 +290,8 @@ TEST_F(MAYBE_InvitationTest, ClosedInvitationClosesAttachments) {
+ }
+ 
+ TEST_F(MAYBE_InvitationTest, AttachNameInUse) {
+-  constexpr uint32_t kName0 = 0;
+-  constexpr uint32_t kName1 = 1;
++  const uint32_t kName0 = IntegerName(0);
++  const uint32_t kName1 = IntegerName(1);
+   MojoHandle invitation;
+   EXPECT_EQ(MOJO_RESULT_OK, MojoCreateInvitation(nullptr, &invitation));
+ 
+@@ -381,10 +387,11 @@ void MAYBE_InvitationTest::SendInvitationToClient(
+ 
+   MojoHandle invitation;
+   CHECK_EQ(MOJO_RESULT_OK, MojoCreateInvitation(nullptr, &invitation));
+-  for (uint32_t name = 0; name < num_primordial_pipes; ++name) {
++  for (uint32_t i = 0; i < num_primordial_pipes; ++i) {
++    const uint32_t name = IntegerName(i);
+     UNSAFE_TODO(CHECK_EQ(MOJO_RESULT_OK, MojoAttachMessagePipeToInvitation(
+                                              invitation, &name, 4, nullptr,
+-                                             &primordial_pipes[name])));
++                                             &primordial_pipes[i])));
+   }
+ 
+   MojoPlatformProcessHandle process_handle;
+@@ -528,7 +535,7 @@ TEST_F(MAYBE_InvitationTest, SendInvitationMultiplePipes) {
+ DEFINE_TEST_CLIENT(SendInvitationMultiplePipesClient) {
+   MojoHandle pipes[2];
+   MojoHandle invitation = AcceptInvitation(MOJO_ACCEPT_INVITATION_FLAG_NONE);
+-  const uint32_t pipe_names[] = {0, 1};
++  const uint32_t pipe_names[] = {IntegerName(0), IntegerName(1)};
+   ASSERT_EQ(MOJO_RESULT_OK,
+             MojoExtractMessagePipeFromInvitation(invitation, &pipe_names[0], 4,
+                                                  nullptr, &pipes[0]));
+diff --git a/core/ipcz_driver/invitation.cc b/core/ipcz_driver/invitation.cc
+index be288f4..9f808ae 100644
+--- a/core/ipcz_driver/invitation.cc
++++ b/core/ipcz_driver/invitation.cc
+@@ -59,10 +59,8 @@ size_t GetAttachmentIndex(base::span<const uint8_t> name) {
+     return 0;
+   }
+ 
+-  // Otherwise interpret the bytes as an integer.
+-  const uint64_t index = name.size() == sizeof(uint32_t)
+-                             ? base::U32FromNativeEndian(name.first<4u>())
+-                             : base::U64FromNativeEndian(name.first<8u>());
++  // Otherwise interpret the first 4 bytes as an integer.
++  uint32_t index = base::U32FromLittleEndian(name.first<4u>());
+   if (index < Invitation::kMaxAttachments) {
+     // The resulting index is small enough to fit within the normal index range,
+     // so assume case (b) above:

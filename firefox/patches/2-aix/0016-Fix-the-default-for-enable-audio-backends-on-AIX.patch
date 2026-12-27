@@ -1,0 +1,26 @@
+From f53d5c55f24682b34def9ba0ec5c1f2f5b67d115 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 17:18:04 -0600
+Subject: [PATCH] Fix the default for --enable-audio-backends on AIX
+
+Options do not accept an empty tuple as their default.
+---
+ toolkit/moz.configure | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/toolkit/moz.configure b/toolkit/moz.configure
+index b2257d1b57..9fee1d6c24 100644
+--- a/toolkit/moz.configure
++++ b/toolkit/moz.configure
+@@ -268,7 +268,7 @@ def audio_backends_default(target):
+     elif target.os == "AIX":
+         # No cubeb backend exists for AIX audio; PulseAudio can be selected
+         # explicitly when a server is available.
+-        return ()
++        return False
+     elif target.os == "OpenBSD":
+         return ("sndio",)
+     elif target.kernel == "Darwin":
+-- 
+2.51.2
+

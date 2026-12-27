@@ -1,0 +1,38 @@
+From 61b3a450b96b1d73b5ba2e2d10ba4e029c2ad431 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:45 -0600
+Subject: [PATCH] [maglev][ppc] Test the map's bit field with a byte load
+
+TestUint8AndJumpIfAnySet and TestUint8AndJumpIfAllClear loaded 32 bits and
+tested the low 8. On big endian those are the byte 3 addresses later, so the
+undetectable and callable bits of a map were read from another field. With an
+undetectable object in the heap (document.all in a browser), 'x == null' was
+false for undefined in Maglev code.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/ppc/maglev-assembler-ppc-inl.h | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/maglev/ppc/maglev-assembler-ppc-inl.h b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index c22f6da..6db1181 100644
+--- a/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -1389,7 +1389,7 @@ inline void MaglevAssembler::TestUint8AndJumpIfAnySet(
+   Register scratch = temps.AcquireScratch();
+ 
+   mov(scratch, Operand(mask));
+-  LoadU32(r0, operand);
++  LoadU8(r0, operand);
+   AndU32(r0, scratch, r0, SetRC);
+   bne(target);
+ }
+@@ -1423,7 +1423,7 @@ inline void MaglevAssembler::TestUint8AndJumpIfAllClear(
+ 
+   mov(scratch, Operand(mask));
+ 
+-  LoadU32(r0, operand);
++  LoadU8(r0, operand);
+   AndU32(r0, scratch, r0, SetRC);
+   beq(target);
+ }

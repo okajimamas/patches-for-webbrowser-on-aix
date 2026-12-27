@@ -1,0 +1,49 @@
+From 71db6bedb269d3ec40307e5c129d65a51217158f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 01:48:14 -0600
+Subject: [PATCH] Allow static strings with the same hash
+
+On big endian "PaymentRequest" and a newline with four spaces have the same 24 bits.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/platform/wtf/text/string_impl.cc | 19 +++++++++++++------
+ 1 file changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/renderer/platform/wtf/text/string_impl.cc b/renderer/platform/wtf/text/string_impl.cc
+index 0ae8aa35..ec269e9d 100644
+--- a/renderer/platform/wtf/text/string_impl.cc
++++ b/renderer/platform/wtf/text/string_impl.cc
+@@ -274,11 +274,18 @@ StringImpl* StringImpl::CreateStatic(base::span<const char> string) {
+   unsigned hash =
+       StringHasher::ComputeHashAndMaskTop8Bits(string.data(), string.size());
+ 
+-  StaticStringsTable::const_iterator it = StaticStrings().find(hash);
+-  if (it != StaticStrings().end()) {
+-    DCHECK_EQ(base::as_string_view(it->value->Span8()),
+-              base::as_string_view(string));
+-    return it->value;
++  // The hash has 24 bits. Two of the strings can have the same one, and which
++  // ones do depends on the byte order. The key of the later string then also
++  // uses the upper bits.
++  unsigned key = hash;
++  for (StaticStringsTable::const_iterator it = StaticStrings().find(key);
++       it != StaticStrings().end(); it = StaticStrings().find(key)) {
++    if (base::as_string_view(it->value->Span8()) ==
++        base::as_string_view(string)) {
++      return it->value;
++    }
++    key += 1u << 24;
++    CHECK_NE(key, hash);
+   }
+   const wtf_size_t narrowed_length = static_cast<wtf_size_t>(string.size());
+ 
+@@ -298,7 +305,7 @@ StringImpl* StringImpl::CreateStatic(base::span<const char> string) {
+   DCHECK(IsMainThread());
+   highest_static_string_length_ =
+       std::max(highest_static_string_length_, narrowed_length);
+-  StaticStrings().insert(hash, impl);
++  StaticStrings().insert(key, impl);
+   WTF_ANNOTATE_BENIGN_RACE(impl,
+                            "Benign race on the reference counter of a static "
+                            "string created by StringImpl::createStatic");

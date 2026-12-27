@@ -1,0 +1,282 @@
+From dd22d1870b382f864dabb554a99cf18e2a76ce5c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] Byte conversions for big-endian machines
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ numerics/basic_ops_impl.h             | 30 +++++++++++++++++
+ numerics/byte_conversions.h           | 28 ++++++++--------
+ numerics/byte_conversions_unittest.cc | 46 ++++++++++++++++++++++-----
+ 3 files changed, 82 insertions(+), 22 deletions(-)
+
+diff --git a/numerics/basic_ops_impl.h b/numerics/basic_ops_impl.h
+index cacb6d3..d397468 100644
+--- a/numerics/basic_ops_impl.h
++++ b/numerics/basic_ops_impl.h
+@@ -11,6 +11,7 @@
+ #define BASE_NUMERICS_BASIC_OPS_IMPL_H_
+ 
+ #include <array>
++#include <bit>
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
+@@ -45,6 +46,9 @@ inline constexpr T FromLittleEndian(std::span<const uint8_t, sizeof(T)> bytes) {
+     // SAFETY: `bytes` has sizeof(T) bytes, and `val` is of type `T` so has
+     // sizeof(T) bytes, and the two can not alias as `val` is a stack variable.
+     memcpy(&val, bytes.data(), sizeof(T));
++    if constexpr (std::endian::native == std::endian::big) {
++      val = std::byteswap(val);
++    }
+   }
+   return val;
+ }
+@@ -72,6 +76,9 @@ inline constexpr std::array<uint8_t, sizeof(T)> ToLittleEndian(T val) {
+       }
+     }
+   } else {
++    if constexpr (std::endian::native == std::endian::big) {
++      val = std::byteswap(val);
++    }
+     // SAFETY: `bytes` has sizeof(T) bytes, and `val` is of type `T` so has
+     // sizeof(T) bytes, and the two can not alias as `val` is a stack variable.
+     memcpy(bytes.data(), &val, sizeof(T));
+@@ -84,6 +91,29 @@ template <class T>
+ inline constexpr std::array<uint8_t, sizeof(T)> ToLittleEndian(T val) {
+   return ToLittleEndian(static_cast<std::make_unsigned_t<T>>(val));
+ }
++
++// Converts between an integer and a byte array in the order of the machine.
++template <class T>
++  requires(std::is_integral_v<T>)
++inline constexpr T FromNativeEndian(std::span<const uint8_t, sizeof(T)> bytes) {
++  const T val = FromLittleEndian<T>(bytes);
++  if constexpr (std::endian::native == std::endian::big) {
++    return std::byteswap(val);
++  } else {
++    return val;
++  }
++}
++
++template <class T>
++  requires(std::is_integral_v<T>)
++inline constexpr std::array<uint8_t, sizeof(T)> ToNativeEndian(T val) {
++  if constexpr (std::endian::native == std::endian::big) {
++    return ToLittleEndian(std::byteswap(val));
++  } else {
++    return ToLittleEndian(val);
++  }
++}
++
+ }  // namespace base::numerics_internal
+ 
+ #endif  // BASE_NUMERICS_BASIC_OPS_IMPL_H_
+diff --git a/numerics/byte_conversions.h b/numerics/byte_conversions.h
+index 2b7898e..7eb215d 100644
+--- a/numerics/byte_conversions.h
++++ b/numerics/byte_conversions.h
+@@ -14,8 +14,8 @@
+ 
+ #include "base/numerics/basic_ops_impl.h"
+ 
+-// Chromium only builds and runs on Little Endian machines.
+-static_assert(std::endian::native == std::endian::little);
++static_assert(std::endian::native == std::endian::little ||
++              std::endian::native == std::endian::big);
+ 
+ namespace base {
+ 
+@@ -43,7 +43,7 @@ inline constexpr uint8_t U8FromNativeEndian(
+ // storage, and explicit big endian for network order.
+ inline constexpr uint16_t U16FromNativeEndian(
+     std::span<const uint8_t, 2u> bytes) {
+-  return numerics_internal::FromLittleEndian<uint16_t>(bytes);
++  return numerics_internal::FromNativeEndian<uint16_t>(bytes);
+ }
+ // Returns a uint32_t with the value in `bytes` interpreted as the native endian
+ // encoding of the integer for the machine.
+@@ -54,7 +54,7 @@ inline constexpr uint16_t U16FromNativeEndian(
+ // storage, and explicit big endian for network order.
+ inline constexpr uint32_t U32FromNativeEndian(
+     std::span<const uint8_t, 4u> bytes) {
+-  return numerics_internal::FromLittleEndian<uint32_t>(bytes);
++  return numerics_internal::FromNativeEndian<uint32_t>(bytes);
+ }
+ // Returns a uint64_t with the value in `bytes` interpreted as the native endian
+ // encoding of the integer for the machine.
+@@ -65,7 +65,7 @@ inline constexpr uint32_t U32FromNativeEndian(
+ // storage, and explicit big endian for network order.
+ inline constexpr uint64_t U64FromNativeEndian(
+     std::span<const uint8_t, 8u> bytes) {
+-  return numerics_internal::FromLittleEndian<uint64_t>(bytes);
++  return numerics_internal::FromNativeEndian<uint64_t>(bytes);
+ }
+ // Returns a int8_t with the value in `bytes` interpreted as the native endian
+ // encoding of the integer for the machine.
+@@ -90,7 +90,7 @@ inline constexpr int8_t I8FromNativeEndian(std::span<const uint8_t, 1u> bytes) {
+ // storage, and explicit big endian for network order.
+ inline constexpr int16_t I16FromNativeEndian(
+     std::span<const uint8_t, 2u> bytes) {
+-  return numerics_internal::FromLittleEndian<int16_t>(bytes);
++  return numerics_internal::FromNativeEndian<int16_t>(bytes);
+ }
+ // Returns a int32_t with the value in `bytes` interpreted as the native endian
+ // encoding of the integer for the machine.
+@@ -101,7 +101,7 @@ inline constexpr int16_t I16FromNativeEndian(
+ // storage, and explicit big endian for network order.
+ inline constexpr int32_t I32FromNativeEndian(
+     std::span<const uint8_t, 4u> bytes) {
+-  return numerics_internal::FromLittleEndian<int32_t>(bytes);
++  return numerics_internal::FromNativeEndian<int32_t>(bytes);
+ }
+ // Returns a int64_t with the value in `bytes` interpreted as the native endian
+ // encoding of the integer for the machine.
+@@ -112,7 +112,7 @@ inline constexpr int32_t I32FromNativeEndian(
+ // storage, and explicit big endian for network order.
+ inline constexpr int64_t I64FromNativeEndian(
+     std::span<const uint8_t, 8u> bytes) {
+-  return numerics_internal::FromLittleEndian<int64_t>(bytes);
++  return numerics_internal::FromNativeEndian<int64_t>(bytes);
+ }
+ 
+ // Returns a float with the value in `bytes` interpreted as the native endian
+@@ -394,7 +394,7 @@ inline constexpr std::array<uint8_t, 1u> U8ToNativeEndian(uint8_t val) {
+ // byte buffer. Prefer an explicit little endian when storing data into external
+ // storage, and explicit big endian for network order.
+ inline constexpr std::array<uint8_t, 2u> U16ToNativeEndian(uint16_t val) {
+-  return numerics_internal::ToLittleEndian(val);
++  return numerics_internal::ToNativeEndian(val);
+ }
+ // Returns a byte array holding the value of a uint32_t encoded as the native
+ // endian encoding of the integer for the machine.
+@@ -404,7 +404,7 @@ inline constexpr std::array<uint8_t, 2u> U16ToNativeEndian(uint16_t val) {
+ // byte buffer. Prefer an explicit little endian when storing data into external
+ // storage, and explicit big endian for network order.
+ inline constexpr std::array<uint8_t, 4u> U32ToNativeEndian(uint32_t val) {
+-  return numerics_internal::ToLittleEndian(val);
++  return numerics_internal::ToNativeEndian(val);
+ }
+ // Returns a byte array holding the value of a uint64_t encoded as the native
+ // endian encoding of the integer for the machine.
+@@ -414,7 +414,7 @@ inline constexpr std::array<uint8_t, 4u> U32ToNativeEndian(uint32_t val) {
+ // byte buffer. Prefer an explicit little endian when storing data into external
+ // storage, and explicit big endian for network order.
+ inline constexpr std::array<uint8_t, 8u> U64ToNativeEndian(uint64_t val) {
+-  return numerics_internal::ToLittleEndian(val);
++  return numerics_internal::ToNativeEndian(val);
+ }
+ // Returns a byte array holding the value of a int8_t encoded as the native
+ // endian encoding of the integer for the machine.
+@@ -434,7 +434,7 @@ inline constexpr std::array<uint8_t, 1u> I8ToNativeEndian(int8_t val) {
+ // byte buffer. Prefer an explicit little endian when storing data into external
+ // storage, and explicit big endian for network order.
+ inline constexpr std::array<uint8_t, 2u> I16ToNativeEndian(int16_t val) {
+-  return numerics_internal::ToLittleEndian(val);
++  return numerics_internal::ToNativeEndian(val);
+ }
+ // Returns a byte array holding the value of a int32_t encoded as the native
+ // endian encoding of the integer for the machine.
+@@ -444,7 +444,7 @@ inline constexpr std::array<uint8_t, 2u> I16ToNativeEndian(int16_t val) {
+ // byte buffer. Prefer an explicit little endian when storing data into external
+ // storage, and explicit big endian for network order.
+ inline constexpr std::array<uint8_t, 4u> I32ToNativeEndian(int32_t val) {
+-  return numerics_internal::ToLittleEndian(val);
++  return numerics_internal::ToNativeEndian(val);
+ }
+ // Returns a byte array holding the value of a int64_t encoded as the native
+ // endian encoding of the integer for the machine.
+@@ -454,7 +454,7 @@ inline constexpr std::array<uint8_t, 4u> I32ToNativeEndian(int32_t val) {
+ // byte buffer. Prefer an explicit little endian when storing data into external
+ // storage, and explicit big endian for network order.
+ inline constexpr std::array<uint8_t, 8u> I64ToNativeEndian(int64_t val) {
+-  return numerics_internal::ToLittleEndian(val);
++  return numerics_internal::ToNativeEndian(val);
+ }
+ // Returns a byte array holding the value of a float encoded as the native
+ // endian encoding of the number for the machine.
+diff --git a/numerics/byte_conversions_unittest.cc b/numerics/byte_conversions_unittest.cc
+index 11a7ebc..6fbfec5 100644
+--- a/numerics/byte_conversions_unittest.cc
++++ b/numerics/byte_conversions_unittest.cc
+@@ -9,15 +9,13 @@
+ #include <concepts>
+ #include <cstdint>
+ 
++#include "build/build_config.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+ namespace base::numerics {
+ 
++#if defined(ARCH_CPU_LITTLE_ENDIAN)
+ TEST(NumericsTest, FromNativeEndian) {
+-  // The implementation of FromNativeEndian and FromLittleEndian assumes the
+-  // native endian is little. If support of big endian is desired, compile-time
+-  // branches will need to be added to the implementation, and the test results
+-  // will differ there (they would match FromBigEndian in this test).
+   static_assert(std::endian::native == std::endian::little);
+   {
+     constexpr uint8_t bytes[] = {0x12u};
+@@ -97,12 +95,28 @@ TEST(NumericsTest, FromNativeEndian) {
+                   0x56'34'12'90'78'56'34'12u);
+   }
+ }
++#else
++TEST(NumericsTest, FromNativeEndian) {
++  static_assert(std::endian::native == std::endian::big);
++  constexpr uint8_t b2[] = {0x12u, 0x34u};
++  constexpr uint8_t b4[] = {0x12u, 0x34u, 0x56u, 0x78u};
++  constexpr uint8_t b8[] = {0x12u, 0x34u, 0x56u, 0x78u,
++                            0x90u, 0x12u, 0x34u, 0x56u};
++  static_assert(U16FromNativeEndian(b2) == U16FromBigEndian(b2));
++  static_assert(U32FromNativeEndian(b4) == U32FromBigEndian(b4));
++  static_assert(U64FromNativeEndian(b8) == U64FromBigEndian(b8));
++  EXPECT_EQ(U16FromNativeEndian(b2), 0x12'34u);
++  EXPECT_EQ(U32FromNativeEndian(b4), 0x12'34'56'78u);
++  EXPECT_EQ(U64FromNativeEndian(b8), 0x12'34'56'78'90'12'34'56u);
++  EXPECT_EQ(I16FromNativeEndian(b2), 0x12'34);
++  EXPECT_EQ(I32FromNativeEndian(b4), 0x12'34'56'78);
++  EXPECT_EQ(I64FromNativeEndian(b8), 0x12'34'56'78'90'12'34'56);
++  EXPECT_EQ(FloatFromNativeEndian(b4), FloatFromBigEndian(b4));
++  EXPECT_EQ(DoubleFromNativeEndian(b8), DoubleFromBigEndian(b8));
++}
++#endif
+ 
+ TEST(NumericsTest, FromLittleEndian) {
+-  // The implementation of FromNativeEndian and FromLittleEndian assumes the
+-  // native endian is little. If support of big endian is desired, compile-time
+-  // branches will need to be added to the implementation, and the test results
+-  // will differ there (they would match FromBigEndian in this test).
+   static_assert(std::endian::native == std::endian::little);
+   {
+     constexpr uint8_t bytes[] = {0x12u};
+@@ -265,6 +279,7 @@ TEST(NumericsTest, FromBigEndian) {
+   }
+ }
+ 
++#if defined(ARCH_CPU_LITTLE_ENDIAN)
+ TEST(NumericsTest, ToNativeEndian) {
+   // The implementation of ToNativeEndian and ToLittleEndian assumes the native
+   // endian is little. If support of big endian is desired, compile-time
+@@ -358,6 +373,21 @@ TEST(NumericsTest, ToNativeEndian) {
+     static_assert(DoubleToNativeEndian(val) == bytes);
+   }
+ }
++#else
++TEST(NumericsTest, ToNativeEndian) {
++  static_assert(U16ToNativeEndian(0x12'34u) == U16ToBigEndian(0x12'34u));
++  EXPECT_EQ(U16ToNativeEndian(0x12'34u), U16ToBigEndian(0x12'34u));
++  EXPECT_EQ(U32ToNativeEndian(0x12'34'56'78u), U32ToBigEndian(0x12'34'56'78u));
++  EXPECT_EQ(U64ToNativeEndian(0x12'34'56'78'90'12'34'56u),
++            U64ToBigEndian(0x12'34'56'78'90'12'34'56u));
++  EXPECT_EQ(I16ToNativeEndian(0x12'34), I16ToBigEndian(0x12'34));
++  EXPECT_EQ(I32ToNativeEndian(0x12'34'56'78), I32ToBigEndian(0x12'34'56'78));
++  EXPECT_EQ(I64ToNativeEndian(0x12'34'56'78'90'12'34'56),
++            I64ToBigEndian(0x12'34'56'78'90'12'34'56));
++  EXPECT_EQ(FloatToNativeEndian(1.5f), FloatToBigEndian(1.5f));
++  EXPECT_EQ(DoubleToNativeEndian(1.5), DoubleToBigEndian(1.5));
++}
++#endif
+ 
+ TEST(NumericsTest, ToLittleEndian) {
+   // The implementation of ToNativeEndian and ToLittleEndian assumes the native

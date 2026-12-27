@@ -1,0 +1,36 @@
+From 91b573ba4a2be94a3b38b3ab112bb21de50e0b4a Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:30:50 -0600
+Subject: [PATCH] Do not use LTO for Rust code on AIX
+
+rustc 1.98 panics in rustc_codegen_llvm/src/back/lto.rs even for a trivial
+program, because the standard library has no usable bitcode.
+---
+ config/makefiles/rust.mk | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/config/makefiles/rust.mk b/config/makefiles/rust.mk
+index 06893db33c..9a97589488 100644
+--- a/config/makefiles/rust.mk
++++ b/config/makefiles/rust.mk
+@@ -117,6 +117,9 @@ ifndef MOZ_LTO_RUST_CROSS
+ ifndef rustflags_sancov
+ # Never enable when coverage is enabled to work around https://github.com/rust-lang/rust/issues/90045.
+ ifndef MOZ_CODE_COVERAGE
++# rustc 1.98 panics with -Clto on AIX: it finds no bitcode in the XCOFF objects
++# of the standard library.
++ifneq ($(OS_ARCH),AIX)
+ ifeq (,$(findstring gkrust_gtest,$(RUST_LIBRARY_FILE)))
+ cargo_rustc_flags += -Clto$(if $(filter full,$(MOZ_LTO_RUST_CROSS)),=fat)
+ endif
+@@ -127,6 +130,7 @@ endif
+ endif
+ endif
+ endif
++endif
+ 
+ ifdef CARGO_INCREMENTAL
+ export CARGO_INCREMENTAL
+-- 
+2.51.2
+

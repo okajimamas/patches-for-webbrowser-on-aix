@@ -1,0 +1,47 @@
+From 36410486c2e95c96856f046e3db7ea25e1f7b080 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:11 -0600
+Subject: [PATCH] AIX: gain control and fake cameras as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ capture/video/fake_video_capture_device_factory.cc | 3 ++-
+ webrtc/helpers.cc                                  | 5 +++--
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/capture/video/fake_video_capture_device_factory.cc b/capture/video/fake_video_capture_device_factory.cc
+index 60fbb61..afb9d37 100644
+--- a/capture/video/fake_video_capture_device_factory.cc
++++ b/capture/video/fake_video_capture_device_factory.cc
+@@ -228,7 +228,8 @@ void FakeVideoCaptureDeviceFactory::GetDevicesInfo(
+   int entry_index = 0;
+   for (const auto& entry : devices_config_) {
+     VideoCaptureApi api =
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
++    BUILDFLAG(IS_AIX)
+         VideoCaptureApi::LINUX_V4L2_SINGLE_PLANE;
+ #elif BUILDFLAG(IS_IOS)
+         VideoCaptureApi::UNKNOWN;
+diff --git a/webrtc/helpers.cc b/webrtc/helpers.cc
+index 06d67b2..40336ac 100644
+--- a/webrtc/helpers.cc
++++ b/webrtc/helpers.cc
+@@ -48,14 +48,15 @@ void ConfigAutomaticGainControl(const AudioProcessingSettings& settings,
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX)
+   const bool kInputVolumeAdjustmentOverrideAllowed = true;
+ #elif BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+   const bool kInputVolumeAdjustmentOverrideAllowed = false;
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+-    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_AIX)
+   // Use AGC2 digital and input volume controller.
+   // TODO(crbug.com/40872787): Remove `kWebRtcAllowInputVolumeAdjustment` safely
+   // and set `input_volume_controller.enabled` true.

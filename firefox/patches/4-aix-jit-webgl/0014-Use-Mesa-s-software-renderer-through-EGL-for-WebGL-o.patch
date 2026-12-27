@@ -1,0 +1,56 @@
+From a1f9cf5fb293dbad13e46e863eaebed84a8003a6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:57:38 -0600
+Subject: [PATCH] Use Mesa's software renderer through EGL for WebGL on
+ AIX
+
+There is no direct rendering through GLX on AIX. Mesa's llvmpipe is available
+in a library with EGL, so always use that for contexts without a window.
+Also ask it to read the data of the pages as little-endian.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/gl/GLContextProviderLinux.cpp | 9 ++++++++-
+ gfx/gl/GLLibraryEGL.cpp           | 6 ++++++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/gfx/gl/GLContextProviderLinux.cpp b/gfx/gl/GLContextProviderLinux.cpp
+index 22f80985a2..825390d547 100644
+--- a/gfx/gl/GLContextProviderLinux.cpp
++++ b/gfx/gl/GLContextProviderLinux.cpp
+@@ -34,7 +34,14 @@ already_AddRefed<GLContext> GLContextProviderLinux::CreateForCompositorWidget(
+ /*static*/
+ already_AddRefed<GLContext> GLContextProviderLinux::CreateHeadless(
+     const GLContextCreateDesc& desc, nsACString* const out_failureId) {
+-  if (gfxVars::UseEGL() ||
++#ifdef XP_AIX
++  // AIX has no direct rendering through GLX. WebGL uses Mesa's software
++  // renderer, which is available through EGL.
++  constexpr bool alwaysEGL = true;
++#else
++  constexpr bool alwaysEGL = false;
++#endif
++  if (alwaysEGL || gfxVars::UseEGL() ||
+       bool(desc.flags & CreateContextFlags::FORBID_HARDWARE)) {
+     // We request EGL if software is required, because we don't know
+     // what X11 is using. It could be software or hardware.
+diff --git a/gfx/gl/GLLibraryEGL.cpp b/gfx/gl/GLLibraryEGL.cpp
+index df6440a92f..1d246e6d1c 100644
+--- a/gfx/gl/GLLibraryEGL.cpp
++++ b/gfx/gl/GLLibraryEGL.cpp
+@@ -496,6 +496,12 @@ bool GLLibraryEGL::Init(nsACString* const out_failureId) {
+ 
+   mozilla::ScopedGfxFeatureReporter reporter("EGL");
+ 
++#if defined(XP_AIX) && MOZ_BIG_ENDIAN()
++  // Typed arrays are little-endian on all hosts, and WebGL passes them on as
++  // bytes. This makes our Mesa library swap the elements where it reads them.
++  PR_SetEnv("MESA_LITTLE_ENDIAN_DATA=1");
++#endif
++
+ #ifdef XP_WIN
+   if (!mEGLLibrary) {
+     // On Windows, the GLESv2, EGL and DXSDK libraries are shipped with libxul
+-- 
+2.51.2
+

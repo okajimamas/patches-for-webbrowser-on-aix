@@ -1,0 +1,39 @@
+From 91046a9621576122e578758d12fc95e22a3fa7c1 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 17:36:13 -0600
+Subject: [PATCH] Ozone image backing: build without Vulkan
+
+VulkanContextProvider is only declared then.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../shared_image/ozone_image_backing_factory.cc     | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/command_buffer/service/shared_image/ozone_image_backing_factory.cc b/command_buffer/service/shared_image/ozone_image_backing_factory.cc
+index 64c44ea..2abf6f3 100644
+--- a/command_buffer/service/shared_image/ozone_image_backing_factory.cc
++++ b/command_buffer/service/shared_image/ozone_image_backing_factory.cc
+@@ -91,14 +91,17 @@ OzoneImageBackingFactory::CreateGpuMemoryBufferHandle(
+     const gfx::Size& size,
+     viz::SharedImageFormat format,
+     gfx::BufferUsage usage) {
++  VulkanDeviceQueue* device_queue = nullptr;
++#if BUILDFLAG(ENABLE_VULKAN)
++  if (vulkan_context_provider) {
++    device_queue = vulkan_context_provider->GetDeviceQueue();
++  }
++#endif  // BUILDFLAG(ENABLE_VULKAN)
+   scoped_refptr<gfx::NativePixmap> pixmap =
+       ui::OzonePlatform::GetInstance()
+           ->GetSurfaceFactoryOzone()
+-          ->CreateNativePixmap(gpu::kNullSurfaceHandle,
+-                               vulkan_context_provider
+-                                   ? vulkan_context_provider->GetDeviceQueue()
+-                                   : nullptr,
+-                               size, format, usage, size);
++          ->CreateNativePixmap(gpu::kNullSurfaceHandle, device_queue, size,
++                               format, usage, size);
+ 
+   if (!pixmap.get()) {
+     DLOG(ERROR) << "Failed to create pixmap " << size.ToString() << ",  "

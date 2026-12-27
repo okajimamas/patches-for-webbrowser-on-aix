@@ -1,0 +1,44 @@
+From d17f9271882ebedf7e86ccf3d4888a8289b77aff Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:11:48 -0600
+Subject: [PATCH] AIX: start d8 again with XPG_SUS_ENV=ON
+
+Without it, mmap() can't replace a mapping, and another thread can take pages between the munmap() and mmap() of OS::DecommitPages().
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/d8/d8.cc | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/src/d8/d8.cc b/src/d8/d8.cc
+index 02b0348..5cae555 100644
+--- a/src/d8/d8.cc
++++ b/src/d8/d8.cc
+@@ -7550,7 +7550,26 @@ int Shell::Main(int argc, char* argv[]) {
+ 
+ }  // namespace v8
+ 
+-int main(int argc, char* argv[]) { return v8::Shell::Main(argc, argv); }
++#ifdef V8_OS_AIX
++// By default, mmap() refuses to replace an existing mapping on AIX. Then
++// OS::DecommitPages() has to unmap the pages first, and another thread can take
++// their place. With XPG_SUS_ENV=ON mmap() replaces them in one step. The system
++// only reads this variable when a program starts, so start again with it.
++static void EnsureUnixSpecificationMode(char* argv[]) {
++  const char* mode = getenv("XPG_SUS_ENV");
++  if (mode && strcmp(mode, "ON") == 0) return;
++  if (setenv("XPG_SUS_ENV", "ON", 1) != 0) return;
++  execvp(argv[0], argv);
++  // Without the new mode, d8 still works as before.
++}
++#endif  // V8_OS_AIX
++
++int main(int argc, char* argv[]) {
++#ifdef V8_OS_AIX
++  EnsureUnixSpecificationMode(argv);
++#endif
++  return v8::Shell::Main(argc, argv);
++}
+ 
+ #undef CHECK
+ #undef DCHECK

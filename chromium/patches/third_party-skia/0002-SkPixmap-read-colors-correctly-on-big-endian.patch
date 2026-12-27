@@ -1,0 +1,153 @@
+From 00d7756f0d39019846461cde70cbefb078da8165 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:33:27 -0600
+Subject: [PATCH] SkPixmap: read colors correctly on big endian
+
+getColor() mixed up the channels of RGB_888x and SRGBA_8888, and getColor4f() also those of all 8-bit types and of ARGB_4444. getColor4f() now reads the 8-bit types byte by byte from memory. ARGB_8888 and ABGR_8888 were missing in three places that end in SkUNREACHABLE.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/SkImageInfoPriv.h |  2 ++
+ src/core/SkPixmap.cpp      | 63 ++++++++++++++++++++++++--------------
+ src/gpu/DitherUtils.cpp    |  2 ++
+ 3 files changed, 44 insertions(+), 23 deletions(-)
+
+diff --git a/src/core/SkImageInfoPriv.h b/src/core/SkImageInfoPriv.h
+index 90f31a9..8bc111a 100644
+--- a/src/core/SkImageInfoPriv.h
++++ b/src/core/SkImageInfoPriv.h
+@@ -183,6 +183,8 @@ static inline int SkColorTypeMaxBitsPerChannel(SkColorType ct) {
+         case kGray_8_SkColorType:
+         case kR8G8_unorm_SkColorType:
+         case kSRGBA_8888_SkColorType:
++        case kARGB_8888_SkColorType:
++        case kABGR_8888_SkColorType:
+         case kR8_unorm_SkColorType:
+             return 8;
+ 
+diff --git a/src/core/SkPixmap.cpp b/src/core/SkPixmap.cpp
+index d6faee2..d8bedd7 100644
+--- a/src/core/SkPixmap.cpp
++++ b/src/core/SkPixmap.cpp
+@@ -248,8 +248,8 @@ SkColor SkPixmap::getColor(int x, int y) const {
+             return SkColorSetRGB((uint8_t)(255 * r), (uint8_t)(255 * g), 0);
+         }
+         case kRGB_888x_SkColorType: {
+-            uint32_t value = *this->addr32(x, y);
+-            return SkSwizzle_RB(value | 0xff000000);
++            auto rgbx = reinterpret_cast<const uint8_t*>(this->addr32(x, y));
++            return SkColorSetRGB(rgbx[0], rgbx[1], rgbx[2]);
+         }
+         case kBGRA_8888_SkColorType: {
+             uint32_t value = *this->addr32(x, y);
+@@ -260,11 +260,11 @@ SkColor SkPixmap::getColor(int x, int y) const {
+             return toColor(SkSwizzle_RGBA_to_PMColor(value));
+         }
+         case kSRGBA_8888_SkColorType: {
+-            uint32_t value = *this->addr32(x, y);
+-            float r = ((value >>  0) & 0xff) * (1/255.0f),
+-                  g = ((value >>  8) & 0xff) * (1/255.0f),
+-                  b = ((value >> 16) & 0xff) * (1/255.0f),
+-                  a = ((value >> 24) & 0xff) * (1/255.0f);
++            auto rgba = reinterpret_cast<const uint8_t*>(this->addr32(x, y));
++            float r = rgba[0] * (1/255.0f),
++                  g = rgba[1] * (1/255.0f),
++                  b = rgba[2] * (1/255.0f),
++                  a = rgba[3] * (1/255.0f);
+ 
+             auto srgb_to_linear = [](float x) {
+                 return (x <= 0.04045f) ? x * (1 / 12.92f)
+@@ -415,9 +415,14 @@ SkColor4f SkPixmap::getColor4f(int x, int y) const {
+     SkASSERT((unsigned)y < (unsigned)this->height());
+ 
+     const bool needsUnpremul = (kPremul_SkAlphaType == fInfo.alphaType());
+-    auto toColor = [needsUnpremul](uint32_t maybePremulColor) {
+-        return needsUnpremul ? SkUnPreMultiply::PMColorToColor(maybePremulColor)
+-                             : SkSwizzle_BGRA_to_PMColor(maybePremulColor);
++    auto fromChannels = [needsUnpremul](U8CPU a, U8CPU r, U8CPU g, U8CPU b) {
++        if (needsUnpremul) {
++            const SkUnPreMultiply::Scale scale = SkUnPreMultiply::GetScale(a);
++            r = SkUnPreMultiply::ApplyScale(scale, r);
++            g = SkUnPreMultiply::ApplyScale(scale, g);
++            b = SkUnPreMultiply::ApplyScale(scale, b);
++        }
++        return SkColor4f::FromColor(SkColorSetARGB(a, r, g, b));
+     };
+ 
+     switch (this->colorType()) {
+@@ -441,8 +446,11 @@ SkColor4f SkPixmap::getColor4f(int x, int y) const {
+             return SkColor4f::FromColor(SkPixel16ToColor(*this->addr16(x, y)));
+         }
+         case kARGB_4444_SkColorType: {
+-            SkPMColor c = SkPixel4444ToPixel32(*this->addr16(x, y));
+-            return SkColor4f::FromColor(toColor(c));
++            const uint16_t c = *this->addr16(x, y);
++            return fromChannels(SkReplicateNibble(SkGetPackedA4444(c)),
++                                SkReplicateNibble(SkGetPackedR4444(c)),
++                                SkReplicateNibble(SkGetPackedG4444(c)),
++                                SkReplicateNibble(SkGetPackedB4444(c)));
+         }
+         case kR8G8_unorm_SkColorType: {
+             uint16_t value = *this->addr16(x, y);
+@@ -465,16 +473,25 @@ SkColor4f SkPixmap::getColor4f(int x, int y) const {
+             return SkColor4f{r, g, 0.0, 1.0};
+         }
+         case kRGB_888x_SkColorType: {
+-            SkColor c = SkSwizzle_RB(*this->addr32(x, y) | 0xff000000);
+-            return SkColor4f::FromColor(c);
++            auto rgbx = reinterpret_cast<const uint8_t*>(this->addr32(x, y));
++            return SkColor4f::FromColor(SkColorSetRGB(rgbx[0], rgbx[1], rgbx[2]));
+         }
++        // These four are named after the order of their bytes in memory.
+         case kBGRA_8888_SkColorType: {
+-            SkPMColor c = SkSwizzle_BGRA_to_PMColor(*this->addr32(x, y));
+-            return SkColor4f::FromColor(toColor(c));
++            auto px = static_cast<const uint8_t*>(this->addr(x, y));
++            return fromChannels(px[3], px[2], px[1], px[0]);
+         }
+         case kRGBA_8888_SkColorType: {
+-            SkPMColor c = SkSwizzle_RGBA_to_PMColor(*this->addr32(x, y));
+-            return SkColor4f::FromColor(toColor(c));
++            auto px = static_cast<const uint8_t*>(this->addr(x, y));
++            return fromChannels(px[3], px[0], px[1], px[2]);
++        }
++        case kARGB_8888_SkColorType: {
++            auto px = static_cast<const uint8_t*>(this->addr(x, y));
++            return fromChannels(px[0], px[1], px[2], px[3]);
++        }
++        case kABGR_8888_SkColorType: {
++            auto px = static_cast<const uint8_t*>(this->addr(x, y));
++            return fromChannels(px[0], px[3], px[2], px[1]);
+         }
+         case kSRGBA_8888_SkColorType: {
+             auto srgb_to_linear = [](float x) {
+@@ -482,11 +499,11 @@ SkColor4f SkPixmap::getColor4f(int x, int y) const {
+                                        : std::pow(x * (1 / 1.055f) + (0.055f / 1.055f), 2.4f);
+             };
+ 
+-            uint32_t value = *this->addr32(x, y);
+-            float r = ((value >>  0) & 0xff) * (1 / 255.0f),
+-                  g = ((value >>  8) & 0xff) * (1 / 255.0f),
+-                  b = ((value >> 16) & 0xff) * (1 / 255.0f),
+-                  a = ((value >> 24) & 0xff) * (1 / 255.0f);
++            auto rgba = reinterpret_cast<const uint8_t*>(this->addr32(x, y));
++            float r = rgba[0] * (1 / 255.0f),
++                  g = rgba[1] * (1 / 255.0f),
++                  b = rgba[2] * (1 / 255.0f),
++                  a = rgba[3] * (1 / 255.0f);
+             r = srgb_to_linear(r);
+             g = srgb_to_linear(g);
+             b = srgb_to_linear(b);
+diff --git a/src/gpu/DitherUtils.cpp b/src/gpu/DitherUtils.cpp
+index ea024f3..b55f1a1 100644
+--- a/src/gpu/DitherUtils.cpp
++++ b/src/gpu/DitherUtils.cpp
+@@ -39,6 +39,8 @@ float DitherRangeForConfig(SkColorType dstColorType) {
+         case kRGBA_8888_SkColorType:
+         case kSRGBA_8888_SkColorType:
+         case kBGRA_8888_SkColorType:
++        case kARGB_8888_SkColorType:
++        case kABGR_8888_SkColorType:
+             return 1 / 255.f;
+ 
+         // 10 bit

@@ -1,0 +1,25 @@
+From c535978ecbf09733cb26ec29a6b30b92499538be Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:22 -0600
+Subject: [PATCH] AIX: byte order without endian.h
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/src/common.h | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/src/common.h b/src/src/common.h
+index 4cdc28d..c59cb9e 100644
+--- a/src/src/common.h
++++ b/src/src/common.h
+@@ -65,7 +65,9 @@ char (&ArraySizeHelper(const T (&array)[N]))[N];
+ #if defined(_FREEBSD)
+ #include <sys/endian.h>
+ #endif
+-#if !defined(__APPLE__) && !defined(_WIN32) && !defined(_FREEBSD)
++#if defined(_AIX)
++#define IS_BIG_ENDIAN
++#elif !defined(__APPLE__) && !defined(_WIN32) && !defined(_FREEBSD)
+ #include <endian.h>
+ #if BYTE_ORDER == __BIG_ENDIAN
+ #define IS_BIG_ENDIAN

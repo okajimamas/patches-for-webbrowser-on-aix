@@ -1,0 +1,131 @@
+From 6307dab0aca5a6118cf09b377ed4279072468df6 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:47:52 -0600
+Subject: [PATCH] Call getargs() from mozglue on AIX
+
+The macros of <procinfo.h> conflict with xptinfo.h when BinaryPath.h includes
+it. The address of argv in /proc/PID/psinfo needs an undocumented extra
+indirection, so it is not used.
+---
+ mozglue/misc/ProcessArguments_aix.cpp | 28 +++++++++++++++++++++++++++
+ mozglue/misc/ProcessArguments_aix.h   | 21 ++++++++++++++++++++
+ mozglue/misc/moz.build                |  8 ++++++++
+ xpcom/build/BinaryPath.h              | 12 +++---------
+ 4 files changed, 60 insertions(+), 9 deletions(-)
+ create mode 100644 mozglue/misc/ProcessArguments_aix.cpp
+ create mode 100644 mozglue/misc/ProcessArguments_aix.h
+
+diff --git a/mozglue/misc/ProcessArguments_aix.cpp b/mozglue/misc/ProcessArguments_aix.cpp
+new file mode 100644
+index 0000000000..8f74ac1e1b
+--- /dev/null
++++ b/mozglue/misc/ProcessArguments_aix.cpp
+@@ -0,0 +1,28 @@
++/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
++/* vim: set ts=8 sts=2 et sw=2 tw=80: */
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// This is a separate file because <procinfo.h> defines many macros with short
++// names, such as T_FLOAT and T_DOUBLE, that conflict with our code.
++
++#include "mozilla/ProcessArguments_aix.h"
++
++#include <procinfo.h>
++#include <unistd.h>
++
++namespace mozilla {
++
++bool GetProcessArgument0(char* aBuffer, size_t aSize) {
++  struct procentry64 process = {};
++  process.pi_pid = getpid();
++  if (!aSize ||
++      getargs(&process, sizeof(process), aBuffer, int(aSize)) != 0) {
++    return false;
++  }
++  aBuffer[aSize - 1] = '\0';
++  return *aBuffer;
++}
++
++}  // namespace mozilla
+diff --git a/mozglue/misc/ProcessArguments_aix.h b/mozglue/misc/ProcessArguments_aix.h
+new file mode 100644
+index 0000000000..f55e57261c
+--- /dev/null
++++ b/mozglue/misc/ProcessArguments_aix.h
+@@ -0,0 +1,21 @@
++/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */
++/* vim: set ts=8 sts=2 et sw=2 tw=80: */
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef mozilla_ProcessArguments_aix_h
++#define mozilla_ProcessArguments_aix_h
++
++#include <stddef.h>
++
++#include "mozilla/Types.h"
++
++namespace mozilla {
++
++// Copies argv[0] of the current process, possibly truncated to aSize.
++MFBT_API bool GetProcessArgument0(char* aBuffer, size_t aSize);
++
++}  // namespace mozilla
++
++#endif  // mozilla_ProcessArguments_aix_h
+diff --git a/mozglue/misc/moz.build b/mozglue/misc/moz.build
+index ff861a6e09..1fc5defd2a 100644
+--- a/mozglue/misc/moz.build
++++ b/mozglue/misc/moz.build
+@@ -145,3 +145,11 @@ for var in ("MOZ_APP_BASENAME", "MOZ_APP_VENDOR"):
+     DEFINES[var] = '"%s"' % CONFIG[var]
+ 
+ include("/mozglue/misc/timestamp.mozbuild")
++
++if CONFIG["OS_TARGET"] == "AIX":
++    EXPORTS.mozilla += [
++        "ProcessArguments_aix.h",
++    ]
++    SOURCES += [
++        "ProcessArguments_aix.cpp",
++    ]
+diff --git a/xpcom/build/BinaryPath.h b/xpcom/build/BinaryPath.h
+index 36011a0d6c..c332de3c5c 100644
+--- a/xpcom/build/BinaryPath.h
++++ b/xpcom/build/BinaryPath.h
+@@ -20,11 +20,11 @@
+ #  include <sys/sysctl.h>
+ #endif
+ #if defined(XP_AIX)
+-#  include <procinfo.h>
+ #  include <stdio.h>
+ #  include <stdlib.h>
+ #  include <string.h>
+ #  include <unistd.h>
++#  include "mozilla/ProcessArguments_aix.h"
+ #endif
+ #if defined(__OpenBSD__)
+ #  include <sys/stat.h>
+@@ -194,14 +194,8 @@ class BinaryPath {
+ 
+  private:
+   static bool Find(char aResult[MAXPATHLEN]) {
+-    struct procentry64 process = {};
+-    process.pi_pid = getpid();
+-    char arg0[MAXPATHLEN] = "";
+-    if (getargs(&process, sizeof(process), arg0, sizeof(arg0)) != 0) {
+-      return false;
+-    }
+-    arg0[sizeof(arg0) - 1] = '\0';
+-    if (!*arg0) {
++    char arg0[MAXPATHLEN];
++    if (!GetProcessArgument0(arg0, sizeof(arg0))) {
+       return false;
+     }
+     if (strchr(arg0, '/')) {
+-- 
+2.51.2
+

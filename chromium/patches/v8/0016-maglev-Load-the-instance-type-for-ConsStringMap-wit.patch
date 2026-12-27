@@ -1,0 +1,41 @@
+From 8ae7ad58808909012a6e457ab2a4fbb259b3a9a3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:46 -0600
+Subject: [PATCH] [maglev] Load the instance type for ConsStringMap with 16
+ bits
+
+The first byte of the 16-bit instance type is its high byte on big endian,
+so all new cons strings became two-byte strings. Also set the scratch
+register when both inputs share a register.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/maglev-ir.cc | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/src/maglev/maglev-ir.cc b/src/maglev/maglev-ir.cc
+index 0bffd7f..56110b8 100644
+--- a/src/maglev/maglev-ir.cc
++++ b/src/maglev/maglev-ir.cc
+@@ -5654,13 +5654,18 @@ void ConsStringMap::GenerateCode(MaglevAssembler* masm,
+   Register scratch = temps.AcquireScratch();
+   static_assert(kTwoByteStringTag == 0);
+   if (left_contains_one_byte_res_map) {
+-    __ LoadByte(scratch, FieldMemOperand(right, Map::kInstanceTypeOffset));
++    // The instance type has 16 bits; its first byte is the high one on big
++    // endian targets.
++    __ LoadUnsignedField(
++        scratch, FieldMemOperand(right, Map::kInstanceTypeOffset), 2);
+     __ TestInt32AndJumpIfAllClear(scratch, kStringEncodingMask, &two_byte,
+                                   Label::kNear);
+   } else {
+-    __ LoadByte(left, FieldMemOperand(left, Map::kInstanceTypeOffset));
++    __ LoadUnsignedField(
++        scratch, FieldMemOperand(right, Map::kInstanceTypeOffset), 2);
+     if (left != right) {
+-      __ LoadByte(scratch, FieldMemOperand(right, Map::kInstanceTypeOffset));
++      __ LoadUnsignedField(
++          left, FieldMemOperand(left, Map::kInstanceTypeOffset), 2);
+       __ AndInt32(scratch, left);
+     }
+     __ TestInt32AndJumpIfAllClear(scratch, kStringEncodingMask, &two_byte,

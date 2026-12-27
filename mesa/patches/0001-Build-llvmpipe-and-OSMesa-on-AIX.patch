@@ -1,0 +1,530 @@
+From 0b9c3be7912ac52567421e16a977a518db64ec15 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 01:38:01 -0600
+Subject: [PATCH 1/7] Build llvmpipe and OSMesa on AIX
+
+---
+ include/c99_alloca.h                          |  2 +-
+ include/drm-uapi/drm.h                        |  4 ++
+ meson.build                                   |  2 +-
+ src/compiler/isaspec/isaspec.c                |  3 ++
+ src/compiler/nir/nir.h                        |  7 ++-
+ src/compiler/nir/nir_serialize.c              |  7 ++-
+ .../auxiliary/gallivm/lp_bld_format_aos.c     | 15 ++++--
+ src/gallium/auxiliary/gallivm/lp_bld_misc.cpp | 48 ++++++++++++++++++-
+ src/gallium/auxiliary/util/u_async_debug.c    |  3 ++
+ src/gallium/auxiliary/util/u_log.c            |  3 ++
+ src/gallium/frontends/osmesa/osmesa.c         |  2 +-
+ .../st_nir_lower_tex_src_plane.c              |  3 ++
+ .../state_tracker/st_texcompress_compute.c    |  3 ++
+ src/util/aixcompat.h                          | 17 +++++++
+ src/util/anon_file.c                          |  3 ++
+ src/util/compiler.h                           |  2 +
+ src/util/detect_os.h                          |  8 ++++
+ src/util/format/u_format_other.c              |  6 +++
+ src/util/mesa_cache_db.c                      |  3 ++
+ src/util/mesa_cache_db_multipart.c            |  3 ++
+ src/util/os_misc.c                            |  4 +-
+ src/util/u_cpu_detect.c                       |  6 +--
+ src/util/u_endian.h                           |  5 ++
+ src/util/u_thread.h                           |  2 +-
+ 24 files changed, 144 insertions(+), 17 deletions(-)
+ create mode 100644 src/util/aixcompat.h
+
+diff --git a/include/c99_alloca.h b/include/c99_alloca.h
+index 5a3b8c1..f5f27b8 100644
+--- a/include/c99_alloca.h
++++ b/include/c99_alloca.h
+@@ -35,7 +35,7 @@
+ 
+ #  define alloca _alloca
+ 
+-#elif defined(__sun) || defined(__CYGWIN__)
++#elif defined(__sun) || defined(__CYGWIN__) || defined(_AIX)
+ 
+ #  include <alloca.h>
+ 
+diff --git a/include/drm-uapi/drm.h b/include/drm-uapi/drm.h
+index 4e4f7c2..3d756ad 100644
+--- a/include/drm-uapi/drm.h
++++ b/include/drm-uapi/drm.h
+@@ -44,7 +44,11 @@ typedef unsigned int drm_handle_t;
+ #else /* One of the BSDs */
+ 
+ #include <stdint.h>
++#ifdef _AIX
++#include <sys/ioctl.h>
++#else
+ #include <sys/ioccom.h>
++#endif
+ #include <sys/types.h>
+ typedef int8_t   __s8;
+ typedef uint8_t  __u8;
+diff --git a/meson.build b/meson.build
+index 095aec5..3e6db74 100644
+--- a/meson.build
++++ b/meson.build
+@@ -293,7 +293,7 @@ if freedreno_kmds.length() != 0 and freedreno_kmds != [ 'msm' ] and with_freedre
+ endif
+ 
+ with_dri = false
+-if with_gallium and system_has_kms_drm
++if with_gallium and (system_has_kms_drm or host_machine.system() == 'aix')
+   _glx = get_option('glx')
+   _egl = get_option('egl')
+   if _glx == 'dri' or _egl.enabled() or (_glx == 'disabled' and _egl.allowed())
+diff --git a/src/compiler/isaspec/isaspec.c b/src/compiler/isaspec/isaspec.c
+index adb1ed0..83f241e 100644
+--- a/src/compiler/isaspec/isaspec.c
++++ b/src/compiler/isaspec/isaspec.c
+@@ -27,6 +27,9 @@
+ #include <stdlib.h>
+ 
+ #include "util/u_string.h"
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ 
+ void
+ isa_print(struct isa_print_state *state, const char *fmt, ...)
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index 2f46815..630ba28 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -2019,7 +2019,12 @@ typedef struct nir_io_xfb {
+       uint8_t buffer : 4;         /* buffer index, max 3 */
+       uint8_t offset;             /* transform feedback buffer offset in dwords,
+                                      max (1K - 4) bytes */
+-   } out[2];
++   }
++#ifdef _AIX
++   /* Bit-fields of a small type are aligned like unsigned on AIX. */
++   __attribute__((__packed__))
++#endif
++   out[2];
+ } nir_io_xfb;
+ 
+ unsigned
+diff --git a/src/compiler/nir/nir_serialize.c b/src/compiler/nir/nir_serialize.c
+index d013bd7..02c2049 100644
+--- a/src/compiler/nir/nir_serialize.c
++++ b/src/compiler/nir/nir_serialize.c
+@@ -483,7 +483,12 @@ union packed_def {
+       uint8_t bit_size : 3;
+       uint8_t divergent : 1;
+       uint8_t loop_invariant : 1;
+-   };
++   }
++#ifdef _AIX
++   /* Bit-fields of a small type are aligned like unsigned on AIX. */
++   __attribute__((__packed__))
++#endif
++   ;
+ };
+ 
+ enum intrinsic_const_indices_encoding {
+diff --git a/src/gallium/auxiliary/gallivm/lp_bld_format_aos.c b/src/gallium/auxiliary/gallivm/lp_bld_format_aos.c
+index ed9c0ba..2d00718 100644
+--- a/src/gallium/auxiliary/gallivm/lp_bld_format_aos.c
++++ b/src/gallium/auxiliary/gallivm/lp_bld_format_aos.c
+@@ -549,7 +549,7 @@ lp_build_fetch_rgba_aos(struct gallivm_state *gallivm,
+ 
+       packed = lp_build_gather(gallivm, type.length/4,
+                                format_desc->block.bits, fetch_type,
+-                               aligned, base_ptr, offset, true);
++                               aligned, base_ptr, offset, false); /* the channels are extracted with shifts */
+ 
+       assert(format_desc->block.bits * type.length / 4 <=
+              type.width * type.length);
+@@ -588,12 +588,19 @@ lp_build_fetch_rgba_aos(struct gallivm_state *gallivm,
+          } else {
+             rgba[j] = lp_build_swizzle_soa_channel(&bld_conv, chans, swizzle);
+          }
++#if UTIL_ARCH_LITTLE_ENDIAN
++         const unsigned chan_shift = j * type.width;
++#else
++         const unsigned chan_shift = (3 - j) * type.width;
++#endif
++         if (chan_shift) {
++            rgba[j] = LLVMBuildShl(builder, rgba[j],
++                                   lp_build_const_int_vec(gallivm, conv_type,
++                                                          chan_shift), "");
++         }
+          if (j == 0) {
+             res = rgba[j];
+          } else {
+-            rgba[j] = LLVMBuildShl(builder, rgba[j],
+-                                   lp_build_const_int_vec(gallivm, conv_type,
+-                                                          j * type.width), "");
+             res = LLVMBuildOr(builder, res, rgba[j], "");
+          }
+       }
+diff --git a/src/gallium/auxiliary/gallivm/lp_bld_misc.cpp b/src/gallium/auxiliary/gallivm/lp_bld_misc.cpp
+index 2b8b463..35c108e 100644
+--- a/src/gallium/auxiliary/gallivm/lp_bld_misc.cpp
++++ b/src/gallium/auxiliary/gallivm/lp_bld_misc.cpp
+@@ -41,6 +41,8 @@
+ 
+ 
+ #include <stddef.h>
++#include <math.h>
++#include <string.h>
+ 
+ #include <llvm/Config/llvm-config.h>
+ #include <llvm-c/Core.h>
+@@ -283,6 +285,29 @@ class ShaderMemoryManager : public DelegatingJITMemoryManager {
+          delete (GeneratedCode *) code;
+       }
+ 
++#if DETECT_OS_AIX
++      /* The unwinder of AIX doesn't know ELF code. */
++      virtual void registerEHFrames(uint8_t *Addr, uint64_t LoadAddr, size_t Size) {}
++      virtual void deregisterEHFrames() {}
++
++      /* Library functions which LLVM calls for intrinsics. A function pointer is the address of a descriptor. */
++      virtual uint64_t getSymbolAddress(const std::string &Name) {
++#define F1(f) if (Name == #f) return (uint64_t)(float (*)(float))&::f;
++#define F2(f) if (Name == #f) return (uint64_t)(float (*)(float, float))&::f;
++#define D1(f) if (Name == #f) return (uint64_t)(double (*)(double))&::f;
++#define D2(f) if (Name == #f) return (uint64_t)(double (*)(double, double))&::f;
++         F1(sinf) F1(cosf) F1(expf) F1(exp2f) F1(logf) F1(log2f) F1(floorf) F1(ceilf) F1(truncf) F1(roundf) F1(rintf) F1(nearbyintf) F1(sqrtf)
++         F2(powf) F2(fmodf) F2(fminf) F2(fmaxf)
++         D1(sin) D1(cos) D1(exp) D1(log) D1(log2) D1(floor) D1(ceil) D1(trunc) D1(round) D1(rint) D1(nearbyint) D1(sqrt)
++         D2(pow) D2(fmod) D2(fmin) D2(fmax)
++         if (Name == "memcpy") return (uint64_t)&::memcpy;
++         if (Name == "memset") return (uint64_t)&::memset;
++         if (Name == "memmove") return (uint64_t)&::memmove;
++         fprintf(stderr, "gallivm: unknown function %s\n", Name.c_str());
++         return 0;
++      }
++#endif
++
+       virtual void deallocateFunctionBody(void *Body) {
+          // remember for later deallocation
+          code->FunctionBody.push_back(Body);
+@@ -408,6 +433,14 @@ lp_build_fill_mattrs(std::vector<std::string> &MAttrs)
+    if (util_get_cpu_caps()->has_altivec) {
+       MAttrs.push_back(util_get_cpu_caps()->has_vsx ? "+vsx" : "-vsx");
+    }
++#if DETECT_OS_AIX
++   /*
++    * With MMA and paired vectors (POWER10 and later), LLVM makes v256i1 a legal type and then can not select code for
++    * masks which gallivm uses.
++    */
++   MAttrs.push_back("-mma");
++   MAttrs.push_back("-paired-vector-memops");
++#endif
+ #endif
+ 
+ #if DETECT_ARCH_MIPS64
+@@ -505,6 +538,16 @@ lp_build_create_jit_compiler_for_module(LLVMExecutionEngineRef *OutJIT,
+           .setOptLevel((CodeGenOpt::Level)OptLevel);
+ #endif
+ 
++#if DETECT_OS_AIX
++   /*
++    * MCJIT can't load XCOFF. But the ELFv1 ABI of big-endian PowerPC Linux uses the same function descriptors, TOC
++    * register and stack layout as AIX, so ELF code works in an AIX process.
++    */
++   LLVMSetTarget(M, "powerpc64-unknown-linux-gnu");
++   options.MCOptions.ABIName = "elfv1";
++   builder.setTargetOptions(options);
++#endif
++
+ #if DETECT_OS_WINDOWS
+     /*
+      * MCJIT works on Windows, but currently only through ELF object format.
+@@ -532,7 +575,8 @@ lp_build_create_jit_compiler_for_module(LLVMExecutionEngineRef *OutJIT,
+ 
+    lp_build_dump_mattrs(MAttrs);
+ 
+-   StringRef MCPU = llvm::sys::getHostCPUName();
++   std::string MCPU = llvm::sys::getHostCPUName().str();
++   if (const char *cpu = getenv("GALLIVM_MCPU")) MCPU = cpu; /* for tests */
+    /*
+     * The cpu bits are no longer set automatically, so need to set mcpu manually.
+     * Note that the MAttrs set above will be sort of ignored (since we should
+@@ -587,7 +631,7 @@ lp_build_create_jit_compiler_for_module(LLVMExecutionEngineRef *OutJIT,
+ 
+    builder.setMCPU(MCPU);
+    if (gallivm_debug & (GALLIVM_DEBUG_IR | GALLIVM_DEBUG_ASM | GALLIVM_DEBUG_DUMP_BC)) {
+-      debug_printf("llc -mcpu option: %s\n", MCPU.str().c_str());
++      debug_printf("llc -mcpu option: %s\n", MCPU.c_str());
+    }
+ 
+    ShaderMemoryManager *MM = NULL;
+diff --git a/src/gallium/auxiliary/util/u_async_debug.c b/src/gallium/auxiliary/util/u_async_debug.c
+index a556ff6..7c2c257 100644
+--- a/src/gallium/auxiliary/util/u_async_debug.c
++++ b/src/gallium/auxiliary/util/u_async_debug.c
+@@ -23,6 +23,9 @@
+  *
+  */
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "u_async_debug.h"
+ 
+ #include <stdio.h>
+diff --git a/src/gallium/auxiliary/util/u_log.c b/src/gallium/auxiliary/util/u_log.c
+index 4e26150..0a93de8 100644
+--- a/src/gallium/auxiliary/util/u_log.c
++++ b/src/gallium/auxiliary/util/u_log.c
+@@ -21,6 +21,9 @@
+  * USE OR OTHER DEALINGS IN THE SOFTWARE.
+  */
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "u_log.h"
+ 
+ #include "util/u_memory.h"
+diff --git a/src/gallium/frontends/osmesa/osmesa.c b/src/gallium/frontends/osmesa/osmesa.c
+index 6d61677..af3d15c 100644
+--- a/src/gallium/frontends/osmesa/osmesa.c
++++ b/src/gallium/frontends/osmesa/osmesa.c
+@@ -231,7 +231,7 @@ osmesa_choose_format(GLenum format, GLenum type)
+    switch (format) {
+    case OSMESA_RGBA:
+       if (type == GL_UNSIGNED_BYTE) {
+-#if UTIL_ARCH_LITTLE_ENDIAN
++#if UTIL_ARCH_LITTLE_ENDIAN || defined(_AIX) /* bytes in memory: R, G, B, A */
+          return PIPE_FORMAT_R8G8B8A8_UNORM;
+ #else
+          return PIPE_FORMAT_A8B8G8R8_UNORM;
+diff --git a/src/mesa/state_tracker/st_nir_lower_tex_src_plane.c b/src/mesa/state_tracker/st_nir_lower_tex_src_plane.c
+index a4b8257..792b355 100644
+--- a/src/mesa/state_tracker/st_nir_lower_tex_src_plane.c
++++ b/src/mesa/state_tracker/st_nir_lower_tex_src_plane.c
+@@ -29,6 +29,9 @@
+  * This should run after nir_lower_samplers.
+  */
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "util/u_string.h"
+ #include "compiler/nir/nir.h"
+ #include "compiler/nir/nir_builder.h"
+diff --git a/src/mesa/state_tracker/st_texcompress_compute.c b/src/mesa/state_tracker/st_texcompress_compute.c
+index 158cf99..40f982f 100644
+--- a/src/mesa/state_tracker/st_texcompress_compute.c
++++ b/src/mesa/state_tracker/st_texcompress_compute.c
+@@ -23,6 +23,9 @@
+  *
+  **************************************************************************/
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "compiler/glsl/astc_glsl.h"
+ #include "compiler/glsl/bc1_glsl.h"
+ #include "compiler/glsl/bc4_glsl.h"
+diff --git a/src/util/aixcompat.h b/src/util/aixcompat.h
+new file mode 100644
+index 0000000..dde4618
+--- /dev/null
++++ b/src/util/aixcompat.h
+@@ -0,0 +1,17 @@
++/* AIX has no asprintf() and vasprintf() in libc. */
++#ifndef AIXCOMPAT_H
++#define AIXCOMPAT_H
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++static inline int mesa_vasprintf(char **out, const char *fmt, va_list ap) {
++  va_list c; va_copy(c, ap); int n = vsnprintf(NULL, 0, fmt, c); va_end(c);
++  if (n < 0 || !(*out = (char *)malloc((size_t)n + 1))) return -1;
++  return vsnprintf(*out, (size_t)n + 1, fmt, ap);
++}
++static inline int mesa_asprintf(char **out, const char *fmt, ...) {
++  va_list ap; va_start(ap, fmt); int n = mesa_vasprintf(out, fmt, ap); va_end(ap); return n;
++}
++#define asprintf mesa_asprintf
++#define vasprintf mesa_vasprintf
++#endif
+diff --git a/src/util/anon_file.c b/src/util/anon_file.c
+index bc674c4..8cb27eb 100644
+--- a/src/util/anon_file.c
++++ b/src/util/anon_file.c
+@@ -27,6 +27,9 @@
+  * Based on weston shared/os-compatibility.c
+  */
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "anon_file.h"
+ #include "detect_os.h"
+ 
+diff --git a/src/util/compiler.h b/src/util/compiler.h
+index ddd4cfb..3306377 100644
+--- a/src/util/compiler.h
++++ b/src/util/compiler.h
+@@ -59,6 +59,8 @@
+ #elif defined(__APPLE__)
+ #include <CoreFoundation/CFByteOrder.h>
+ #define CPU_TO_LE32( x ) CFSwapInt32HostToLittle( x )
++#elif defined(_AIX)
++#define CPU_TO_LE32( x ) __builtin_bswap32( x )
+ #elif defined(__OpenBSD__)
+ #include <sys/types.h>
+ #define CPU_TO_LE32( x ) htole32( x )
+diff --git a/src/util/detect_os.h b/src/util/detect_os.h
+index 86286df..cc208c7 100644
+--- a/src/util/detect_os.h
++++ b/src/util/detect_os.h
+@@ -67,6 +67,11 @@
+ #define DETECT_OS_POSIX 1
+ #endif
+ 
++#if defined(_AIX)
++#define DETECT_OS_AIX 1
++#define DETECT_OS_POSIX 1
++#endif
++
+ #if defined(__APPLE__)
+ #define DETECT_OS_APPLE 1
+ #define DETECT_OS_POSIX 1
+@@ -131,6 +136,9 @@
+ #ifndef DETECT_OS_OPENBSD
+ #define DETECT_OS_OPENBSD 0
+ #endif
++#ifndef DETECT_OS_AIX
++#define DETECT_OS_AIX 0
++#endif
+ #ifndef DETECT_OS_SOLARIS
+ #define DETECT_OS_SOLARIS 0
+ #endif
+diff --git a/src/util/format/u_format_other.c b/src/util/format/u_format_other.c
+index ce4b9d0..35d2a13 100644
+--- a/src/util/format/u_format_other.c
++++ b/src/util/format/u_format_other.c
+@@ -31,6 +31,12 @@
+ #include "util/format_rgb9e5.h"
+ #include "util/format_r11g11b10f.h"
+ 
++#ifdef _AIX
++/* llvmpipe, OpenGL and WebGL use these packed formats as integers in host byte order. */
++#undef util_cpu_to_le32
++#define util_cpu_to_le32(x) (x)
++#endif
++
+ 
+ void
+ util_format_r9g9b9e5_float_unpack_rgba_float(void *restrict dst_row,
+diff --git a/src/util/mesa_cache_db.c b/src/util/mesa_cache_db.c
+index 575348f..755dfed 100644
+--- a/src/util/mesa_cache_db.c
++++ b/src/util/mesa_cache_db.c
+@@ -7,6 +7,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "detect_os.h"
+ 
+ #if DETECT_OS_WINDOWS == 0
+diff --git a/src/util/mesa_cache_db_multipart.c b/src/util/mesa_cache_db_multipart.c
+index d6cc5ab..b70a068 100644
+--- a/src/util/mesa_cache_db_multipart.c
++++ b/src/util/mesa_cache_db_multipart.c
+@@ -4,6 +4,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include <sys/stat.h>
+ 
+ #include "detect_os.h"
+diff --git a/src/util/os_misc.c b/src/util/os_misc.c
+index 4b79166..1e110c5 100644
+--- a/src/util/os_misc.c
++++ b/src/util/os_misc.c
+@@ -57,7 +57,7 @@
+ #  include <unistd.h>
+ #  include <log/log.h>
+ #  include <cutils/properties.h>
+-#elif DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_HURD || DETECT_OS_MANAGARM
++#elif DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_AIX || DETECT_OS_HURD || DETECT_OS_MANAGARM
+ #  include <unistd.h>
+ #elif DETECT_OS_OPENBSD || DETECT_OS_FREEBSD
+ #  include <sys/resource.h>
+@@ -284,7 +284,7 @@ exit_mutex:
+ bool
+ os_get_total_physical_memory(uint64_t *size)
+ {
+-#if DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_HURD || DETECT_OS_MANAGARM
++#if DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_AIX || DETECT_OS_HURD || DETECT_OS_MANAGARM
+    const long phys_pages = sysconf(_SC_PHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGE_SIZE);
+ 
+diff --git a/src/util/u_cpu_detect.c b/src/util/u_cpu_detect.c
+index 139b3c4..b03eb48 100644
+--- a/src/util/u_cpu_detect.c
++++ b/src/util/u_cpu_detect.c
+@@ -110,7 +110,7 @@ static int has_cpuid(void);
+ #endif
+ 
+ 
+-#if DETECT_ARCH_PPC && !DETECT_OS_APPLE && !DETECT_OS_BSD && !DETECT_OS_LINUX
++#if DETECT_ARCH_PPC && !DETECT_OS_APPLE && !DETECT_OS_BSD && !DETECT_OS_LINUX && !DETECT_OS_AIX
+ static jmp_buf  __lv_powerpc_jmpbuf;
+ static volatile sig_atomic_t __lv_powerpc_canjump = 0;
+ 
+@@ -127,7 +127,7 @@ sigill_handler(int sig)
+ }
+ #endif
+ 
+-#if DETECT_ARCH_PPC
++#if DETECT_ARCH_PPC && !DETECT_OS_AIX
+ static void
+ check_os_altivec_support(void)
+ {
+@@ -941,7 +941,7 @@ _util_cpu_detect_once(void)
+    check_os_arm_support();
+ #endif
+ 
+-#if DETECT_ARCH_PPC
++#if DETECT_ARCH_PPC && !DETECT_OS_AIX
+    check_os_altivec_support();
+ #endif /* DETECT_ARCH_PPC */
+ 
+diff --git a/src/util/u_endian.h b/src/util/u_endian.h
+index b01f730..52e8006 100644
+--- a/src/util/u_endian.h
++++ b/src/util/u_endian.h
+@@ -82,6 +82,11 @@
+ # define UTIL_ARCH_BIG_ENDIAN 1
+ #endif
+ 
++#elif defined(_AIX)
++
++# define UTIL_ARCH_LITTLE_ENDIAN 0
++# define UTIL_ARCH_BIG_ENDIAN 1
++
+ #elif defined(_WIN32) || defined(__ANDROID__)
+ 
+ #define UTIL_ARCH_LITTLE_ENDIAN 1
+diff --git a/src/util/u_thread.h b/src/util/u_thread.h
+index b5c7667..838a5de 100644
+--- a/src/util/u_thread.h
++++ b/src/util/u_thread.h
+@@ -45,7 +45,7 @@
+  * still want to use normal TLS (which involves a function call, but not the
+  * expensive pthread_getspecific() or its equivalent).
+  */
+-#if DETECT_OS_APPLE
++#if (DETECT_OS_APPLE) || defined(_AIX)
+ /* Apple Clang emits wrappers when using thread_local that break module linkage,
+  * but not with __thread
+  */
+-- 
+2.51.2
+

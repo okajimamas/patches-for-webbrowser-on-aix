@@ -1,0 +1,27 @@
+From 988bad9269099f17fb6f4db7bcf2180f33b0f3ee Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:26:00 -0600
+Subject: [PATCH] Build the big-endian ICU data before hashing it
+
+icu_data_hashed.S is generated during pre-compile and reads the converted
+data file, but only target-objects depended on the conversion.
+---
+ config/recurse.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/config/recurse.mk b/config/recurse.mk
+index 0a112c3bbf..11cb96f7d6 100644
+--- a/config/recurse.mk
++++ b/config/recurse.mk
+@@ -170,7 +170,7 @@ recurse_pre-export: mobile/android/pre-export
+ endif
+ 
+ ifeq ($(TARGET_ENDIANNESS),big)
+-config/external/icu/data/target-objects: config/external/icu/data/$(MDDEPDIR)/icudt$(MOZ_ICU_VERSION)b.dat.stub
++config/external/icu/data/pre-compile config/external/icu/data/target-objects: config/external/icu/data/$(MDDEPDIR)/icudt$(MOZ_ICU_VERSION)b.dat.stub
+ config/external/icu/data/$(MDDEPDIR)/icudt$(MOZ_ICU_VERSION)b.dat.stub: config/external/icu/icupkg/host
+ endif
+ 
+-- 
+2.51.2
+

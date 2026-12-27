@@ -1,0 +1,195 @@
+From 82203b5121285d5f38cbab0720cdc1f0141829a2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 01:36:07 -0600
+Subject: [PATCH] Choose Mozc's candidates with the mouse
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/views/mozc_input_method_context.cc | 83 +++++++++++++++++--
+ browser/ui/views/mozc_input_method_context.h  | 10 +++
+ 2 files changed, 86 insertions(+), 7 deletions(-)
+
+diff --git a/browser/ui/views/mozc_input_method_context.cc b/browser/ui/views/mozc_input_method_context.cc
+index 6009b1e3e..133d9f0c2 100644
+--- a/browser/ui/views/mozc_input_method_context.cc
++++ b/browser/ui/views/mozc_input_method_context.cc
+@@ -36,6 +36,7 @@
+ #include "ui/base/ime/linux/linux_input_method_context_factory.h"
+ #include "ui/base/ime/text_input_flags.h"
+ #include "ui/base/ime/text_input_type.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_id.h"
+ #include "ui/display/display.h"
+ #include "ui/display/screen.h"
+@@ -255,21 +256,52 @@ std::unique_ptr<views::Label> MakeLabel(const std::u16string& text,
+   label->SetAutoColorReadabilityEnabled(false);
+   label->SetEnabledColor(color);
+   label->SetBackgroundColor(background);
++  // Clicks go to the line.
++  label->SetCanProcessEventsWithinSubtree(false);
+   return label;
+ }
+ 
+-std::unique_ptr<views::View> MakeCandidateList(const MozcOutput& output) {
++// A line of the candidate window.
++class CandidateRow : public views::BoxLayoutView {
++  METADATA_HEADER(CandidateRow, views::BoxLayoutView)
++
++ public:
++  explicit CandidateRow(base::RepeatingClosure callback)
++      : callback_(std::move(callback)) {}
++
++  // views::BoxLayoutView:
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (event.IsOnlyLeftMouseButton()) {
++      // Later, since this replaces the list.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
++                                                               callback_);
++    }
++    return true;
++  }
++
++ private:
++  const base::RepeatingClosure callback_;
++};
++
++BEGIN_METADATA(CandidateRow)
++END_METADATA
++
++std::unique_ptr<views::View> MakeCandidateList(
++    const MozcOutput& output,
++    base::RepeatingCallback<void(size_t)> choose) {
+   auto list = std::make_unique<views::BoxLayoutView>();
+   list->SetOrientation(views::BoxLayout::Orientation::kVertical);
+   list->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kStretch);
+   list->SetBackground(
+       views::CreateSolidBackground(ui::kColorMenuBackground));
+   list->SetBorder(views::CreateSolidBorder(1, ui::kColorMenuBorder));
+-  for (const MozcOutput::Candidate& candidate : output.candidates) {
++  for (size_t i = 0; i < output.candidates.size(); ++i) {
++    const MozcOutput::Candidate& candidate = output.candidates[i];
+     const ui::ColorId background = candidate.focused
+                                        ? ui::kColorMenuItemBackgroundSelected
+                                        : ui::kColorMenuBackground;
+-    auto* row = list->AddChildView(std::make_unique<views::BoxLayoutView>());
++    auto* row = list->AddChildView(
++        std::make_unique<CandidateRow>(base::BindRepeating(choose, i)));
+     row->SetInsideBorderInsets(gfx::Insets::VH(3, 8));
+     row->SetBetweenChildSpacing(8);
+     row->SetBackground(views::CreateSolidBackground(background));
+@@ -357,6 +389,11 @@ bool MozcInputMethodContext::DispatchKeyEvent(const ui::KeyEvent& key_event) {
+ }
+ 
+ void MozcInputMethodContext::OnEvent(const ui::Event& event) {
++  if (window_ && window_->GetWindowBoundsInScreen().Contains(
++                     display::Screen::Get()->GetCursorScreenPoint())) {
++    // A click on a candidate doesn't move the focus.
++    return;
++  }
+   focus_unknown_ = true;
+   // The click must not overtake keys that were pressed before it. They go to
+   // the page as they are, since it is too late to ask.
+@@ -633,6 +670,32 @@ void MozcInputMethodContext::StartClient() {
+                }));
+ }
+ 
++void MozcInputMethodContext::Choose(size_t index) {
++  if (!composing_ || !waiting_keys_.empty() || index >= choices_.size()) {
++    return;
++  }
++  const std::u16string value = choices_[index].value;
++  if (choices_[index].shortcut.empty()) {
++    // Suggestions have no keys until one goes into their list.
++    std::optional<MozcOutput> output = GetClient().SendKey("tab");
++    if (!output) {
++      return;
++    }
++    ShowText(*output);
++    ShowCandidates(*output);
++  }
++  // The list may be in another order now.
++  auto choice = std::ranges::find(choices_, value, &Choice::value);
++  if (choice == choices_.end() || choice->shortcut.size() != 1) {
++    return;
++  }
++  if (std::optional<MozcOutput> output = GetClient().SendKey(
++          base::NumberToString(static_cast<int>(choice->shortcut[0])))) {
++    ShowText(*output);
++    ShowCandidates(*output);
++  }
++}
++
+ void MozcInputMethodContext::Toggle() {
+   Shared& shared = GetShared();
+   shared.on = !shared.on;
+@@ -678,7 +741,11 @@ void MozcInputMethodContext::ShowText(const MozcOutput& output) {
+ }
+ 
+ void MozcInputMethodContext::ShowCandidates(const MozcOutput& output) {
+-  if (output.candidates.empty()) {
++  choices_.clear();
++  for (const MozcOutput::Candidate& candidate : output.candidates) {
++    choices_.push_back({candidate.value, candidate.shortcut});
++  }
++  if (choices_.empty()) {
+     window_.reset();
+     return;
+   }
+@@ -689,17 +756,19 @@ void MozcInputMethodContext::ShowCandidates(const MozcOutput& output) {
+       return;
+     }
+     window_ = std::make_unique<views::Widget>();
+-    // A window of its own that never takes the focus or the mouse.
++    // A window of its own that never takes the focus.
+     views::Widget::InitParams params(
+         views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+         views::Widget::InitParams::TYPE_TOOLTIP);
+     params.parent = host->window();
+-    params.accept_events = false;
++    params.accept_events = true;
+     params.activatable = views::Widget::InitParams::Activatable::kNo;
+     params.native_widget = new views::DesktopNativeWidgetAura(window_.get());
+     window_->Init(std::move(params));
+   }
+-  window_->SetContentsView(MakeCandidateList(output));
++  window_->SetContentsView(MakeCandidateList(
++      output, base::BindRepeating(&MozcInputMethodContext::Choose,
++                                  weak_factory_.GetWeakPtr())));
+   PlaceWindow();
+   window_->ShowInactive();
+ }
+diff --git a/browser/ui/views/mozc_input_method_context.h b/browser/ui/views/mozc_input_method_context.h
+index f8679ec17..25187dd1e 100644
+--- a/browser/ui/views/mozc_input_method_context.h
++++ b/browser/ui/views/mozc_input_method_context.h
+@@ -9,6 +9,7 @@
+ 
+ #include <memory>
+ #include <set>
++#include <string>
+ #include <vector>
+ 
+ #include "base/memory/raw_ptr.h"
+@@ -91,6 +92,9 @@ class MozcInputMethodContext : public ui::LinuxInputMethodContext,
+   MozcClient& GetClient() const;
+   void StartClient();
+ 
++  // Takes the candidate that was clicked.
++  void Choose(size_t index);
++
+   void Toggle();
+   void ShowText(const MozcOutput& output);
+   void ShowCandidates(const MozcOutput& output);
+@@ -111,6 +115,12 @@ class MozcInputMethodContext : public ui::LinuxInputMethodContext,
+   int ask_id_ = 0;
+   base::OneShotTimer answer_timer_;
+   gfx::Rect cursor_;
++  // The candidates in the window, with the keys that choose them.
++  struct Choice {
++    std::u16string value;
++    std::u16string shortcut;
++  };
++  std::vector<Choice> choices_;
+   std::unique_ptr<views::Widget> window_;
+   base::WeakPtrFactory<MozcInputMethodContext> weak_factory_{this};
+ };

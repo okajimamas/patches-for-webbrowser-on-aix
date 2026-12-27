@@ -1,0 +1,41 @@
+From 0cf687ecc11c4829433d7d35c1db44ae406df295 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:23 -0600
+Subject: [PATCH] AIX: no network settings delegate, which needs D-Bus
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../networking_private_delegate_factory.cc                  | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/browser/api/networking_private/networking_private_delegate_factory.cc b/browser/api/networking_private/networking_private_delegate_factory.cc
+index a9beb32..950e1ce 100644
+--- a/browser/api/networking_private/networking_private_delegate_factory.cc
++++ b/browser/api/networking_private/networking_private_delegate_factory.cc
+@@ -12,7 +12,7 @@
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "extensions/browser/api/networking_private/networking_private_chromeos.h"
+-#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#elif BUILDFLAG(IS_LINUX)
+ #include "extensions/browser/api/networking_private/networking_private_linux.h"
+ #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+ #include "components/wifi/wifi_service.h"
+@@ -63,7 +63,7 @@ NetworkingPrivateDelegateFactory::BuildServiceInstanceForBrowserContext(
+   std::unique_ptr<NetworkingPrivateDelegate> delegate;
+ #if BUILDFLAG(IS_CHROMEOS)
+   delegate = std::make_unique<NetworkingPrivateChromeOS>(browser_context);
+-#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
++#elif BUILDFLAG(IS_LINUX)
+   delegate = std::make_unique<NetworkingPrivateLinux>();
+ #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   std::unique_ptr<wifi::WiFiService> wifi_service(wifi::WiFiService::Create());
+@@ -73,7 +73,7 @@ NetworkingPrivateDelegateFactory::BuildServiceInstanceForBrowserContext(
+   NOTREACHED();
+ #endif
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN) || \
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) || \
+     BUILDFLAG(IS_MAC)
+   if (ui_factory_) {
+     delegate->set_ui_delegate(ui_factory_->CreateDelegate());

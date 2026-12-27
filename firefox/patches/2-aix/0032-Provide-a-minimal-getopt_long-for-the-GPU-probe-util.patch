@@ -1,0 +1,148 @@
+From eca76fc33134589b66b8193e0e13ecd00a8b493d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:51 -0600
+Subject: [PATCH] Provide a minimal getopt_long() for the GPU probe
+ utilities on AIX
+
+---
+ toolkit/xre/glxtest/glxtest.cpp      |  6 ++++-
+ widget/gtk/GetoptLongAIX.h           | 39 ++++++++++++++++++++++++++++
+ widget/gtk/moz.build                 |  5 ++++
+ widget/gtk/v4l2test/v4l2test.cpp     |  6 ++++-
+ widget/gtk/vaapitest/vaapitest.cpp   |  6 ++++-
+ widget/gtk/vulkantest/vulkantest.cpp |  6 ++++-
+ 6 files changed, 64 insertions(+), 4 deletions(-)
+ create mode 100644 widget/gtk/GetoptLongAIX.h
+
+diff --git a/toolkit/xre/glxtest/glxtest.cpp b/toolkit/xre/glxtest/glxtest.cpp
+index 8fcfb520d4..0dfe49539d 100644
+--- a/toolkit/xre/glxtest/glxtest.cpp
++++ b/toolkit/xre/glxtest/glxtest.cpp
+@@ -21,7 +21,11 @@
+ #include <dlfcn.h>
+ #include <fcntl.h>
+ #include <unistd.h>
+-#include <getopt.h>
++#ifdef XP_AIX
++#  include "mozilla/GetoptLongAIX.h"
++#else
++#  include <getopt.h>
++#endif
+ #include <vector>
+ #include <stdint.h>
+ #include <inttypes.h>
+diff --git a/widget/gtk/GetoptLongAIX.h b/widget/gtk/GetoptLongAIX.h
+new file mode 100644
+index 0000000000..7455b29b35
+--- /dev/null
++++ b/widget/gtk/GetoptLongAIX.h
+@@ -0,0 +1,39 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef mozilla_GetoptLongAIX_h
++#define mozilla_GetoptLongAIX_h
++
++// AIX has no getopt_long(). This is enough for the GPU probe utilities: options
++// must be spelled out ("--fd 3"), and have a one-character equivalent.
++
++#include <string.h>
++#include <unistd.h>
++
++#define no_argument 0
++#define required_argument 1
++
++struct option {
++  const char* name;
++  int has_arg;
++  int* flag;
++  int val;
++};
++
++static inline int getopt_long(int argc, char** argv, const char* shortOptions,
++                              const struct option* longOptions, int*) {
++  static char shortOption[3] = "-";
++  if (optind < argc && !strncmp(argv[optind], "--", 2)) {
++    for (const struct option* o = longOptions; o->name; o++) {
++      if (!strcmp(argv[optind] + 2, o->name)) {
++        shortOption[1] = char(o->val);
++        argv[optind] = shortOption;
++        break;
++      }
++    }
++  }
++  return getopt(argc, argv, shortOptions);
++}
++
++#endif  // mozilla_GetoptLongAIX_h
+diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
+index e40a75b0dd..cb34e33fab 100644
+--- a/widget/gtk/moz.build
++++ b/widget/gtk/moz.build
+@@ -52,6 +52,11 @@ EXPORTS.mozilla += [
+     "WidgetUtilsGtk.h",
+ ]
+ 
++if CONFIG["OS_TARGET"] == "AIX":
++    EXPORTS.mozilla += [
++        "GetoptLongAIX.h",
++    ]
++
+ EXPORTS.mozilla.widget += [
+     "CompositorWidgetChild.h",
+     "CompositorWidgetParent.h",
+diff --git a/widget/gtk/v4l2test/v4l2test.cpp b/widget/gtk/v4l2test/v4l2test.cpp
+index 5044892e70..8b5120501b 100644
+--- a/widget/gtk/v4l2test/v4l2test.cpp
++++ b/widget/gtk/v4l2test/v4l2test.cpp
+@@ -16,7 +16,11 @@
+ #include <sys/ioctl.h>
+ #include <unistd.h>
+ #include <string.h>
+-#include <getopt.h>
++#ifdef XP_AIX
++#  include "mozilla/GetoptLongAIX.h"
++#else
++#  include <getopt.h>
++#endif
+ #include <stdint.h>
+ 
+ #if defined(MOZ_ASAN) || defined(FUZZING)
+diff --git a/widget/gtk/vaapitest/vaapitest.cpp b/widget/gtk/vaapitest/vaapitest.cpp
+index a03d6de36d..5e1913e91e 100644
+--- a/widget/gtk/vaapitest/vaapitest.cpp
++++ b/widget/gtk/vaapitest/vaapitest.cpp
+@@ -9,7 +9,11 @@
+ #include <unistd.h>
+ #include <string.h>
+ #include <unistd.h>
+-#include <getopt.h>
++#ifdef XP_AIX
++#  include "mozilla/GetoptLongAIX.h"
++#else
++#  include <getopt.h>
++#endif
+ 
+ #if defined(MOZ_ASAN) || defined(FUZZING)
+ #  include <signal.h>
+diff --git a/widget/gtk/vulkantest/vulkantest.cpp b/widget/gtk/vulkantest/vulkantest.cpp
+index 27a3acec37..d1c01ca6de 100644
+--- a/widget/gtk/vulkantest/vulkantest.cpp
++++ b/widget/gtk/vulkantest/vulkantest.cpp
+@@ -12,7 +12,11 @@
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <string.h>
+-#include <getopt.h>
++#ifdef XP_AIX
++#  include "mozilla/GetoptLongAIX.h"
++#else
++#  include <getopt.h>
++#endif
+ #include <stdint.h>
+ 
+ #ifdef __linux__
+-- 
+2.51.2
+

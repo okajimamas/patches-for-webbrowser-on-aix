@@ -1,0 +1,64 @@
+From 543e2d2e7dc81f730acf8af0b288dfce9e5b9e4a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] AIX: file watching by polling callers only, shared memory in
+ the temporary directory
+
+AIX has neither inotify nor /dev/shm.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ files/file_path_watcher.cc             | 3 +--
+ files/file_util_posix.cc               | 4 ++--
+ memory/platform_shared_memory_region.h | 2 +-
+ 3 files changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/files/file_path_watcher.cc b/files/file_path_watcher.cc
+index 86b4a81..9f8d34b 100644
+--- a/files/file_path_watcher.cc
++++ b/files/file_path_watcher.cc
+@@ -24,8 +24,7 @@ FilePathWatcher::~FilePathWatcher() {
+ // static
+ bool FilePathWatcher::RecursiveWatchAvailable() {
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) ||        \
+-    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_AIX) || \
+-    BUILDFLAG(IS_FUCHSIA)
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+   return true;
+ #else
+   // FSEvents isn't available on iOS.
+diff --git a/files/file_util_posix.cc b/files/file_util_posix.cc
+index 455a73a..7f7ae01 100644
+--- a/files/file_util_posix.cc
++++ b/files/file_util_posix.cc
+@@ -1386,7 +1386,7 @@ int GetMaximumPathComponentLength(const FilePath& path) {
+ #if !BUILDFLAG(IS_ANDROID)
+ // This is implemented in file_util_android.cc for that platform.
+ bool GetShmemTempDir(bool executable, FilePath* path) {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   bool disable_dev_shm = false;
+ #if !BUILDFLAG(IS_CHROMEOS)
+   disable_dev_shm = CommandLine::ForCurrentProcess()->HasSwitch(
+@@ -1402,7 +1402,7 @@ bool GetShmemTempDir(bool executable, FilePath* path) {
+     *path = FilePath("/dev/shm");
+     return true;
+   }
+-#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   return GetTempDir(path);
+ }
+ #endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/memory/platform_shared_memory_region.h b/memory/platform_shared_memory_region.h
+index 30c6255..e993ef4 100644
+--- a/memory/platform_shared_memory_region.h
++++ b/memory/platform_shared_memory_region.h
+@@ -99,7 +99,7 @@ class BASE_EXPORT PlatformSharedMemoryRegion {
+ #if BUILDFLAG(IS_FUCHSIA)
+     kNotVmo,
+ #endif
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+     kFcntlFailed,
+     kReadOnlyFdNotReadOnly,
+     kUnexpectedReadOnlyFd,

@@ -1,0 +1,25 @@
+From ec325d824dcaba0e7b217e9bfd6e040d3058fb18 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 23:56:44 -0600
+Subject: [PATCH] AIX: no thread delegate for the tracing profiler
+
+base has no stack sampler for AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tracing/public/cpp/stack_sampling/tracing_sampler_profiler.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.cc b/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.cc
+index 1b942f8..287a22a 100644
+--- a/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.cc
++++ b/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.cc
+@@ -39,7 +39,7 @@
+ #include "third_party/perfetto/protos/perfetto/trace/track_event/process_descriptor.pbzero.h"
+ #include "third_party/perfetto/protos/perfetto/trace/track_event/thread_descriptor.pbzero.h"
+ 
+-#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_APPLE)
++#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
+ #include "base/profiler/thread_delegate_posix.h"
+ #define INITIALIZE_THREAD_DELEGATE_POSIX 1
+ #else  // BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_APPLE)

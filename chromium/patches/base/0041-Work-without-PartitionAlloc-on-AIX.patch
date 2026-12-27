@@ -1,0 +1,199 @@
+From e5fccfffd3dc9e0d101b9197fcb168b8d0f1fb70 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:23:53 -0600
+Subject: [PATCH] Work without PartitionAlloc on AIX
+
+MallocPartition offers what Blink and gin use of PartitionRoot, with malloc(). partition_alloc_support_none.cc has nothing to configure.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                                  | 10 +++
+ allocator/malloc_partition.h              | 73 +++++++++++++++++++++
+ allocator/partition_alloc_support_none.cc | 77 +++++++++++++++++++++++
+ 3 files changed, 160 insertions(+)
+ create mode 100644 allocator/malloc_partition.h
+ create mode 100644 allocator/partition_alloc_support_none.cc
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 5618702..0397f22 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1816,6 +1816,16 @@ component("base") {
+       "allocator/scheduler_loop_quarantine_config.h",
+       "allocator/scheduler_loop_quarantine_support.h",
+     ]
++  } else if (is_aix) {
++    sources += [
++      "allocator/malloc_partition.h",
++      "allocator/partition_alloc_features.cc",
++      "allocator/partition_alloc_features.h",
++      "allocator/partition_alloc_support.h",
++      "allocator/partition_alloc_support_none.cc",
++      "allocator/scheduler_loop_quarantine_config.cc",
++      "allocator/scheduler_loop_quarantine_config.h",
++    ]
+   }
+   if (use_allocator_shim) {
+     public_deps += [ "allocator/partition_allocator:allocator_shim" ]
+diff --git a/allocator/malloc_partition.h b/allocator/malloc_partition.h
+new file mode 100644
+index 0000000..0478b96
+--- /dev/null
++++ b/allocator/malloc_partition.h
+@@ -0,0 +1,73 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_ALLOCATOR_MALLOC_PARTITION_H_
++#define BASE_ALLOCATOR_MALLOC_PARTITION_H_
++
++#include <stddef.h>
++#include <stdlib.h>
++
++#include <algorithm>
++
++#include "base/process/memory.h"
++#include "partition_alloc/partition_alloc_constants.h"
++
++namespace base::allocator {
++
++// Has the functions of partition_alloc::PartitionRoot that Blink and gin use,
++// for platforms without PartitionAlloc. Memory comes from malloc().
++class MallocPartition {
++ public:
++  template <partition_alloc::AllocFlags flags =
++                partition_alloc::AllocFlags::kNone>
++  void* Alloc(size_t size, const char* type_name = nullptr) {
++    // Like PartitionAlloc, return a pointer also for size 0.
++    size = std::max(size, size_t{1});
++    void* result =
++        partition_alloc::internal::ContainsFlags(
++            flags, partition_alloc::AllocFlags::kZeroFill)
++            ? calloc(size, 1)
++            : malloc(size);
++    return Check<flags>(result, size);
++  }
++
++  template <partition_alloc::AllocFlags flags =
++                partition_alloc::AllocFlags::kNone>
++  void* AllocInline(size_t size, const char* type_name = nullptr) {
++    return Alloc<flags>(size, type_name);
++  }
++
++  template <partition_alloc::AllocFlags flags =
++                partition_alloc::AllocFlags::kNone>
++  void* Realloc(void* ptr, size_t size, const char* type_name) {
++    if (size == 0) {
++      free(ptr);
++      return nullptr;
++    }
++    return Check<flags>(realloc(ptr, size), size);
++  }
++
++  void Free(void* ptr) { free(ptr); }
++  void FreeWithSize(void* ptr, size_t size) { free(ptr); }
++
++  // malloc() works in steps of 16 bytes.
++  size_t AllocationCapacityFromRequestedSize(size_t size) const {
++    const size_t rounded = (size + 15) & ~size_t{15};
++    return rounded < size ? size : rounded;
++  }
++
++ private:
++  template <partition_alloc::AllocFlags flags>
++  static void* Check(void* result, size_t size) {
++    if (!result && !partition_alloc::internal::ContainsFlags(
++                       flags, partition_alloc::AllocFlags::kReturnNull)) {
++      TerminateBecauseOutOfMemory(size);
++    }
++    return result;
++  }
++};
++
++}  // namespace base::allocator
++
++#endif  // BASE_ALLOCATOR_MALLOC_PARTITION_H_
+diff --git a/allocator/partition_alloc_support_none.cc b/allocator/partition_alloc_support_none.cc
+new file mode 100644
+index 0000000..683386c
+--- /dev/null
++++ b/allocator/partition_alloc_support_none.cc
+@@ -0,0 +1,77 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// The functions of partition_alloc_support.h for platforms without
++// PartitionAlloc: there is nothing to configure.
++
++#include "base/allocator/partition_alloc_support.h"
++
++
++namespace base::allocator {
++
++void StartThreadCachePeriodicPurge() {}
++void StartMemoryReclaimer(scoped_refptr<SequencedTaskRunner> task_runner) {}
++
++std::map<std::string, std::string> ProposeSyntheticFinchTrials() {
++  return {};
++}
++
++void InstallDanglingRawPtrChecks() {}
++void InstallUnretainedDanglingRawPtrChecks() {}
++void MakeFreeNoOp() {}
++
++bool IsSchedulerLoopQuarantineEnabled(std::string_view process_type) {
++  return false;
++}
++void ReconfigureSchedulerLoopQuarantineBranch(
++    SchedulerLoopQuarantineBranchType branch_type) {}
++
++PartitionAllocSupport::PartitionAllocSupport() = default;
++
++// static
++PartitionAllocSupport* PartitionAllocSupport::Get() {
++  static auto* singleton = new PartitionAllocSupport();
++  return singleton;
++}
++
++void PartitionAllocSupport::ReconfigureForTests() {}
++void PartitionAllocSupport::ReconfigureEarlyish(std::string_view process_type) {
++}
++void PartitionAllocSupport::ReconfigureAfterZygoteFork(
++    std::string_view process_type) {}
++void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
++    std::string_view process_type,
++    FeatureListConfiguration config) {}
++void PartitionAllocSupport::ReconfigureAfterTaskRunnerInit(
++    std::string_view process_type) {}
++void PartitionAllocSupport::OnForegrounded(bool has_main_frame) {}
++void PartitionAllocSupport::OnBackgrounded() {}
++
++// static
++PartitionAllocSupport::BrpConfiguration
++PartitionAllocSupport::GetBrpConfiguration(std::string_view process_type) {
++  return {};
++}
++
++// static
++bool PartitionAllocSupport::ShouldEnableMemoryTagging(
++    std::string_view process_type) {
++  return false;
++}
++
++// static
++bool PartitionAllocSupport::ShouldEnableMemoryTaggingInRendererProcess() {
++  return false;
++}
++
++// static
++bool PartitionAllocSupport::ShouldEnablePartitionAllocWithAdvancedChecks(
++    std::string_view process_type) {
++  return false;
++}
++
++void CheckHeapIntegrity(const void* ptr) {}
++void SetDoubleFreeOrCorruptionDetectedFn(void (*fn)(uintptr_t)) {}
++
++}  // namespace base::allocator

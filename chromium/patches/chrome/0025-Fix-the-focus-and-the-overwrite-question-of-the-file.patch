@@ -1,0 +1,252 @@
+From c31ee3cc35697e93f9bd37565aac0fa3e0a6fc5c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:50:29 -0600
+Subject: [PATCH] Fix the focus and the overwrite question of the file dialog
+
+Return in the folder field goes to that folder, the list starts at its top, the parent window gets no events while the dialog is open, and the question before a file is replaced is part of the dialog.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/views/select_file_dialog_views.cc | 109 +++++++++++++------
+ browser/ui/views/select_file_dialog_views.h  |   3 +
+ 2 files changed, 76 insertions(+), 36 deletions(-)
+
+diff --git a/browser/ui/views/select_file_dialog_views.cc b/browser/ui/views/select_file_dialog_views.cc
+index 78d26d223..3ea26cd74 100644
+--- a/browser/ui/views/select_file_dialog_views.cc
++++ b/browser/ui/views/select_file_dialog_views.cc
+@@ -35,7 +35,6 @@
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+-#include "ui/base/models/dialog_model.h"
+ #include "ui/base/models/image_model.h"
+ #include "ui/base/models/simple_combobox_model.h"
+ #include "ui/base/models/table_model.h"
+@@ -51,7 +50,6 @@
+ #include "ui/strings/grit/ui_strings.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/background.h"
+-#include "ui/views/bubble/bubble_dialog_model_host.h"
+ #include "ui/views/controls/button/checkbox.h"
+ #include "ui/views/controls/button/md_text_button.h"
+ #include "ui/views/controls/combobox/combobox.h"
+@@ -64,6 +62,7 @@
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/layout/box_layout_view.h"
+ #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
++#include "ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h"
+ #include "ui/views/widget/widget.h"
+ #include "ui/views/window/client_view.h"
+ #include "ui/views/window/dialog_delegate.h"
+@@ -357,7 +356,8 @@ class FileDialogView : public views::View,
+                  int file_type_index,
+                  bool has_parent,
+                  DoneCallback callback)
+-      : type_(type),
++      : delegate_(delegate),
++        type_(type),
+         file_types_(file_types),
+         callback_(std::move(callback)) {
+     delegate->SetModalType(has_parent ? ui::mojom::ModalType::kWindow
+@@ -448,6 +448,27 @@ class FileDialogView : public views::View,
+     error_label_->SetEnabledColor(ui::kColorAlertHighSeverity);
+     error_label_->SetVisible(false);
+ 
++    // The question before a file is replaced. It is asked here and not in a
++    // dialog of its own, so that it is always visible.
++    if (type_ == Type::SELECT_SAVEAS_FILE) {
++      replace_row_ = AddRow();
++      replace_label_ =
++          replace_row_->AddChildView(std::make_unique<views::Label>());
++      replace_label_->SetMultiLine(true);
++      replace_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++      replace_row_->SetFlexForView(replace_label_, 1);
++      replace_row_->AddChildView(std::make_unique<views::MdTextButton>(
++          base::BindRepeating(&FileDialogView::Replace,
++                              base::Unretained(this)),
++          Text(u"Replace", u"置き換える")));
++      keep_button_ =
++          replace_row_->AddChildView(std::make_unique<views::MdTextButton>(
++              base::BindRepeating(&FileDialogView::Keep,
++                                  base::Unretained(this)),
++              Text(u"Keep", u"残す")));
++      replace_row_->SetVisible(false);
++    }
++
+     delegate->SetInitiallyFocusedView(type_ == Type::SELECT_SAVEAS_FILE
+                                 ? static_cast<views::View*>(name_field_)
+                                 : table_);
+@@ -502,6 +523,7 @@ class FileDialogView : public views::View,
+     const bool had_selection = use_selection_;
+     const std::vector<size_t> rows = SelectedRows();
+     use_selection_ = !rows.empty();
++    HideQuestion();
+     if (!name_field_ || (!use_selection_ && !had_selection)) {
+       return;
+     }
+@@ -539,17 +561,6 @@ class FileDialogView : public views::View,
+     ShowError(std::u16string());
+   }
+ 
+-  bool HandleKeyEvent(views::Textfield* sender,
+-                      const ui::KeyEvent& event) override {
+-    if (sender != directory_field_ ||
+-        event.type() != ui::EventType::kKeyPressed ||
+-        event.key_code() != ui::VKEY_RETURN) {
+-      return false;
+-    }
+-    GoTo(Resolve(directory_field_->GetText()));
+-    return true;
+-  }
+-
+  private:
+   views::BoxLayoutView* AddRow() {
+     auto* row = AddChildView(std::make_unique<views::BoxLayoutView>());
+@@ -625,6 +636,7 @@ class FileDialogView : public views::View,
+   }
+ 
+   void ShowError(const std::u16string& text) {
++    HideQuestion();
+     if (error_label_->GetText() == text) {
+       return;
+     }
+@@ -691,6 +703,8 @@ class FileDialogView : public views::View,
+     table_->Select(std::nullopt);
+     model_.Update(listing_, IsFolderType(type_), hidden_box_->GetChecked(),
+                   extensions);
++    views::ScrollView::GetScrollViewForContents(table_)->ScrollToOffset(
++        gfx::PointF());
+   }
+ 
+   void GoTo(const base::FilePath& directory) {
+@@ -709,6 +723,13 @@ class FileDialogView : public views::View,
+     if (checking_ || !callback_) {
+       return false;
+     }
++    // Return in the folder field goes to that folder. The key belongs to the
++    // default button, so the field doesn't get it.
++    if (directory_field_->HasFocus() &&
++        directory_field_->GetText() != ToText(listing_.directory)) {
++      GoTo(Resolve(directory_field_->GetText()));
++      return false;
++    }
+     std::vector<base::FilePath> paths;
+     if (use_selection_) {
+       for (size_t row : SelectedRows()) {
+@@ -793,28 +814,33 @@ class FileDialogView : public views::View,
+   }
+ 
+   void AskToReplace(const base::FilePath& path) {
+-    auto model =
+-        ui::DialogModel::Builder()
+-            .SetTitle(Text(u"Replace the file?", u"置き換えますか？"))
+-            .AddParagraph(ui::DialogModelLabel(base::StrCat(
+-                {ToText(path.BaseName()),
+-                 Text(u" already exists. Its present contents will be lost.",
+-                      u" はすでにあります。今の内容は失われます。")})))
+-            .AddOkButton(
+-                base::BindOnce(&FileDialogView::Finish,
+-                               weak_factory_.GetWeakPtr(),
+-                               std::vector<base::FilePath>{path}),
+-                ui::DialogModel::Button::Params().SetLabel(
+-                    Text(u"Replace", u"置き換える")))
+-            .AddCancelButton(base::DoNothing())
+-            // Return pressed twice must not replace anything.
+-            .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
+-            .Build();
+-    views::DialogDelegate::CreateDialogWidget(
+-        views::BubbleDialogModelHost::CreateModal(
+-            std::move(model), ui::mojom::ModalType::kWindow),
+-        gfx::NativeWindow(), GetWidget()->GetNativeView())
+-        ->Show();
++    ShowError(std::u16string());
++    replace_path_ = path;
++    replace_label_->SetText(base::StrCat(
++        {ToText(path.BaseName()),
++         Text(u" already exists. Its present contents will be lost.",
++              u" はすでにあります。今の内容は失われます。")}));
++    replace_row_->SetVisible(true);
++    delegate_->SetButtonEnabled(ui::mojom::DialogButton::kOk, false);
++    // Return pressed twice must not replace anything.
++    keep_button_->RequestFocus();
++    InvalidateLayout();
++  }
++
++  void HideQuestion() {
++    if (!replace_row_ || !replace_row_->GetVisible()) {
++      return;
++    }
++    replace_row_->SetVisible(false);
++    delegate_->SetButtonEnabled(ui::mojom::DialogButton::kOk, true);
++    InvalidateLayout();
++  }
++
++  void Replace() { Finish({replace_path_}); }
++
++  void Keep() {
++    HideQuestion();
++    name_field_->RequestFocus();
+   }
+ 
+   void Finish(std::vector<base::FilePath> paths) {
+@@ -829,6 +855,7 @@ class FileDialogView : public views::View,
+     std::move(callback_).Run(std::move(paths), index);
+   }
+ 
++  const raw_ptr<views::DialogDelegate> delegate_;
+   const Type type_;
+   const FileTypeInfo file_types_;
+   DoneCallback callback_;
+@@ -839,6 +866,7 @@ class FileDialogView : public views::View,
+   bool use_selection_ = false;
+   bool checking_ = false;
+   int read_id_ = 0;
++  base::FilePath replace_path_;
+ 
+   raw_ptr<views::Textfield> directory_field_ = nullptr;
+   raw_ptr<views::TableView> table_ = nullptr;
+@@ -846,6 +874,9 @@ class FileDialogView : public views::View,
+   raw_ptr<views::Checkbox> hidden_box_ = nullptr;
+   raw_ptr<views::Combobox> type_box_ = nullptr;
+   raw_ptr<views::Label> error_label_ = nullptr;
++  raw_ptr<views::BoxLayoutView> replace_row_ = nullptr;
++  raw_ptr<views::Label> replace_label_ = nullptr;
++  raw_ptr<views::MdTextButton> keep_button_ = nullptr;
+ 
+   base::WeakPtrFactory<FileDialogView> weak_factory_{this};
+ };
+@@ -926,6 +957,12 @@ void SelectFileDialogViews::SelectFileImpl(
+   widget->MakeCloseSynchronous(
+       base::IgnoreArgs<views::Widget::ClosedReason>(canceled));
+   dialog->delegate->RegisterWindowClosingCallback(canceled);
++  if (owning_window) {
++    auto* host = static_cast<views::DesktopWindowTreeHostLinux*>(
++        owning_window->GetHost());
++    host->ReleaseCapture();
++    dialog->enable_parent.ReplaceClosure(host->DisableEventListening());
++  }
+   dialogs_[id] = std::move(dialog);
+   widget->Show();
+ }
+diff --git a/browser/ui/views/select_file_dialog_views.h b/browser/ui/views/select_file_dialog_views.h
+index 114408117..3fef75de2 100644
+--- a/browser/ui/views/select_file_dialog_views.h
++++ b/browser/ui/views/select_file_dialog_views.h
+@@ -11,6 +11,7 @@
+ #include <vector>
+ 
+ #include "base/files/file_path.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/memory/weak_ptr.h"
+ #include "ui/shell_dialogs/select_file_dialog_factory.h"
+ #include "ui/shell_dialogs/select_file_dialog_linux.h"
+@@ -55,6 +56,8 @@ class SelectFileDialogViews : public ui::SelectFileDialogLinux {
+     // Uses `delegate`, so it goes first.
+     std::unique_ptr<views::Widget> widget;
+     gfx::NativeWindow parent = gfx::NativeWindow();
++    // Lets the parent get events again.
++    base::ScopedClosureRunner enable_parent;
+   };
+ 
+   // Hides the dialog at once and deletes it later, since it may be running.

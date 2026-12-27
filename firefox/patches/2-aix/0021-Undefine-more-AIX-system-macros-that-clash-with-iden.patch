@@ -1,0 +1,66 @@
+From bc44222217e049c5bfd03dca624683bc332ef321 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:40:10 -0600
+Subject: [PATCH] Undefine more AIX system macros that clash with
+ identifiers
+
+ALLOW_ALL (sys/secattr.h), MAX_STACK_DEPTH (malloc.h) and GOOD (sys/param.h).
+---
+ devtools/shared/heapsnapshot/HeapSnapshot.h | 6 ++++++
+ gfx/2d/Types.h                              | 6 ++++++
+ netwerk/base/nsITimedChannel.idl            | 5 +++++
+ 3 files changed, 17 insertions(+)
+
+diff --git a/devtools/shared/heapsnapshot/HeapSnapshot.h b/devtools/shared/heapsnapshot/HeapSnapshot.h
+index 6c65dbe46a..1f34194ed8 100644
+--- a/devtools/shared/heapsnapshot/HeapSnapshot.h
++++ b/devtools/shared/heapsnapshot/HeapSnapshot.h
+@@ -21,6 +21,12 @@
+ #include "nsWrapperCache.h"
+ #include "nsXPCOM.h"
+ 
++#ifdef _AIX
++// This defines MAX_STACK_DEPTH. Include it here, so that it isn't defined later.
++#  include <malloc.h>
++#  undef MAX_STACK_DEPTH
++#endif
++
+ namespace mozilla {
+ class ErrorResult;
+ 
+diff --git a/gfx/2d/Types.h b/gfx/2d/Types.h
+index d1242e38f5..7786ba02c2 100644
+--- a/gfx/2d/Types.h
++++ b/gfx/2d/Types.h
+@@ -17,6 +17,12 @@
+ #include <stdint.h>
+ #include <optional>
+ 
++#ifdef _AIX
++// This defines GOOD. Include it here, so that it isn't defined later.
++#  include <sys/param.h>
++#  undef GOOD
++#endif
++
+ namespace mozilla {
+ namespace gfx {
+ 
+diff --git a/netwerk/base/nsITimedChannel.idl b/netwerk/base/nsITimedChannel.idl
+index 376064b3a1..91e30d4982 100644
+--- a/netwerk/base/nsITimedChannel.idl
++++ b/netwerk/base/nsITimedChannel.idl
+@@ -12,6 +12,11 @@ class TimeStamp;
+ #include "mozilla/MemoryReporting.h"
+ #include "nsTArrayForwardDeclare.h"
+ #include "nsCOMPtr.h"
++#ifdef _AIX
++// This defines ALLOW_ALL. Include it here, so that it isn't defined later.
++#  include <sys/secattr.h>
++#  undef ALLOW_ALL
++#endif
+ %}
+ 
+ native TimeStamp(mozilla::TimeStamp);
+-- 
+2.51.2
+

@@ -1,0 +1,43 @@
+From bc490495aea942459596b2820bacf51c48abd5d2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 01:20:29 -0600
+Subject: [PATCH] Partitions: OnNoMemory() where PartitionAlloc isn't built
+
+OOM_CRASH() needs it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/platform/wtf/allocator/partitions.cc | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/renderer/platform/wtf/allocator/partitions.cc b/renderer/platform/wtf/allocator/partitions.cc
+index 3da002c4..a2711319 100644
+--- a/renderer/platform/wtf/allocator/partitions.cc
++++ b/renderer/platform/wtf/allocator/partitions.cc
+@@ -32,8 +32,10 @@
+ 
+ #include "base/allocator/partition_alloc_features.h"
+ #include "base/allocator/partition_alloc_support.h"
++#include "base/compiler_specific.h"
+ #include "base/debug/alias.h"
+ #include "base/feature_list.h"
++#include "base/immediate_crash.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/safe_sprintf.h"
+ #include "base/task/sequenced_task_runner.h"
+@@ -579,3 +581,15 @@ void Partitions::AdjustPartitionsForBackground() {}
+ #endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC)
+ 
+ }  // namespace blink
++
++#if !PA_BUILDFLAG(USE_PARTITION_ALLOC)
++namespace partition_alloc::internal {
++
++// Blink's OOM_CRASH() calls this. The rest of PartitionAlloc isn't built.
++NOINLINE void OnNoMemory(size_t size) {
++  ::base::TerminateBecauseOutOfMemory(size);
++  ::base::ImmediateCrash();
++}
++
++}  // namespace partition_alloc::internal
++#endif  // !PA_BUILDFLAG(USE_PARTITION_ALLOC)

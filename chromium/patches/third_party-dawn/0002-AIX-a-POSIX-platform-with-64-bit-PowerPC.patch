@@ -1,0 +1,80 @@
+From 858be12bc0a123017b91b079ba691f22b921a919 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:10 -0600
+Subject: [PATCH] AIX: a POSIX platform with 64-bit PowerPC
+
+The paths of the program and of modules aren't known. Opening only what is loaded already isn't possible, so libraries are loaded if they exist.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/dawn/common/DynamicLib.cpp  | 5 +++++
+ src/dawn/common/Platform.h      | 6 ++++++
+ src/dawn/common/SystemUtils.cpp | 8 ++++++++
+ 3 files changed, 19 insertions(+)
+
+diff --git a/src/dawn/common/DynamicLib.cpp b/src/dawn/common/DynamicLib.cpp
+index 23d4f03..95bc4ea 100644
+--- a/src/dawn/common/DynamicLib.cpp
++++ b/src/dawn/common/DynamicLib.cpp
+@@ -43,6 +43,11 @@
+ #error "Unsupported platform for DynamicLib"
+ #endif
+ 
++#if defined(_AIX)
++// There is no way to ask only for libraries that are loaded already.
++#define RTLD_NOLOAD 0
++#endif
++
+ namespace dawn {
+ 
+ DynamicLib::~DynamicLib() {
+diff --git a/src/dawn/common/Platform.h b/src/dawn/common/Platform.h
+index b4ac610..f1d5a45 100644
+--- a/src/dawn/common/Platform.h
++++ b/src/dawn/common/Platform.h
+@@ -90,6 +90,9 @@
+ #define DAWN_PLATFORM_IS_FUCHSIA 1
+ #define DAWN_PLATFORM_IS_POSIX 1
+ 
++#elif defined(_AIX)
++#define DAWN_PLATFORM_IS_POSIX 1
++
+ #elif defined(__EMSCRIPTEN__)
+ #define DAWN_PLATFORM_IS_EMSCRIPTEN 1
+ #define DAWN_PLATFORM_IS_POSIX 1
+@@ -163,6 +166,9 @@
+ #elif defined(__s390x__)
+ #define DAWN_PLATFORM_IS_S390X 1
+ 
++#elif defined(_AIX) && defined(__PPC64__)
++// __PPC__ is defined as well.
++#define DAWN_PLATFORM_IS_PPC64 1
+ #elif defined(__PPC__)
+ #define DAWN_PLATFORM_IS_PPC 1
+ #elif defined(__PPC64__)
+diff --git a/src/dawn/common/SystemUtils.cpp b/src/dawn/common/SystemUtils.cpp
+index b27e7b2..b8a802b 100644
+--- a/src/dawn/common/SystemUtils.cpp
++++ b/src/dawn/common/SystemUtils.cpp
+@@ -148,6 +148,10 @@ std::optional<std::string> GetExecutablePath() {
+ std::optional<std::string> GetExecutablePath() {
+     return {};
+ }
++#elif defined(_AIX)
++std::optional<std::string> GetExecutablePath() {
++    return {};
++}
+ #else
+ #error "Implement GetExecutablePath for your platform."
+ #endif
+@@ -202,6 +206,10 @@ std::optional<std::string> GetModulePath() {
+ std::optional<std::string> GetModulePath() {
+     return {};
+ }
++#elif defined(_AIX)
++std::optional<std::string> GetModulePath() {
++    return {};
++}
+ #else
+ #error "Implement GetModulePath for your platform."
+ #endif

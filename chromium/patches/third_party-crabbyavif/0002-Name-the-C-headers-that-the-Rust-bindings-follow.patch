@@ -1,0 +1,42 @@
+From 3bad9d3f0f032b4480bbc408ae45442a4c26e558 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:51 -0600
+Subject: [PATCH] Name the C headers that the Rust bindings follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ aix/dav1d_sys.rs  | 5 +++++
+ aix/libyuv_sys.rs | 4 +++-
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/aix/dav1d_sys.rs b/aix/dav1d_sys.rs
+index bd1293c..6fb528d 100644
+--- a/aix/dav1d_sys.rs
++++ b/aix/dav1d_sys.rs
+@@ -4,6 +4,11 @@
+ 
+ //! The part of dav1d's interface that crabbyavif uses, since there is no
+ //! bindgen for AIX. check_layout.c compares it with the C headers.
++//!
++//! The declarations follow the headers of dav1d:
++//!   Copyright (c) 2018-2024, VideoLAN and dav1d authors
++//!   Copyright (c) 2018, Two Orioles, LLC
++//! under the BSD 2-clause license in third_party/dav1d/LICENSE.
+ 
+ #[allow(warnings)]
+ #[cfg(feature = "dav1d")]
+diff --git a/aix/libyuv_sys.rs b/aix/libyuv_sys.rs
+index e525f2d..975e6a8 100644
+--- a/aix/libyuv_sys.rs
++++ b/aix/libyuv_sys.rs
+@@ -3,7 +3,9 @@
+ // found in the LICENSE file.
+ 
+ //! The part of libyuv's interface that crabbyavif uses, since there is no
+-//! bindgen for AIX. Made from the C headers.
++//! bindgen for AIX. Made from the C headers of libyuv:
++//!   Copyright 2011 The LibYuv Project Authors. All rights reserved.
++//! under the license in third_party/libyuv/LICENSE.
+ 
+ #[allow(warnings)]
+ #[cfg(feature = "libyuv")]

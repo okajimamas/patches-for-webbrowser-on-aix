@@ -1,0 +1,66 @@
+From 46a9455d585ea82cf0e2475a32adb3fc8254a417 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 20:07:36 -0600
+Subject: [PATCH] Implement TimeStamp::ComputeProcessUptime() on AIX
+
+---
+ mozglue/misc/TimeStamp_posix.cpp | 36 +++++++++++++++++++++++++++++++-
+ 1 file changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/mozglue/misc/TimeStamp_posix.cpp b/mozglue/misc/TimeStamp_posix.cpp
+index aea122e9e5..5adc4c65f0 100644
+--- a/mozglue/misc/TimeStamp_posix.cpp
++++ b/mozglue/misc/TimeStamp_posix.cpp
+@@ -11,7 +11,11 @@
+ // obtained with this API; see TimeDuration::Resolution;
+ //
+ 
+-#if !defined(_AIX)
++#if defined(_AIX)
++#  include <fcntl.h>
++#  include <stdio.h>
++#  include <sys/procfs.h>
++#else
+ #  include <sys/syscall.h>
+ #endif
+ #include <time.h>
+@@ -294,6 +298,36 @@ uint64_t TimeStamp::ComputeProcessUptime() {
+   return (now - startTime) / kNsPerUs;
+ }
+ 
++#elif defined(_AIX)
++
++// Computes and returns the process uptime in us.
++// Returns 0 if an error was encountered.
++
++uint64_t TimeStamp::ComputeProcessUptime() {
++  char path[32];
++  snprintf(path, sizeof(path), "/proc/%d/psinfo", int(getpid()));
++  int fd = open(path, O_RDONLY);
++  if (fd == -1) {
++    return 0;
++  }
++  psinfo_t info;
++  ssize_t size = read(fd, &info, sizeof(info));
++  close(fd);
++  struct timespec ts;
++  if (size != ssize_t(sizeof(info)) || clock_gettime(CLOCK_REALTIME, &ts)) {
++    return 0;
++  }
++
++  uint64_t startTime =
++      uint64_t(info.pr_start.tv_sec) * kNsPerSec + info.pr_start.tv_nsec;
++  uint64_t now = uint64_t(ts.tv_sec) * kNsPerSec + ts.tv_nsec;
++  if (startTime > now) {
++    return 0;
++  }
++
++  return (now - startTime) / kNsPerUs;
++}
++
+ #else
+ 
+ uint64_t TimeStamp::ComputeProcessUptime() { return 0; }
+-- 
+2.51.2
+

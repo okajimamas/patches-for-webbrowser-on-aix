@@ -1,0 +1,50 @@
+From 89b3c9f839196c3299d60dbb1e8ccf4ed5e95226 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:37 -0600
+Subject: [PATCH] Use the Linux font mapper on AIX
+
+Also searches the fonts of the AIX Toolbox.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ core/fxge/BUILD.gn                | 2 +-
+ core/fxge/linux/fx_linux_impl.cpp | 6 +++++-
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/core/fxge/BUILD.gn b/core/fxge/BUILD.gn
+index cb75c00..a23591b 100644
+--- a/core/fxge/BUILD.gn
++++ b/core/fxge/BUILD.gn
+@@ -162,7 +162,7 @@ source_set("fxge") {
+     ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [ "linux/fx_linux_impl.cpp" ]
+   }
+ 
+diff --git a/core/fxge/linux/fx_linux_impl.cpp b/core/fxge/linux/fx_linux_impl.cpp
+index 6887127..1f434e0 100644
+--- a/core/fxge/linux/fx_linux_impl.cpp
++++ b/core/fxge/linux/fx_linux_impl.cpp
+@@ -19,7 +19,8 @@
+ #include "core/fxge/fx_font.h"
+ #include "core/fxge/systemfontinfo_iface.h"
+ 
+-#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS) && !defined(OS_ASMJS)
++#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS) && \
++    !BUILDFLAG(IS_AIX) && !defined(OS_ASMJS)
+ #error "Included on the wrong platform"
+ #endif
+ 
+@@ -183,6 +184,9 @@ class CLinuxPlatform : public CFX_GEModule::PlatformIface {
+       pInfo->AddPath("/usr/share/X11/fonts/Type1");
+       pInfo->AddPath("/usr/share/X11/fonts/TTF");
+       pInfo->AddPath("/usr/local/share/fonts");
++#if BUILDFLAG(IS_AIX)
++      pInfo->AddPath("/opt/freeware/share/fonts");
++#endif
+     }
+     return pInfo;
+   }

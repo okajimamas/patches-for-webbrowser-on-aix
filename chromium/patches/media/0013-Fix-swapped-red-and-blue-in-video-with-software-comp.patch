@@ -1,0 +1,43 @@
+From 513a114f1547fbd188a496bfb5a415e939e8119a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 12:31:58 -0600
+Subject: [PATCH] Fix swapped red and blue in video with software compositing
+
+The shared image is BGRA, but the pixels were written in the native order of
+Skia, which is RGBA on big endian. Use the format of the image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderers/paint_canvas_video_renderer.cc | 3 ++-
+ renderers/video_resource_updater.cc      | 4 +++-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/renderers/paint_canvas_video_renderer.cc b/renderers/paint_canvas_video_renderer.cc
+index 061d4ef..7bdeccd 100644
+--- a/renderers/paint_canvas_video_renderer.cc
++++ b/renderers/paint_canvas_video_renderer.cc
+@@ -1024,7 +1024,8 @@ void PaintCanvasVideoRenderer::Paint(
+       video_frame->IsMappable() && flags.isOpaque() &&
+       flags.getBlendMode() == SkBlendMode::kSrc &&
+       flags.getFilterQuality() == cc::PaintFlags::FilterQuality::kLow &&
+-      !pixels.empty() && info.colorType() == kBGRA_8888_SkColorType) {
++      !pixels.empty() && info.colorType() == kBGRA_8888_SkColorType &&
++      kN32_SkColorType == kBGRA_8888_SkColorType) {
+     const size_t offset = info.computeOffset(origin.x(), origin.y(), row_bytes);
+     ConvertVideoFrameToRGBPixels(video_frame.get(), pixels.subspan(offset),
+                                  row_bytes, kBGRA_8888_SkColorType);
+diff --git a/renderers/video_resource_updater.cc b/renderers/video_resource_updater.cc
+index 6ee8d02..0bb0e65 100644
+--- a/renderers/video_resource_updater.cc
++++ b/renderers/video_resource_updater.cc
+@@ -445,7 +445,9 @@ class VideoResourceUpdater::FrameResource {
+     CHECK(is_software());
+     return mapping_->GetSkPixmapForPlane(
+         /*plane_index=*/0,
+-        SkImageInfo::MakeN32Premul(gfx::SizeToSkISize(size())));
++        SkImageInfo::Make(gfx::SizeToSkISize(size()),
++                          viz::ToClosestSkColorType(format(), 0),
++                          kPremul_SkAlphaType));
+   }
+ 
+   // Accessors for resource identifiers provided at construction time.

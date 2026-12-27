@@ -1,0 +1,38 @@
+From a12811768f52971ded63bc45b5163d73b5a21f58 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:41 -0600
+Subject: [PATCH] Guard the device bound session code with its build flag
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/signin/header_modification_delegate_impl.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/browser/signin/header_modification_delegate_impl.cc b/browser/signin/header_modification_delegate_impl.cc
+index c442a8d1b..046171460 100644
+--- a/browser/signin/header_modification_delegate_impl.cc
++++ b/browser/signin/header_modification_delegate_impl.cc
+@@ -50,6 +50,7 @@
+ #include "chrome/browser/signin/bound_session_credentials/unexportable_key_service_factory.h"
+ #include "net/base/features.h"
+ #include "net/device_bound_sessions/registration_fetcher_param.h"
++#include "net/net_buildflags.h"
+ #endif
+ 
+ namespace signin {
+@@ -87,6 +88,7 @@ void ProcessBoundSessionResponseHeaders(
+   // If an equivalent standard DBSC session is going to be triggered by the same
+   // response, ignore the session registration.
+   base::flat_set<GURL> ignored_registration_endpoints;
++#if BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
+   if (base::FeatureList::IsEnabled(net::features::kDeviceBoundSessions)) {
+     // Per the spec, a response with a WebSocket scheme should be
+     // rewritten to HTTP(S). See https://crbug.com/379241469.
+@@ -109,6 +111,7 @@ void ProcessBoundSessionResponseHeaders(
+       }
+     }
+   }
++#endif  // BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
+ 
+   for (auto& param : BoundSessionRegistrationFetcherParam::CreateFromHeaders(
+            response_adapter->GetUrl(), headers)) {

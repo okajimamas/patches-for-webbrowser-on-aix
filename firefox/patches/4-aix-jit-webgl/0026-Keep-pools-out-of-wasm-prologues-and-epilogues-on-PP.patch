@@ -1,0 +1,101 @@
+From 0bc0e2d012a18d3a1a8e85973d9f73a431d269b7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 21:58:21 +0000
+Subject: [PATCH] Keep pools out of wasm prologues and epilogues on
+ PPC64
+
+wasm::StartUnwinding relies on fixed distances between the instructions of
+prologues and epilogues. Only the callable epilogue kept constant pools and
+branch veneers out, and only after loading the caller's frame pointer.
+
+The JIT entry epilogue failed the assertion about PoppedFPJitEntry in
+wasm/tail-calls/litmus0.js with -DJS_PPC64_SHORT_BRANCH_STRESS=1024.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/wasm/WasmFrameIter.cpp | 22 +++++++++++++++++-----
+ 1 file changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/js/src/wasm/WasmFrameIter.cpp b/js/src/wasm/WasmFrameIter.cpp
+index bf3bd8af40..8ef117392e 100644
+--- a/js/src/wasm/WasmFrameIter.cpp
++++ b/js/src/wasm/WasmFrameIter.cpp
+@@ -824,6 +824,9 @@ static void GenerateCallablePrologue(MacroAssembler& masm, uint32_t* entry) {
+   }
+ #elif defined(JS_CODEGEN_PPC64)
+   {
++    // 2 instructions for pushReturnAddress, and 1 each for push and
++    // moveStackPtrTo.
++    masm.enterNoPool(4);
+     *entry = masm.currentOffset();
+ 
+     masm.pushReturnAddress();
+@@ -832,6 +835,7 @@ static void GenerateCallablePrologue(MacroAssembler& masm, uint32_t* entry) {
+     MOZ_ASSERT_IF(!masm.oom(), PushedFP == masm.currentOffset() - *entry);
+     masm.moveStackPtrTo(FramePointer);
+     MOZ_ASSERT_IF(!masm.oom(), SetFP == masm.currentOffset() - *entry);
++    masm.leaveNoPool();
+   }
+ #elif defined(JS_CODEGEN_ARM64)
+   {
+@@ -935,17 +939,18 @@ static void GenerateCallableEpilogue(MacroAssembler& masm, unsigned framePushed,
+   // RT (not base), and we're in an epilogue where it's not live.
+   masm.loadPtr(Address(StackPointer, Frame::returnAddressOffset()),
+                js::jit::r0);
+-  masm.loadPtr(Address(StackPointer, Frame::callerFPOffset()), FramePointer);
+ 
+-  // Fence the pool BEFORE capturing poppedFP. PoppedFP is a static 8
+-  // (mtlr + addi); enterNoPool itself can emit insertNopFill() and a
+-  // preemptive finishPool() at its top edge, so any leading insertions
++  // Fence the pool BEFORE capturing poppedFP, and before loading FP, because
++  // StartUnwinding expects the caller's FP only from poppedFP on. PoppedFP is
++  // a static 8 (mtlr + addi); enterNoPool itself can emit insertNopFill() and
++  // a preemptive finishPool() at its top edge, so any leading insertions
+   // must land before poppedFP — not between poppedFP and *ret. A pool
+   // flush inside the 2-insn window would otherwise extend *ret - poppedFP
+   // and trip the post-condition assertion below. P9 routes FP constants
+   // through the pool so flushes are more frequent than on P8 (the
+   // assertion was historically silent on P8 but reproducible on P9 dbgopt).
+-  masm.enterNoPool(2);
++  masm.enterNoPool(3);
++  masm.loadPtr(Address(StackPointer, Frame::callerFPOffset()), FramePointer);
+   poppedFP = masm.currentOffset();
+ 
+   // Move RA into LR BEFORE popping the Frame. If the order were addi/mtlr,
+@@ -1643,6 +1648,8 @@ void wasm::GenerateJitEntryPrologue(MacroAssembler& masm,
+     offsets->begin = masm.currentOffset();
+     masm.push(ra);
+ #elif defined(JS_CODEGEN_PPC64)
++    // See GenerateCallablePrologue.
++    masm.enterNoPool(4);
+     offsets->begin = masm.currentOffset();
+     masm.pushReturnAddress();
+ #elif defined(JS_CODEGEN_ARM64)
+@@ -1669,6 +1676,9 @@ void wasm::GenerateJitEntryPrologue(MacroAssembler& masm,
+ 
+     masm.moveStackPtrTo(FramePointer);
+     MOZ_ASSERT_IF(!masm.oom(), SetFP == masm.currentOffset() - offsets->begin);
++#if defined(JS_CODEGEN_PPC64)
++    masm.leaveNoPool();
++#endif
+   }
+ 
+   masm.setFramePushed(0);
+@@ -1703,12 +1713,14 @@ void wasm::GenerateJitEntryEpilogue(MacroAssembler& masm,
+   // GenerateCallableEpilogue for the matching rationale).
+   masm.loadPtr(Address(StackPointer, Frame::returnAddressOffset()),
+                js::jit::r0);
++  masm.enterNoPool(3);
+   masm.loadPtr(Address(StackPointer, Frame::callerFPOffset()), FramePointer);
+   poppedFP = masm.currentOffset();
+ 
+   masm.xs_mtlr(js::jit::r0);
+   masm.addToStackPtr(Imm32(sizeof(Frame)));
+   offsets->ret = masm.currentOffset();
++  masm.leaveNoPool();
+   masm.as_blr();
+ #else
+   // Forbid pools for the same reason as described in GenerateCallablePrologue.
+-- 
+2.51.2
+

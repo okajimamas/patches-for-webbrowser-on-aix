@@ -1,0 +1,452 @@
+From 98485713c51af52fda84bd86cf003af37f2ac699 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:03:43 -0600
+Subject: [PATCH 4/7] Support little-endian application data on big-endian
+ machines
+
+Web pages prepare their data for WebGL with typed arrays and mostly expect
+these to be little-endian. A browser can store them that way, but only the GL
+library knows the types of the elements in buffer objects. If the environment
+variable MESA_LITTLE_ENDIAN_DATA is 1, swap the bytes
+
+- of vertex attributes that come from buffer objects, in the generated vertex
+  fetch code
+- of 16-bit and 32-bit indices, in a copy
+- of 32-bit values that shaders load from uniform blocks
+- of transform feedback output
+- in pixel transfers, by setting the existing swap-bytes state by default
+
+Only llvmpipe supports it. The default doesn't change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gallium/auxiliary/draw/draw_llvm.c        | 111 ++++++++++++++++++
+ src/gallium/auxiliary/draw/draw_pt_so_emit.c  |   8 ++
+ src/gallium/drivers/llvmpipe/lp_draw_arrays.c |  36 ++++++
+ src/gallium/include/pipe/p_state.h            |   5 +-
+ src/mesa/main/pixelstore.c                    |   3 +
+ src/mesa/state_tracker/st_atom_array.cpp      |  15 ++-
+ src/mesa/state_tracker/st_glsl_to_nir.cpp     |  25 ++++
+ src/util/u_le_data.h                          |  32 +++++
+ 8 files changed, 229 insertions(+), 6 deletions(-)
+ create mode 100644 src/util/u_le_data.h
+
+diff --git a/src/gallium/auxiliary/draw/draw_llvm.c b/src/gallium/auxiliary/draw/draw_llvm.c
+index 81706d0..83e6e00 100644
+--- a/src/gallium/auxiliary/draw/draw_llvm.c
++++ b/src/gallium/auxiliary/draw/draw_llvm.c
+@@ -761,6 +761,109 @@ fetch_vector(struct gallivm_state *gallivm,
+    }
+ }
+ 
++/*
++ * Fetch little-endian data on a big-endian machine: load each channel (or the
++ * whole pixel of packed formats) as an integer, swap its bytes and unpack it.
++ */
++static void
++fetch_vector_le(struct gallivm_state *gallivm,
++                const struct util_format_description *format_desc,
++                struct lp_type vs_type,
++                LLVMValueRef vb_stride,
++                LLVMValueRef map_ptr,
++                LLVMValueRef buffer_size_adj,
++                LLVMValueRef *inputs,
++                LLVMValueRef indices)
++{
++   LLVMBuilderRef builder = gallivm->builder;
++   struct lp_build_context blduivec;
++   const struct lp_type uint_type = lp_uint_type(vs_type);
++   struct lp_type fetch_type = vs_type;
++   const bool array = format_desc->is_array;
++   const unsigned size = array ? format_desc->channel[0].size :
++                                 format_desc->block.bits;
++   const bool integer = format_desc->channel[0].pure_integer;
++   LLVMTypeRef vs_vec_type = lp_build_vec_type(gallivm, vs_type);
++
++   assert(size == 16 || size == 32);
++   lp_build_context_init(&blduivec, gallivm, uint_type);
++   vb_stride = lp_build_broadcast_scalar(&blduivec, vb_stride);
++   buffer_size_adj = lp_build_broadcast_scalar(&blduivec, buffer_size_adj);
++
++   /* See fetch_vector(). */
++   LLVMValueRef offset = lp_build_mul(&blduivec, vb_stride, indices);
++   LLVMValueRef valid_mask = lp_build_compare(gallivm, uint_type,
++                                              PIPE_FUNC_LESS, offset,
++                                              buffer_size_adj);
++   offset = LLVMBuildAnd(builder, offset, valid_mask, "");
++
++   if (integer) {
++      fetch_type = format_desc->channel[0].type == UTIL_FORMAT_TYPE_SIGNED ?
++         lp_type_int_vec(vs_type.width, vs_type.width * vs_type.length) :
++         lp_type_uint_vec(vs_type.width, vs_type.width * vs_type.length);
++   }
++
++   char bswap[32];
++   lp_format_intrinsic(bswap, sizeof bswap, "llvm.bswap", blduivec.vec_type);
++
++   for (unsigned c = 0; c < (array ? format_desc->nr_channels : 1); c++) {
++      LLVMValueRef chan_offset =
++         lp_build_add(&blduivec, offset,
++                      lp_build_const_int_vec(gallivm, uint_type, c * size / 8));
++      LLVMValueRef packed = lp_build_gather(gallivm, vs_type.length, size,
++                                            lp_type_uint(32), true, map_ptr,
++                                            chan_offset, false);
++      packed = lp_build_intrinsic_unary(builder, bswap, blduivec.vec_type,
++                                        packed);
++      if (size == 16)
++         packed = lp_build_shr_imm(&blduivec, packed, 16);
++
++      if (array) {
++         const struct util_format_description *chan_desc =
++            util_format_description(
++               util_format_get_array(format_desc->channel[0].type, size, 1,
++                                     format_desc->channel[0].normalized,
++                                     integer));
++         LLVMValueRef rgba[4];
++         lp_build_unpack_rgba_soa(gallivm, chan_desc, fetch_type, packed, rgba);
++         inputs[c] = rgba[0];
++      } else {
++         lp_build_unpack_rgba_soa(gallivm, format_desc, fetch_type, packed,
++                                  inputs);
++      }
++   }
++
++   if (array) {
++      for (unsigned c = format_desc->nr_channels; c < 4; c++) {
++         if (c < 3)
++            inputs[c] = lp_build_const_vec(gallivm, fetch_type, 0);
++         else if (integer)
++            inputs[c] = lp_build_const_int_vec(gallivm, fetch_type, 1);
++         else
++            inputs[c] = lp_build_const_vec(gallivm, fetch_type, 1);
++      }
++   }
++
++   /* out-of-bound fetches return all zeros */
++   for (unsigned i = 0; i < TGSI_NUM_CHANNELS; i++) {
++      if (i < format_desc->nr_channels) {
++         inputs[i] = LLVMBuildBitCast(builder, inputs[i], blduivec.vec_type, "");
++         inputs[i] = LLVMBuildAnd(builder, inputs[i], valid_mask, "");
++      }
++      inputs[i] = LLVMBuildBitCast(builder, inputs[i], vs_vec_type, "");
++   }
++}
++
++/* Whether the bytes of a pixel depend on the byte order of the data. */
++static bool
++format_has_byte_order(const struct util_format_description *format_desc)
++{
++   return format_desc->layout == UTIL_FORMAT_LAYOUT_PLAIN &&
++          (!format_desc->is_array || format_desc->channel[0].size > 8) &&
++          format_desc->block.bits > 8;
++}
++
++
+ 
+ static void
+ store_aos(struct gallivm_state *gallivm,
+@@ -1908,6 +2011,14 @@ draw_llvm_generate(struct draw_llvm *llvm, struct draw_llvm_variant *variant)
+             for (i = 0; i < TGSI_NUM_CHANNELS; i++) {
+                inputs[j][i] = lp_build_zero(gallivm, vs_type);
+             }
++         } else if (velem->le_data && format_has_byte_order(format_desc)) {
++            fetch_vector_le(gallivm, format_desc, vs_type,
++                            vb_stride[j], map_ptr[j],
++                            buffer_size_adj[j], inputs[j],
++                            velem->instance_divisor ?
++                               lp_build_broadcast_scalar(&blduivec,
++                                                         instance_index[j]) :
++                               true_index_array);
+          } else if (velem->instance_divisor) {
+             fetch_instanced(gallivm, format_desc, vs_type,
+                             vb_stride[j], map_ptr[j],
+diff --git a/src/gallium/auxiliary/draw/draw_pt_so_emit.c b/src/gallium/auxiliary/draw/draw_pt_so_emit.c
+index 2e181f2..41f681f 100644
+--- a/src/gallium/auxiliary/draw/draw_pt_so_emit.c
++++ b/src/gallium/auxiliary/draw/draw_pt_so_emit.c
+@@ -30,6 +30,8 @@
+ #include "draw/draw_gs.h"
+ #include "draw/draw_tess.h"
+ #include "draw/draw_context.h"
++#include "util/u_le_data.h"
++#include "util/u_math.h"
+ #include "draw/draw_vbuf.h"
+ #include "draw/draw_vertex.h"
+ #include "draw/draw_pt.h"
+@@ -201,6 +203,12 @@ so_emit_prim(struct pt_so_emit *so,
+                    num_comps * sizeof(float));
+          }
+ 
++         if (util_le_data()) {
++            uint32_t *words = (uint32_t *)buffer;
++            for (unsigned c = 0; c < num_comps; ++c)
++               words[c] = util_bswap32(words[c]);
++         }
++
+ #if 0
+          {
+             debug_printf("VERT[%d], stream = %d, offset = %d, slot[%d] sc = %d, num_c = %d, idx = %d = [",
+diff --git a/src/gallium/drivers/llvmpipe/lp_draw_arrays.c b/src/gallium/drivers/llvmpipe/lp_draw_arrays.c
+index 01ae9f5..b425088 100644
+--- a/src/gallium/drivers/llvmpipe/lp_draw_arrays.c
++++ b/src/gallium/drivers/llvmpipe/lp_draw_arrays.c
+@@ -31,6 +31,8 @@
+  */
+ 
+ 
++#include "util/u_le_data.h"
++#include "util/u_math.h"
+ #include "pipe/p_defines.h"
+ #include "pipe/p_context.h"
+ #include "util/u_draw.h"
+@@ -63,6 +65,7 @@ llvmpipe_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+    struct llvmpipe_context *lp = llvmpipe_context(pipe);
+    struct draw_context *draw = lp->draw;
+    const void *mapped_indices = NULL;
++   void *swapped_indices = NULL;
+    unsigned i;
+ 
+    if (!llvmpipe_check_render_cond(lp))
+@@ -101,6 +104,38 @@ llvmpipe_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+          mapped_indices = llvmpipe_resource_data(info->index.resource);
+          available_space = info->index.resource->width0;
+       }
++      if (util_le_data() && info->index_size > 1 && !info->has_user_indices &&
++          !indirect) {
++         /* Swap the part that is used into a copy. */
++         size_t first = SIZE_MAX, end = 0;
++         for (i = 0; i < num_draws; i++) {
++            if (draws[i].count) {
++               first = MIN2(first, draws[i].start);
++               end = MAX2(end, (size_t)draws[i].start + draws[i].count);
++            }
++         }
++         end = MIN2(end, available_space / info->index_size);
++         if (first < end) {
++            const size_t n = end - first;
++            swapped_indices = malloc(n * info->index_size);
++            if (!swapped_indices)
++               return;
++            if (info->index_size == 2) {
++               const uint16_t *src = (const uint16_t *)mapped_indices + first;
++               uint16_t *dst = swapped_indices;
++               for (size_t j = 0; j < n; j++)
++                  dst[j] = util_bswap16(src[j]);
++            } else {
++               const uint32_t *src = (const uint32_t *)mapped_indices + first;
++               uint32_t *dst = swapped_indices;
++               for (size_t j = 0; j < n; j++)
++                  dst[j] = util_bswap32(src[j]);
++            }
++            mapped_indices = (const uint8_t *)swapped_indices -
++                             first * info->index_size;
++         }
++         available_space = end * info->index_size;
++      }
+       draw_set_indexes(draw,
+                        (uint8_t *) mapped_indices,
+                        info->index_size, available_space);
+@@ -184,6 +219,7 @@ llvmpipe_draw_vbo(struct pipe_context *pipe, const struct pipe_draw_info *info,
+     * internally when this condition is seen?)
+     */
+    draw_flush(draw);
++   free(swapped_indices);
+ }
+ 
+ 
+diff --git a/src/gallium/include/pipe/p_state.h b/src/gallium/include/pipe/p_state.h
+index 08cb757..c15d319 100644
+--- a/src/gallium/include/pipe/p_state.h
++++ b/src/gallium/include/pipe/p_state.h
+@@ -734,7 +734,10 @@ struct pipe_vertex_element
+    uint8_t src_format; /* low 8 bits of enum pipe_format. */
+ 
+    /**< stride to same attrib in next vertex, in bytes */
+-   uint32_t src_stride; /* technically only uint16_t, expanded for struct padding */
++   uint16_t src_stride;
++
++   /** Whether the data is little-endian on a big-endian machine (u_le_data.h) */
++   uint16_t le_data;
+ 
+    /** Instance data rate divisor. 0 means this is per-vertex data,
+     *  n means per-instance data used for n consecutive instances (n > 0).
+diff --git a/src/mesa/main/pixelstore.c b/src/mesa/main/pixelstore.c
+index 016181f..4a7afa3 100644
+--- a/src/mesa/main/pixelstore.c
++++ b/src/mesa/main/pixelstore.c
+@@ -32,6 +32,7 @@
+ #include "bufferobj.h"
+ #include "context.h"
+ #include "pixelstore.h"
++#include "util/u_le_data.h"
+ #include "mtypes.h"
+ #include "util/rounding.h"
+ #include "api_exec_decl.h"
+@@ -295,6 +296,8 @@ _mesa_init_pixelstore(struct gl_context *ctx)
+     * unpacking parameters to these values!
+     */
+    ctx->DefaultPacking.Alignment = 1;
++
++   ctx->Pack.SwapBytes = ctx->Unpack.SwapBytes = util_le_data();
+ }
+ 
+ 
+diff --git a/src/mesa/state_tracker/st_atom_array.cpp b/src/mesa/state_tracker/st_atom_array.cpp
+index faa2d62..4067291 100644
+--- a/src/mesa/state_tracker/st_atom_array.cpp
++++ b/src/mesa/state_tracker/st_atom_array.cpp
+@@ -35,6 +35,7 @@
+  *   Marek Olšák <maraeo@gmail.com>
+  */
+ 
++#include "util/u_le_data.h"
+ #include "st_context.h"
+ #include "st_atom.h"
+ #include "st_draw.h"
+@@ -89,7 +90,7 @@ init_velement(struct pipe_vertex_element *velements,
+               const struct gl_vertex_format *vformat,
+               int src_offset, unsigned src_stride,
+               unsigned instance_divisor,
+-              int vbo_index, bool dual_slot, int idx)
++              int vbo_index, bool dual_slot, int idx, bool le_data)
+ {
+    velements[idx].src_offset = src_offset;
+    velements[idx].src_stride = src_stride;
+@@ -97,6 +98,7 @@ init_velement(struct pipe_vertex_element *velements,
+    velements[idx].instance_divisor = instance_divisor;
+    velements[idx].vertex_buffer_index = vbo_index;
+    velements[idx].dual_slot = dual_slot;
++   velements[idx].le_data = le_data;
+    assert(velements[idx].src_format);
+ }
+ 
+@@ -187,7 +189,8 @@ setup_arrays(struct gl_context *ctx,
+          /* Set the vertex element. */
+          init_velement(velements->velems, &attrib->Format, 0, binding->Stride,
+                        binding->InstanceDivisor, bufidx,
+-                       dual_slot_inputs & BITFIELD_BIT(attr), index);
++                       dual_slot_inputs & BITFIELD_BIT(attr), index,
++                       util_le_data());
+       }
+       return;
+    }
+@@ -247,7 +250,8 @@ setup_arrays(struct gl_context *ctx,
+                        binding->Stride, binding->InstanceDivisor, bufidx,
+                        dual_slot_inputs & BITFIELD_BIT(attr),
+                        util_bitcount_fast<POPCNT>(inputs_read &
+-                                                  BITFIELD_MASK(attr)));
++                                                  BITFIELD_MASK(attr)),
++                       util_le_data());
+       } while (attrmask);
+    }
+ }
+@@ -347,7 +351,8 @@ st_setup_current(struct st_context *st,
+             init_velement(velements->velems, &attrib->Format, cursor - ptr,
+                           0, 0, bufidx, dual_slot_inputs & BITFIELD_BIT(attr),
+                           util_bitcount_fast<POPCNT>(inputs_read &
+-                                                     BITFIELD_MASK(attr)));
++                                                     BITFIELD_MASK(attr)),
++                          false);
+          }
+ 
+          cursor += size;
+@@ -382,7 +387,7 @@ st_setup_current_user(struct st_context *st,
+ 
+       init_velement(velements->velems, &attrib->Format, 0, 0, 0,
+                     bufidx, dual_slot_inputs & BITFIELD_BIT(attr),
+-                    util_bitcount(inputs_read & BITFIELD_MASK(attr)));
++                    util_bitcount(inputs_read & BITFIELD_MASK(attr)), false);
+ 
+       vbuffer[bufidx].is_user_buffer = true;
+       vbuffer[bufidx].buffer.user = attrib->Ptr;
+diff --git a/src/mesa/state_tracker/st_glsl_to_nir.cpp b/src/mesa/state_tracker/st_glsl_to_nir.cpp
+index fb0afa5..dc3c1ae 100644
+--- a/src/mesa/state_tracker/st_glsl_to_nir.cpp
++++ b/src/mesa/state_tracker/st_glsl_to_nir.cpp
+@@ -21,6 +21,7 @@
+  * SOFTWARE.
+  */
+ 
++#include "util/u_le_data.h"
+ #include "st_nir.h"
+ 
+ #include "pipe/p_defines.h"
+@@ -652,6 +653,25 @@ st_unpacked_uniforms_type_size(const struct glsl_type *type, bool bindless)
+    return glsl_count_vec4_slots(type, false, bindless);
+ }
+ 
++/* Uniform blocks contain data of the application. If that is little-endian on
++ * a big-endian machine, swap the bytes of the loaded values.
++ */
++static bool
++swap_ubo_load(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_load_ubo || intr->def.bit_size != 32)
++      return false;
++
++   b->cursor = nir_after_instr(&intr->instr);
++   nir_def *v = &intr->def;
++   nir_def *odd = nir_iand_imm(b, v, 0x00ff00ff);
++   nir_def *even = nir_iand_imm(b, nir_ushr_imm(b, v, 8), 0x00ff00ff);
++   nir_def *w = nir_ior(b, nir_ishl_imm(b, odd, 8), even);
++   w = nir_ior(b, nir_ishl_imm(b, w, 16), nir_ushr_imm(b, w, 16));
++   nir_def_rewrite_uses_after(v, w, w->parent_instr);
++   return true;
++}
++
+ void
+ st_nir_lower_uniforms(struct st_context *st, nir_shader *nir)
+ {
+@@ -665,6 +685,11 @@ st_nir_lower_uniforms(struct st_context *st, nir_shader *nir)
+                  (nir_lower_io_options)0);
+    }
+ 
++   /* Do this before the plain uniforms are turned into uniform block 0. */
++   if (util_le_data() && !nir->info.internal)
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, swap_ubo_load,
++                 nir_metadata_control_flow, NULL);
++
+    if (nir->options->lower_uniforms_to_ubo)
+       NIR_PASS(_, nir, nir_lower_uniforms_to_ubo,
+                  st->ctx->Const.PackedDriverUniformStorage,
+diff --git a/src/util/u_le_data.h b/src/util/u_le_data.h
+new file mode 100644
+index 0000000..9afc8db
+--- /dev/null
++++ b/src/util/u_le_data.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef U_LE_DATA_H
++#define U_LE_DATA_H
++
++#include <stdbool.h>
++#include <stdlib.h>
++#include "util/u_endian.h"
++
++/**
++ * Whether the data in buffer objects and in pixel transfers is little-endian
++ * although the machine is big-endian.
++ *
++ * WebGL pages prepare their data with typed arrays, and most pages expect
++ * these to be little-endian. A browser that stores typed arrays that way sets
++ * MESA_LITTLE_ENDIAN_DATA=1. The types of the data are known only here.
++ */
++static inline bool
++util_le_data(void)
++{
++#if UTIL_ARCH_BIG_ENDIAN
++   static int le = -1;
++   if (le < 0) {
++      const char *s = getenv("MESA_LITTLE_ENDIAN_DATA");
++      le = s && s[0] == '1';
++   }
++   return le;
++#else
++   return false;
++#endif
++}
++
++#endif
+-- 
+2.51.2
+

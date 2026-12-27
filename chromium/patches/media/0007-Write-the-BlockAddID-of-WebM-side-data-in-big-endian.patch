@@ -1,0 +1,34 @@
+From 15fdd7d333f6dfb50b6c981cbf0506666457a899 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Write the BlockAddID of WebM side data in big endian on all
+ hosts
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ formats/webm/webm_cluster_parser.cc | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/formats/webm/webm_cluster_parser.cc b/formats/webm/webm_cluster_parser.cc
+index 4d59578..0ae93c9 100644
+--- a/formats/webm/webm_cluster_parser.cc
++++ b/formats/webm/webm_cluster_parser.cc
+@@ -365,7 +365,8 @@ bool WebMClusterParser::OnBinary(int id, const uint8_t* data_ptr, int size) {
+       return true;
+ 
+     case kWebMIdBlockAdditional: {
+-      uint64_t block_add_id = std::byteswap(block_add_id_);
++      const auto block_add_id =
++          base::U64ToBigEndian(static_cast<uint64_t>(block_add_id_));
+       if (block_additional_data_) {
+         // TODO(vigneshv): Technically, more than 1 BlockAdditional is allowed
+         // as per matroska spec. But for now we don't have a use case to
+@@ -382,7 +383,7 @@ bool WebMClusterParser::OnBinary(int id, const uint8_t* data_ptr, int size) {
+           base::HeapArray<uint8_t>::Uninit(sizeof(block_add_id) + data.size());
+       auto [additional_id, additional_data] =
+           base::span(*block_additional_data_).split_at<sizeof(block_add_id)>();
+-      additional_id.copy_from(base::byte_span_from_ref(block_add_id));
++      additional_id.copy_from(block_add_id);
+       additional_data.copy_from(data);
+       return true;
+     }

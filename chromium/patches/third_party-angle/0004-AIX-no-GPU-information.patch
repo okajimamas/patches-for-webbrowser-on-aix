@@ -1,0 +1,53 @@
+From 1f40abacf91dbd7d6c42fb6c863bd5df797bb63e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:50:38 -0600
+Subject: [PATCH] AIX: no GPU information
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                             |  4 ++++
+ src/gpu_info_util/SystemInfo_aix.cpp | 20 ++++++++++++++++++++
+ 2 files changed, 24 insertions(+)
+ create mode 100644 src/gpu_info_util/SystemInfo_aix.cpp
+
+diff --git a/BUILD.gn b/BUILD.gn
+index b03776f..cf23f99 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -690,6 +690,10 @@ angle_static_library("angle_gpu_info_util") {
+     sources += libangle_gpu_info_util_android_sources
+   }
+ 
++  if (current_os == "aix") {
++    sources += [ "src/gpu_info_util/SystemInfo_aix.cpp" ]
++  }
++
+   if (is_fuchsia) {
+     sources += libangle_gpu_info_util_fuchsia_sources
+     deps += [ "$angle_root/src/common/vulkan:angle_vulkan_entry_points" ]
+diff --git a/src/gpu_info_util/SystemInfo_aix.cpp b/src/gpu_info_util/SystemInfo_aix.cpp
+new file mode 100644
+index 0000000..a1d8059
+--- /dev/null
++++ b/src/gpu_info_util/SystemInfo_aix.cpp
+@@ -0,0 +1,20 @@
++//
++// Copyright 2026 The ANGLE Project Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++
++// SystemInfo_aix.cpp: implementation of the AIX-specific parts of SystemInfo.h
++
++#include "gpu_info_util/SystemInfo_internal.h"
++
++namespace angle
++{
++
++bool GetSystemInfo(SystemInfo *info)
++{
++    // Drawing is done by the CPU only, so no GPU is looked for.
++    return false;
++}
++
++}  // namespace angle

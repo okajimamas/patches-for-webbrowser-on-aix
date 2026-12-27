@@ -1,0 +1,236 @@
+From 0b1b1fca9604d3c340c09474e29e2b620a00ea66 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:21:57 -0600
+Subject: [PATCH] AIX: the desktop code of Linux in C++
+
+Made with aixify.py: BUILDFLAG(IS_LINUX) becomes (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)). Conditions around zygote, crashpad, the sandbox, /proc and /sys are left as they were. Not compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ lib/browser/headless_browser_impl.cc             | 4 ++--
+ lib/browser/headless_browser_main_parts_posix.cc | 6 +++---
+ lib/browser/headless_content_browser_client.cc   | 6 +++---
+ lib/browser/headless_web_contents_impl.cc        | 2 +-
+ lib/headless_content_main_delegate.cc            | 2 +-
+ test/headless_browser_test.cc                    | 4 ++--
+ test/headless_compositor_browsertest.cc          | 6 +++---
+ test/headless_devtools_client_browsertest.cc     | 2 +-
+ test/headless_protocol_browsertest.cc            | 8 ++++----
+ 9 files changed, 20 insertions(+), 20 deletions(-)
+
+diff --git a/lib/browser/headless_browser_impl.cc b/lib/browser/headless_browser_impl.cc
+index eb1a52a..91717b6 100644
+--- a/lib/browser/headless_browser_impl.cc
++++ b/lib/browser/headless_browser_impl.cc
+@@ -36,7 +36,7 @@
+ #include "components/os_crypt/async/browser/keychain_key_provider.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_DBUS)
+ #include "base/command_line.h"
+ #include "components/os_crypt/async/browser/freedesktop_secret_key_provider.h"
+ #include "components/password_manager/core/browser/password_manager_switches.h"  // nogncheck
+@@ -410,7 +410,7 @@ void HeadlessBrowserImpl::CreateOSCryptAsync() {
+   providers.emplace_back(std::make_pair(
+       /*precedence=*/10u,
+       std::make_unique<os_crypt_async::KeychainKeyProvider>()));
+-#elif BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_DBUS)
+   base::CommandLine* cmd_line = base::CommandLine::ForCurrentProcess();
+   const auto password_store =
+       cmd_line->GetSwitchValueASCII(password_manager::kPasswordStore);
+diff --git a/lib/browser/headless_browser_main_parts_posix.cc b/lib/browser/headless_browser_main_parts_posix.cc
+index 37455af..0e9b3cc 100644
+--- a/lib/browser/headless_browser_main_parts_posix.cc
++++ b/lib/browser/headless_browser_main_parts_posix.cc
+@@ -22,7 +22,7 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "headless/lib/browser/headless_browser_impl.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "base/command_line.h"
+ #include "components/os_crypt/sync/key_storage_config_linux.h"
+ #include "components/os_crypt/sync/os_crypt.h"
+@@ -164,7 +164,7 @@ class BrowserShutdownHandler {
+ 
+ }  // namespace
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ constexpr char kProductName[] = "HeadlessChrome";
+ #endif
+ 
+@@ -172,7 +172,7 @@ void HeadlessBrowserMainParts::PostCreateMainMessageLoop() {
+   BrowserShutdownHandler::Install(base::BindOnce(
+       &HeadlessBrowserImpl::ShutdownWithExitCode, browser_->GetWeakPtr()));
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ 
+ #if BUILDFLAG(USE_DBUS)
+   bluez::BluezDBusManager::Initialize(
+diff --git a/lib/browser/headless_content_browser_client.cc b/lib/browser/headless_content_browser_client.cc
+index aeb1298..e4ac9c8 100644
+--- a/lib/browser/headless_content_browser_client.cc
++++ b/lib/browser/headless_content_browser_client.cc
+@@ -59,7 +59,7 @@
+ #include "content/public/common/content_descriptors.h"
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ 
+-#if (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)) && defined(HEADLESS_USE_PREFS)
++#if (BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))) && defined(HEADLESS_USE_PREFS)
+ #include "components/os_crypt/sync/os_crypt.h"  // nogncheck
+ #include "content/public/browser/network_service_util.h"
+ #endif
+@@ -251,7 +251,7 @@ HeadlessContentBrowserClient::GetGeneratedCodeCacheSettings(
+   return content::GeneratedCodeCacheSettings(true, 0, context->GetPath());
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ void HeadlessContentBrowserClient::GetAdditionalMappedFilesForChildProcess(
+     const base::CommandLine& command_line,
+     int child_process_id,
+@@ -557,7 +557,7 @@ void HeadlessContentBrowserClient::HandleExplicitlyAllowedPorts(
+ 
+ void HeadlessContentBrowserClient::SetEncryptionKey(
+     ::network::mojom::NetworkService* network_service) {
+-#if (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)) && defined(HEADLESS_USE_PREFS)
++#if (BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))) && defined(HEADLESS_USE_PREFS)
+   // The OSCrypt keys are process bound, so if network service is out of
+   // process, send it the required key if it is available.
+   if (content::IsOutOfProcessNetworkService()
+diff --git a/lib/browser/headless_web_contents_impl.cc b/lib/browser/headless_web_contents_impl.cc
+index ae616fa..a2c7671 100644
+--- a/lib/browser/headless_web_contents_impl.cc
++++ b/lib/browser/headless_web_contents_impl.cc
+@@ -74,7 +74,7 @@ BASE_FEATURE(kPrerender2InHeadlessMode, base::FEATURE_ENABLED_BY_DEFAULT);
+ namespace {
+ 
+ void UpdatePrefsFromSystemSettings(blink::RendererPreferences* prefs) {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN)
+   content::UpdateFontRendererPreferencesFromSystemSettings(prefs);
+ #endif
+ 
+diff --git a/lib/headless_content_main_delegate.cc b/lib/headless_content_main_delegate.cc
+index 2415a51..472c14d 100644
+--- a/lib/headless_content_main_delegate.cc
++++ b/lib/headless_content_main_delegate.cc
+@@ -65,7 +65,7 @@
+ #include "components/crash/core/app/crashpad.h"
+ #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include "components/crash/core/app/crash_switches.h"
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ 
+diff --git a/test/headless_browser_test.cc b/test/headless_browser_test.cc
+index 1b6d99d..2f098d8 100644
+--- a/test/headless_browser_test.cc
++++ b/test/headless_browser_test.cc
+@@ -34,7 +34,7 @@
+ #include "services/device/public/cpp/test/fake_geolocation_system_permission_manager.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "components/password_manager/core/browser/password_manager_switches.h"
+ #endif
+ 
+@@ -80,7 +80,7 @@ void HeadlessBrowserTest::SetUpCommandLine(base::CommandLine* command_line) {
+ 
+   // Don't use the native password stores since they may prompt for additional
+   // UI during tests and cause timeouts.
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (!command_line->HasSwitch(password_manager::kPasswordStore)) {
+     command_line->AppendSwitchASCII(password_manager::kPasswordStore, "basic");
+   }
+diff --git a/test/headless_compositor_browsertest.cc b/test/headless_compositor_browsertest.cc
+index 81ae657..ab9312e 100644
+--- a/test/headless_compositor_browsertest.cc
++++ b/test/headless_compositor_browsertest.cc
+@@ -49,7 +49,7 @@ class HeadlessCompositorBrowserTest : public HeadlessProtocolBrowserTest {
+ // chromium/src/headless/lib/browser/protocol/target_handler.cc?
+ // rcl=5811aa08e60ba5ac7622f029163213cfbdb682f7&l=32
+ // TODO(crbug.com/40656275): Suite is flaky on TSan Linux.
+-#if BUILDFLAG(IS_MAC) || ((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)) && \
++#if BUILDFLAG(IS_MAC) || (((BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)) && \
+                           defined(THREAD_SANITIZER))
+ #define HEADLESS_COMPOSITOR_TEST(TEST_NAME, SCRIPT_NAME)  \
+   HEADLESS_PROTOCOL_TEST_F(HeadlessCompositorBrowserTest, \
+@@ -69,7 +69,7 @@ HEADLESS_COMPOSITOR_TEST(CompositorImageAnimation,
+                          "virtual-time/compositor-image-animation-test.js")
+ 
+ // Flaky on all platforms. TODO(crbug.com/41471823): Re-enable.
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS) || \
+     BUILDFLAG(IS_FUCHSIA)
+ #define MAYBE_CompositorCssAnimation DISABLED_CompositorCssAnimation
+ #else
+@@ -152,7 +152,7 @@ HEADLESS_COMPOSITOR_TEST(RendererCssUrlFilter,
+                          "virtual-time/renderer-css-url-filter.js")
+ HEADLESS_COMPOSITOR_TEST(RendererCanvas, "virtual-time/renderer-canvas.js")
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN)
+ // Flaky on at least Linux and Windows: crbug.com/1294751.
+ #define MAYBE_RendererOpacityAnimation DISABLED_RendererOpacityAnimation
+ #else
+diff --git a/test/headless_devtools_client_browsertest.cc b/test/headless_devtools_client_browsertest.cc
+index 7bfc821..3c84604 100644
+--- a/test/headless_devtools_client_browsertest.cc
++++ b/test/headless_devtools_client_browsertest.cc
+@@ -149,7 +149,7 @@ class HeadlessCrashObserverTest : public HeadlessDevTooledBrowserTest {
+     // ASan's normal error exit code is 1, which base categorizes as the process
+     // being killed.
+     EXPECT_EQ(base::TERMINATION_STATUS_PROCESS_WAS_KILLED, status);
+-#elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_FUCHSIA)
+     EXPECT_EQ(base::TERMINATION_STATUS_PROCESS_CRASHED, status);
+ #else
+diff --git a/test/headless_protocol_browsertest.cc b/test/headless_protocol_browsertest.cc
+index 25863c2..6694f29 100644
+--- a/test/headless_protocol_browsertest.cc
++++ b/test/headless_protocol_browsertest.cc
+@@ -207,7 +207,7 @@ HEADLESS_PROTOCOL_TEST(VirtualTimeInterrupt,
+                        "emulation/virtual-time-interrupt.js")
+ 
+ // Flaky on Linux, Mac & Win. TODO(crbug.com/41440558): Re-enable.
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || \
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || \
+     BUILDFLAG(IS_WIN) || BUILDFLAG(IS_FUCHSIA)
+ #define MAYBE_VirtualTimeCrossProcessNavigation \
+   DISABLED_VirtualTimeCrossProcessNavigation
+@@ -298,7 +298,7 @@ HEADLESS_PROTOCOL_TEST(Geolocation, "emulation/geolocation-crash.js")
+ HEADLESS_PROTOCOL_TEST(DragStarted, "input/dragIntercepted.js")
+ 
+ // https://crbug.com/1414190
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN)
+ #define MAYBE_InputClipboardOps DISABLED_InputClipboardOps
+ #else
+ #define MAYBE_InputClipboardOps InputClipboardOps
+@@ -327,7 +327,7 @@ HEADLESS_PROTOCOL_TEST(BrowserUniversalNetworkAccess,
+ // configurations that include D-Bus, however they take 25s
+ // due to an unrelated problem. Once this is fixed, the tests
+ // can be re-enabled on linux.
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DBUS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(USE_DBUS)
+ #define MAYBE_GetClientCapabilities DISABLED_GetClientCapabilities
+ #else
+ #define MAYBE_GetClientCapabilities GetClientCapabilities
+@@ -389,7 +389,7 @@ HEADLESS_PROTOCOL_TEST(AutoHyphenation, "sanity/auto-hyphenation.js")
+ #endif
+ 
+ // Web Bluetooth is still experimental on Linux.
+-#if !BUILDFLAG(IS_LINUX)
++#if !(BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ HEADLESS_PROTOCOL_TEST(Bluetooth, "emulation/bluetooth.js")
+ #endif
+ 

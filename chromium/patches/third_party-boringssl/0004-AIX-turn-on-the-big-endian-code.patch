@@ -1,0 +1,26 @@
+From 8ef5a778f28d832711904602917ef6cd0eaf700a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:48:02 -0600
+Subject: [PATCH] AIX: turn on the big-endian code
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/include/openssl/target.h | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/include/openssl/target.h b/src/include/openssl/target.h
+index 69997d0..707fd2e 100644
+--- a/src/include/openssl/target.h
++++ b/src/include/openssl/target.h
+@@ -53,9 +53,9 @@
+ #elif defined(__asmjs__)
+ #define OPENSSL_32_BIT
+ #elif defined(_AIX) && defined(__PPC64__)
+-// Big-endian: this lets the code compile. The results are wrong until the
+-// little-endian assumptions are fixed. Run crypto_test before any use.
++// Big-endian: run crypto_test after every update of BoringSSL.
+ #define OPENSSL_64_BIT
++#define OPENSSL_BIGENDIAN
+ #elif defined(__myriad2__)
+ #define OPENSSL_32_BIT
+ #else

@@ -1,0 +1,33 @@
+From 4059272d59310a6a9624f9c35b1bf08fa596821a Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 17:18:05 -0600
+Subject: [PATCH] Accept pointers to shared library data as private
+ values on AIX
+
+Private values are stored as raw bits, and all AIX addresses are below the tags
+used for other types, so only the assertion needs to change.
+---
+ js/public/Value.h | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/js/public/Value.h b/js/public/Value.h
+index 8d99da2fe8..11d8dc6a8c 100644
+--- a/js/public/Value.h
++++ b/js/public/Value.h
+@@ -312,6 +312,13 @@ static_assert(
+     "ValueObjectOrNullBit must be consistent with object and null tags");
+ 
+ constexpr uint64_t IsValidUserModePointer(uint64_t bits) {
++#ifdef _AIX
++  // On AIX, the data of shared libraries is at 0x08... and 0x09..., mmap uses
++  // 0x0a..., and the stack is below 0x1000'0000'0000'0000. The GC heap is limited
++  // to 47 bits (see js::gc::MapAlignedPagesAIX), but private values can point
++  // anywhere. All that matters is that they look like doubles.
++  return (bits & 0xF000'0000'0000'0000) == 0;
++#endif
+   // All 64-bit platforms that we support actually have a 48-bit address space
+   // for user-mode pointers, with the top 16 bits all set to zero.
+   return (bits & 0xFFFF'0000'0000'0000) == 0;
+-- 
+2.51.2
+

@@ -1,0 +1,138 @@
+From 35291c632b70085bb490c35afc8ec1d952fe2e90 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:28:04 +0000
+Subject: [PATCH] Test calls from JIT code with many stack arguments
+
+---
+ js/src/jsapi-tests/testJitMacroAssembler.cpp | 115 +++++++++++++++++++
+ 1 file changed, 115 insertions(+)
+
+diff --git a/js/src/jsapi-tests/testJitMacroAssembler.cpp b/js/src/jsapi-tests/testJitMacroAssembler.cpp
+index dd70f8366f..c435530e3d 100644
+--- a/js/src/jsapi-tests/testJitMacroAssembler.cpp
++++ b/js/src/jsapi-tests/testJitMacroAssembler.cpp
+@@ -23,6 +23,121 @@ using namespace js::jit;
+ using mozilla::NegativeInfinity;
+ using mozilla::PositiveInfinity;
+ 
++#if defined(JS_64BIT) && !defined(JS_SIMULATOR)
++
++// Calls a function that has too many arguments to pass them all in registers.
++// The ABIs of some platforms, for example PPC64 ELFv1 and AIX, have unusual
++// rules for the position of stack arguments that follow register arguments.
++static bool sStackArgsOk = false;
++
++static void StackArgsTarget(uint64_t i0, double d0, uint64_t i1, float f0,
++                            uint64_t i2, uint64_t i3, uint64_t i4, uint64_t i5,
++                            uint64_t i6, double d1, uint64_t i7, float f1,
++                            uint64_t i8, double d2, double d3, double d4,
++                            double d5, double d6, double d7, double d8,
++                            double d9, float f2, float f3, uint64_t i9) {
++  sStackArgsOk = i0 == 100 && i1 == 101 && i2 == 102 && i3 == 103 &&
++                 i4 == 104 && i5 == 105 && i6 == 106 && i7 == 107 &&
++                 i8 == 108 && i9 == 109 && d0 == 0.5 && d1 == 1.5 &&
++                 d2 == 2.5 && d3 == 3.5 && d4 == 4.5 && d5 == 5.5 &&
++                 d6 == 6.5 && d7 == 7.5 && d8 == 8.5 && d9 == 9.5 &&
++                 f0 == 0.25f && f1 == 1.25f && f2 == 2.25f && f3 == 3.25f;
++}
++
++BEGIN_TEST(testJitMacroAssembler_callWithABIStackArgs) {
++  TempAllocator temp(&cx->tempLifoAlloc());
++  JitContext jcx(cx);
++  StackMacroAssembler masm(cx, temp);
++  AutoCreatedBy acb(masm, __func__);
++
++  PrepareJit(masm);
++
++  struct {
++    uint64_t i[10];
++    double d[10];
++    float f[4];
++  } args;
++  for (size_t n = 0; n < 10; n++) {
++    args.i[n] = 100 + n;
++    args.d[n] = double(n) + 0.5;
++  }
++  for (size_t n = 0; n < 4; n++) {
++    args.f[n] = float(n) + 0.25f;
++  }
++
++  AllocatableGeneralRegisterSet regs(GeneralRegisterSet::All());
++  Register scratch = regs.takeAny();
++  // The move emitter can not have the base register as a destination.
++  LiveGeneralRegisterSet argRegs{GeneralRegisterSet(Registers::ArgRegMask)};
++  Register base = regs.takeAny();
++  while (argRegs.has(base)) {
++    base = regs.takeAny();
++  }
++  Register fun = regs.takeAny();
++  while (argRegs.has(fun)) {
++    fun = regs.takeAny();
++  }
++
++  masm.setupUnalignedABICall(scratch);
++  masm.movePtr(ImmPtr(&args), base);
++  masm.movePtr(ImmPtr(JS_FUNC_TO_DATA_PTR(void*, StackArgsTarget),
++                      ImmPtr::NoCheckToken()),
++               fun);
++
++#  define PASS_INT(n)                                                 \
++    masm.passABIArg(                                                  \
++        MoveOperand(base, int32_t((char*)&args.i[n] - (char*)&args)), \
++        ABIType::General)
++#  define PASS_DOUBLE(n)                                              \
++    masm.passABIArg(                                                  \
++        MoveOperand(base, int32_t((char*)&args.d[n] - (char*)&args)), \
++        ABIType::Float64)
++#  define PASS_FLOAT(n)                                               \
++    masm.passABIArg(                                                  \
++        MoveOperand(base, int32_t((char*)&args.f[n] - (char*)&args)), \
++        ABIType::Float32)
++  PASS_INT(0);
++  PASS_DOUBLE(0);
++  PASS_INT(1);
++  PASS_FLOAT(0);
++  PASS_INT(2);
++  PASS_INT(3);
++  PASS_INT(4);
++  PASS_INT(5);
++  PASS_INT(6);
++  PASS_DOUBLE(1);
++  PASS_INT(7);
++  PASS_FLOAT(1);
++  PASS_INT(8);
++  PASS_DOUBLE(2);
++  PASS_DOUBLE(3);
++  PASS_DOUBLE(4);
++  PASS_DOUBLE(5);
++  PASS_DOUBLE(6);
++  PASS_DOUBLE(7);
++  PASS_DOUBLE(8);
++  PASS_DOUBLE(9);
++  PASS_FLOAT(2);
++  PASS_FLOAT(3);
++  PASS_INT(9);
++#  undef PASS_INT
++#  undef PASS_DOUBLE
++#  undef PASS_FLOAT
++
++  // Not a DynamicFunction, because no JIT code uses a signature like this.
++  masm.callWithABI(fun);
++
++  sStackArgsOk = false;
++  if (!ExecuteJit(cx, masm)) {
++    return false;
++  }
++  CHECK(sStackArgsOk);
++  return true;
++}
++END_TEST(testJitMacroAssembler_callWithABIStackArgs)
++
++#endif  // JS_64BIT && !JS_SIMULATOR
++
+ #if defined(JS_CODEGEN_X86) || defined(JS_CODEGEN_X64)
+ 
+ BEGIN_TEST(testJitMacroAssembler_flexibleDivMod) {
+-- 
+2.51.2
+

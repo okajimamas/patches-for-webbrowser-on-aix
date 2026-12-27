@@ -1,0 +1,306 @@
+From 47f24b9af048a49641ab4a5e19bee6bf08ccc966 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 03:51:04 -0600
+Subject: [PATCH] AIX: build with clang 22
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/aix/BUILD.gn          | 89 ++++++++++++++++++++++++------------
+ config/aix/aix.gni           | 12 +++++
+ config/compiler/BUILD.gn     | 21 +++++++--
+ config/compiler/compiler.gni |  2 +-
+ config/gcc/BUILD.gn          |  5 +-
+ config/gclient_args.gni      | 14 ------
+ toolchain/aix/BUILD.gn       | 24 ++++++----
+ toolchain/gcc_toolchain.gni  |  2 +-
+ 8 files changed, 109 insertions(+), 60 deletions(-)
+ create mode 100644 config/aix/aix.gni
+
+diff --git a/config/aix/BUILD.gn b/config/aix/BUILD.gn
+index 975f82e..2f31276 100644
+--- a/config/aix/BUILD.gn
++++ b/config/aix/BUILD.gn
+@@ -2,6 +2,7 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//build/config/aix/aix.gni")
+ import("//build/config/sanitizers/sanitizers.gni")
+ import("//build/toolchain/toolchain.gni")
+ 
+@@ -16,38 +17,66 @@ config("compiler") {
+     "_ALL_SOURCE=1",
+   ]
+ 
+-  cflags = [
+-    "-Wall",
+-    "-Wno-unused-parameter",
+-    "-pthread",
+-    "-Wmissing-field-initializers",
+-    "-Wno-uninitialized",
+-    "-mcpu=power5+",
+-    "-mfprnd",
+-    "-mno-popcntb",
+-    "-maix64",
+-    "-fdata-sections",
+-    "-ffunction-sections",
+-    "-fno-extern-tls-init",
+-    "-fno-reorder-functions",
+-    "-O3",
+-
+-    # "-Werror"
+-    # We need to find a way to fix the TOC warnings if we want to enable this.
+-  ]
++  if (is_clang) {
++    # The target triple comes from //build/config/compiler:compiler_cpu_abi.
++    defines += [ "__LIBC_NO_CPP_MATH_OVERLOADS__" ]
++    cflags = [
++      "-mcpu=$aix_mcpu",
++      "-pthread",
++    ]
++    cflags_cc = []
++    ldflags = [
++      "-pthread",
++      "-Wl,-bbigtoc",
++    ]
++    if (aix_libcxx_path != "") {
++      cflags_cc += [
++        "-nostdinc++",
++        "-isystem",
++        "$aix_libcxx_path/include/c++/v1",
++      ]
++      ldflags += [
++        "-L$aix_libcxx_path/lib",
++        "-Wl,-blibpath:$aix_libcxx_path/lib:/usr/lib:/lib",
++        "-lc++",
++        "-lc++abi",
++        "-lunwind",
++      ]
++    }
++  } else {
++    cflags = [
++      "-Wall",
++      "-Wno-unused-parameter",
++      "-pthread",
++      "-Wmissing-field-initializers",
++      "-Wno-uninitialized",
++      "-mcpu=power5+",
++      "-mfprnd",
++      "-mno-popcntb",
++      "-maix64",
++      "-fdata-sections",
++      "-ffunction-sections",
++      "-fno-extern-tls-init",
++      "-fno-reorder-functions",
++      "-O3",
+ 
+-  cflags_cc = [
+-    "-fno-rtti",
+-    "-fno-exceptions",
+-    "-Wno-narrowing",
+-    "-Wno-non-virtual-dtor",
+-  ]
++      # "-Werror"
++      # We need to find a way to fix the TOC warnings if we want to enable this.
++    ]
+ 
+-  ldflags = [
+-    "-pthread",
+-    "-maix64",
+-    "-Wl,-bbigtoc",
+-  ]
++    cflags_cc = [
++      "-fno-rtti",
++      "-fno-exceptions",
++      "-Wno-narrowing",
++      "-Wno-non-virtual-dtor",
++    ]
++
++    ldflags = [
++      "-pthread",
++      "-maix64",
++      "-Wl,-bbigtoc",
++    ]
++  }
+ 
+   if (is_component_build) {
+     cflags += [ "-fpic" ]
+diff --git a/config/aix/aix.gni b/config/aix/aix.gni
+new file mode 100644
+index 0000000..9fe117e
+--- /dev/null
++++ b/config/aix/aix.gni
+@@ -0,0 +1,12 @@
++# Copyright 2026 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++declare_args() {
++  # Directory of a prebuilt libc++ (include/c++/v1 and lib) that is used with
++  # clang on AIX. Empty uses the libc++ of the system.
++  aix_libcxx_path = ""
++
++  # Baseline CPU for clang on AIX.
++  aix_mcpu = "pwr8"
++}
+diff --git a/config/compiler/BUILD.gn b/config/compiler/BUILD.gn
+index 3caedeb..22f6967 100644
+--- a/config/compiler/BUILD.gn
++++ b/config/compiler/BUILD.gn
+@@ -1567,8 +1567,8 @@ config("compiler_cpu_abi") {
+     } else if (current_cpu == "ppc64") {
+       if (current_os == "aix") {
+         if (is_clang) {
+-          cflags += [ "--target=powerpc64-ibm-aix" ]
+-          ldflags += [ "--target=powerpc64-ibm-aix" ]
++          cflags += [ "--target=powerpc64-ibm-aix7.3.0.0" ]
++          ldflags += [ "--target=powerpc64-ibm-aix7.3.0.0" ]
+         } else {
+           cflags += [ "-maix64" ]
+           ldflags += [ "-maix64" ]
+@@ -1683,7 +1683,8 @@ config("compiler_deterministic") {
+       "-file-prefix-map",
+       rebase_path("//.", "") + "=" + rebase_path("//.", root_build_dir),
+     ]
+-    if (!is_win) {
++    if (!is_win && current_os != "aix") {
++      # clang on AIX runs the assembler of the system, which lacks this flag.
+       # We don't use clang -cc1as on Windows (yet? https://crbug.com/762167)
+       asmflags = [ "-Wa,-fdebug-compilation-dir,." ]
+     }
+@@ -1851,7 +1852,9 @@ config("clang_warning_suppression") {
+ #
+ # See also: https://crbug.com/40891132#comment10
+ config("sanitize_c_array_bounds") {
+-  if (!is_ubsan && is_clang && !(is_asan && target_cpu == "x86")) {
++  # clang 22, used on AIX, does not know these flags.
++  if (!is_ubsan && is_clang && !(is_asan && target_cpu == "x86") &&
++      current_os != "aix") {
+     cflags = [
+       "-fsanitize=array-bounds",
+       "-fsanitize-trap=array-bounds",
+@@ -2544,7 +2547,15 @@ config("export_dynamic") {
+ # 2. Remove the thin_archive config, so that the .a file actually contains all
+ #    .o files, instead of just references to .o files in the build directoy
+ config("thin_archive") {
+-  if ((is_apple && use_lld) || (is_linux && !is_clang) || current_os == "aix") {
++  if (current_os == "aix" && is_clang) {
++    # The AIX linker cannot read thin archives. llvm-ar needs -X64 to accept
++    # 64-bit objects whatever OBJECT_MODE says.
++    arflags = [
++      "-X64",
++      "-s",
++    ]
++  } else if ((is_apple && use_lld) || (is_linux && !is_clang) ||
++             current_os == "aix") {
+     # The macOS and iOS linker ld64.ldd doesn't support thin archive without
+     # symbol table, gcc on linux also throws the error `archive has no index`.
+     # AIX does support -s option, not -S option.
+diff --git a/config/compiler/compiler.gni b/config/compiler/compiler.gni
+index 2b6c46c..dc968d9 100644
+--- a/config/compiler/compiler.gni
++++ b/config/compiler/compiler.gni
+@@ -32,7 +32,7 @@ declare_args() {
+   # In late bring-up on macOS (see docs/mac_lld.md).
+   # Tentatively used on iOS.
+   # The default linker everywhere else.
+-  use_lld = is_clang && current_os != "zos"
++  use_lld = is_clang && current_os != "zos" && current_os != "aix"
+ 
+   # If false, build using C++20; otherwise, build using C++23.
+   use_cxx23 = true
+diff --git a/config/gcc/BUILD.gn b/config/gcc/BUILD.gn
+index a659210..ea70f34 100644
+--- a/config/gcc/BUILD.gn
++++ b/config/gcc/BUILD.gn
+@@ -93,7 +93,10 @@ if (is_component_build && !is_android) {
+ # Settings for executables.
+ config("executable_config") {
+   configs = executable_and_shared_library_configs_
+-  ldflags = [ "-pie" ]
++  ldflags = []
++  if (current_os != "aix" || !is_clang) {
++    ldflags += [ "-pie" ]
++  }
+   if (is_android) {
+     ldflags += [
+       "-Bdynamic",
+diff --git a/config/gclient_args.gni b/config/gclient_args.gni
+index 179f964..c3e20cc 100644
+--- a/config/gclient_args.gni
++++ b/config/gclient_args.gni
+@@ -1,16 +1,2 @@
+ # Generated from 'DEPS'
+-build_with_chromium = true
+-checkout_android = false
+-checkout_android_prebuilts_build_tools = false
+-checkout_clang_coverage_tools = false
+-checkout_copybara = false
+-checkout_glic_e2e_tests = false
+-checkout_ios_webkit = false
+-checkout_mutter = false
+-checkout_openxr = false
+ checkout_src_internal = false
+-checkout_src_internal_infra = false
+-checkout_clusterfuzz_data = false
+-cros_boards = ""
+-cros_boards_with_qemu_images = ""
+-generate_location_tags = true
+\ No newline at end of file
+diff --git a/toolchain/aix/BUILD.gn b/toolchain/aix/BUILD.gn
+index 71e4de2..e7e7e5e 100644
+--- a/toolchain/aix/BUILD.gn
++++ b/toolchain/aix/BUILD.gn
+@@ -2,23 +2,31 @@
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
+ 
++import("//build/config/clang/clang.gni")
+ import("//build/toolchain/gcc_toolchain.gni")
+ 
+ gcc_toolchain("ppc64") {
+-  cc = "gcc"
+-  cxx = "g++"
+-
+-  readelf = "readelf"
+-  nm = "nm"
+-  ar = "ar"
++  if (is_clang) {
++    _prefix = rebase_path("$clang_base_path/bin", "")
++    cc = "$_prefix/clang"
++    cxx = "$_prefix/clang++"
++    readelf = "$_prefix/llvm-readobj"
++    nm = "$_prefix/llvm-nm"
++    ar = "$_prefix/llvm-ar"
++  } else {
++    cc = "gcc"
++    cxx = "g++"
++    readelf = "readelf"
++    nm = "nm"
++    ar = "ar"
++  }
+   ld = cxx
+ 
+   toolchain_args = {
+     current_cpu = "ppc64"
+     current_os = "aix"
+ 
+-    # reclient does not support gcc.
+     use_remoteexec = false
+-    is_clang = false
++    is_clang = is_clang
+   }
+ }
+diff --git a/toolchain/gcc_toolchain.gni b/toolchain/gcc_toolchain.gni
+index 6314e56..9ae9fff 100644
+--- a/toolchain/gcc_toolchain.gni
++++ b/toolchain/gcc_toolchain.gni
+@@ -359,7 +359,7 @@ template("single_gcc_toolchain") {
+     }
+ 
+     tool("alink") {
+-      if (current_os == "aix") {
++      if (current_os == "aix" && !toolchain_args.is_clang) {
+         # AIX does not support either -D (deterministic output) or response
+         # files.
+         command = "$ar -X64 {{arflags}} -r -c {{output}} {{inputs}}"

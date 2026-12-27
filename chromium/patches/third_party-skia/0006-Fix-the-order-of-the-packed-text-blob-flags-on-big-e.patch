@@ -1,0 +1,33 @@
+From 8cd03ab0efbe90ea7a1bf0a93cd7c542b2ad19e3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:28 -0600
+Subject: [PATCH] Fix the order of the packed text blob flags on big-endian
+
+The two members share one 32-bit word, and the check of its layout failed when a page was printed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/core/SkTextBlob.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/core/SkTextBlob.cpp b/src/core/SkTextBlob.cpp
+index 1262089..3f9a3a1 100644
+--- a/src/core/SkTextBlob.cpp
++++ b/src/core/SkTextBlob.cpp
+@@ -178,9 +178,16 @@ namespace {
+ union PositioningAndExtended {
+     int32_t intValue;
+     struct {
++        // The positioning is always the lowest byte of intValue.
++#ifdef SK_CPU_BENDIAN
++        uint16_t padding;
++        uint8_t  extended;
++        uint8_t  positioning;
++#else
+         uint8_t  positioning;
+         uint8_t  extended;
+         uint16_t padding;
++#endif
+     };
+ };
+ 

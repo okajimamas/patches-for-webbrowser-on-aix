@@ -1,0 +1,27 @@
+From d02b416181d0cda8303fc12770d6fe2a2926a5ff Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 22:50:29 -0600
+Subject: [PATCH] Show AVIF images on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ media_options.gni | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/media_options.gni b/media_options.gni
+index e476cf9..b74f93e 100644
+--- a/media_options.gni
++++ b/media_options.gni
+@@ -144,9 +144,9 @@ declare_args() {
+   # `enable_libaom` should likely also be overriddent to false.
+   enable_av1_decoder = enable_dav1d_decoder
+ 
+-  # AVIF images. Separate from AV1 video, because the Rust bindings of the AVIF
+-  # library need bindgen, which some platforms don't have.
+-  enable_avif_decoder = enable_dav1d_decoder && current_os != "aix"
++  # AVIF images. Separate from AV1 video, so that they can be left out where the
++  # Rust bindings of the AVIF library can't be made.
++  enable_avif_decoder = enable_dav1d_decoder
+ 
+   # Enable HEVC/H265 demuxing. Actual decoding must be provided by the
+   # platform.

@@ -1,0 +1,41 @@
+From a6f55bfbbe6ae8dcffe635884d369348486a6522 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:09 -0600
+Subject: [PATCH] AIX: use Perfetto's own getopt_long()
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/perfetto/ext/base/getopt.h | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/include/perfetto/ext/base/getopt.h b/include/perfetto/ext/base/getopt.h
+index abf8cca4..21f01584 100644
+--- a/include/perfetto/ext/base/getopt.h
++++ b/include/perfetto/ext/base/getopt.h
+@@ -44,6 +44,26 @@ constexpr auto no_argument = ::perfetto::base::getopt_compat::no_argument;
+ constexpr auto required_argument =
+     ::perfetto::base::getopt_compat::required_argument;
+ 
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++// AIX has getopt() and its variables, but not getopt_long(). The system headers
++// declare them, so the replacements have to be macros.
++#include <stdio.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++#include "perfetto/ext/base/getopt_compat.h"
++
++#define optarg ::perfetto::base::getopt_compat::optarg
++#define opterr ::perfetto::base::getopt_compat::opterr
++#define optind ::perfetto::base::getopt_compat::optind
++#define optopt ::perfetto::base::getopt_compat::optopt
++#define getopt ::perfetto::base::getopt_compat::getopt
++using ::perfetto::base::getopt_compat::option;
++constexpr auto getopt_long = ::perfetto::base::getopt_compat::getopt_long;
++constexpr auto no_argument = ::perfetto::base::getopt_compat::no_argument;
++constexpr auto required_argument =
++    ::perfetto::base::getopt_compat::required_argument;
++
+ #else
+ #include <getopt.h>  // IWYU pragma: export
+ #endif

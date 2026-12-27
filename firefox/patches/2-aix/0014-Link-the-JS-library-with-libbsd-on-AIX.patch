@@ -1,0 +1,33 @@
+From 8106cd4910976d710cca8c0671a917afc61cd683 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:36:52 -0600
+Subject: [PATCH] Link the JS library with libbsd on AIX
+
+The Rust standard library references flock(), which is in libbsd on AIX.
+Put libc in front so that signal(), sleep() etc. still come from libc.
+---
+ js/src/build/moz.build | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/js/src/build/moz.build b/js/src/build/moz.build
+index 2d5343a58e..b3aed800a9 100644
+--- a/js/src/build/moz.build
++++ b/js/src/build/moz.build
+@@ -81,6 +81,14 @@ if CONFIG["OS_ARCH"] == "SunOS":
+         "socket",
+     ]
+ 
++if CONFIG["OS_ARCH"] == "AIX":
++    # The Rust standard library uses flock(), which lives in libbsd. libbsd also
++    # has BSD variants of signal(), sleep() and others, so libc must come first.
++    OS_LIBS += [
++        "c",
++        "bsd",
++    ]
++
+ if CONFIG["OS_ARCH"] == "WINNT":
+     OS_LIBS += [
+         "bcrypt",
+-- 
+2.51.2
+

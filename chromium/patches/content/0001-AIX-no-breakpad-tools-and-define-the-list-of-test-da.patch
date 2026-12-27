@@ -1,0 +1,38 @@
+From 0331ce02061f4e6ad614da1d9f80d38ce79ac646 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:14:00 -0600
+Subject: [PATCH] AIX: no breakpad tools, and define the list of test data
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ shell/BUILD.gn | 2 +-
+ test/BUILD.gn  | 3 +++
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/shell/BUILD.gn b/shell/BUILD.gn
+index 1fa68e3..cdab213 100644
+--- a/shell/BUILD.gn
++++ b/shell/BUILD.gn
+@@ -1116,7 +1116,7 @@ group("content_shell_crash_test") {
+   if (is_win) {
+     data_deps += [ "//build/win:copy_cdb_to_output" ]
+   }
+-  if (is_posix) {
++  if (is_posix && current_os != "aix") {
+     data_deps += [
+       "//third_party/breakpad:dump_syms",
+       "//third_party/breakpad:minidump_stackwalk",
+diff --git a/test/BUILD.gn b/test/BUILD.gn
+index d368b24..c190a19 100644
+--- a/test/BUILD.gn
++++ b/test/BUILD.gn
+@@ -3441,6 +3441,9 @@ test("content_unittests") {
+       "//third_party/perfetto/protos/perfetto/config:descriptor",
+       "//third_party/perfetto/protos/perfetto/config/chrome:scenario_descriptor",
+     ]
++    if (!defined(data)) {
++      data = []
++    }
+     data += [
+       "$root_gen_dir/third_party/perfetto/protos/perfetto/config/chrome/scenario_config.descriptor",
+       "$root_gen_dir/third_party/perfetto/protos/perfetto/config/config.descriptor",

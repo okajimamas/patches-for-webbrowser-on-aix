@@ -1,0 +1,26 @@
+From a99a726afa1211dd0c42b3bb3f138f538dea2d09 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 00:48:08 -0600
+Subject: [PATCH] AIX: fontconfig for the list of fonts
+
+content/common compiles font_list_fontconfig.cc on AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ common/BUILD.gn | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/common/BUILD.gn b/common/BUILD.gn
+index 20b61c2..0ab71f9 100644
+--- a/common/BUILD.gn
++++ b/common/BUILD.gn
+@@ -388,6 +388,9 @@ source_set("common") {
+   if (is_mac || is_win || is_android || is_fuchsia || is_ios) {
+     sources -= [ "font_list_fontconfig.cc" ]
+   }
++  if (current_os == "aix") {
++    deps += [ "//third_party/fontconfig" ]
++  }
+ 
+   if (is_mac) {
+     deps += [ "//media/gpu" ]

@@ -1,0 +1,59 @@
+From 80941154b16e236384b07ba17ef4c16110fd16c8 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:05:02 -0600
+Subject: [PATCH] Decode base64 correctly on big-endian machines
+
+The decoder read the bytes of an integer in memory order.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ modp_b64.cc | 20 ++++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/modp_b64.cc b/modp_b64.cc
+index 9be5820..748eb67 100644
+--- a/modp_b64.cc
++++ b/modp_b64.cc
+@@ -133,9 +133,9 @@ size_t modp_b64_decode(char* dest, const char* src, size_t len, ModpDecodePolicy
+     for (i = 0; i < chunks; ++i, y += 4) {
+         x = d0[y[0]] | d1[y[1]] | d2[y[2]] | d3[y[3]];
+         if (x >= BADCHAR) return MODP_B64_ERROR;
+-        *p++ =  ((uint8_t*)(&x))[0];
+-        *p++ =  ((uint8_t*)(&x))[1];
+-        *p++ =  ((uint8_t*)(&x))[2];
++        *p++ =  (uint8_t)x;
++        *p++ =  (uint8_t)(x >> 8);
++        *p++ =  (uint8_t)(x >> 16);
+     }
+ 
+     switch (leftover) {
+@@ -143,22 +143,22 @@ size_t modp_b64_decode(char* dest, const char* src, size_t len, ModpDecodePolicy
+         x = d0[y[0]] | d1[y[1]] | d2[y[2]] | d3[y[3]];
+ 
+         if (x >= BADCHAR) return MODP_B64_ERROR;
+-        *p++ =  ((uint8_t*)(&x))[0];
+-        *p++ =  ((uint8_t*)(&x))[1];
+-        *p =    ((uint8_t*)(&x))[2];
++        *p++ =  (uint8_t)x;
++        *p++ =  (uint8_t)(x >> 8);
++        *p =    (uint8_t)(x >> 16);
+         return (chunks+1)*3;
+     case 1:  /* with padding this is an impossible case */
+         x = d0[y[0]];
+-        *p = *((uint8_t*)(&x)); // i.e. first char/byte in int
++        *p = (uint8_t)x; // i.e. first char/byte in int
+         break;
+     case 2: // * case 2, 1  output byte */
+         x = d0[y[0]] | d1[y[1]];
+-        *p = *((uint8_t*)(&x)); // i.e. first char
++        *p = (uint8_t)x; // i.e. first char
+         break;
+     default: /* case 3, 2 output bytes */
+         x = d0[y[0]] | d1[y[1]] | d2[y[2]];  /* 0x3c */
+-        *p++ =  ((uint8_t*)(&x))[0];
+-        *p =  ((uint8_t*)(&x))[1];
++        *p++ =  (uint8_t)x;
++        *p =  (uint8_t)(x >> 8);
+         break;
+     }
+ 

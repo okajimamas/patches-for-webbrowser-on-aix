@@ -1,0 +1,28 @@
+From 2a302bfdc813b187283cc05c2ad02eb4052a750e Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:21:57 -0600
+Subject: [PATCH] Use nsCRT::strcasestr() in GfxInfo.cpp on AIX
+
+---
+ widget/gtk/GfxInfo.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/widget/gtk/GfxInfo.cpp b/widget/gtk/GfxInfo.cpp
+index dd98bc7e64..7eec5ced26 100644
+--- a/widget/gtk/GfxInfo.cpp
++++ b/widget/gtk/GfxInfo.cpp
+@@ -21,6 +21,11 @@
+ #include "mozilla/ScopeExit.h"
+ #include "mozilla/GUniquePtr.h"
+ #include "mozilla/StaticPrefs_media.h"
++#ifdef XP_AIX
++// It has no strcasestr().
++#  include "nsCRT.h"
++#  define strcasestr nsCRT::strcasestr
++#endif
+ #include "nsCRTGlue.h"
+ #include "nsExceptionHandler.h"
+ #include "nsPrintfCString.h"
+-- 
+2.51.2
+

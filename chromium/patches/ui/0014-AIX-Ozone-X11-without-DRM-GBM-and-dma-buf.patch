@@ -1,0 +1,351 @@
+From 29422e819ad65c09d83ecfd75f3b06eff5ef9792 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:06 -0600
+Subject: [PATCH] AIX: Ozone X11 without DRM, GBM and dma-buf
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gl/BUILD.gn                                   |  6 ++-
+ ozone/common/BUILD.gn                         |  3 +-
+ ozone/platform/x11/BUILD.gn                   | 21 +++++++---
+ .../x11/client_native_pixmap_factory_x11.cc   | 10 +++++
+ ozone/platform/x11/ozone_platform_x11.cc      | 14 ++++++-
+ ozone/platform/x11/x11_surface_factory.cc     | 41 ++++++++++++++++---
+ 6 files changed, 81 insertions(+), 14 deletions(-)
+
+diff --git a/gl/BUILD.gn b/gl/BUILD.gn
+index 78ea99f..96a893d 100644
+--- a/gl/BUILD.gn
++++ b/gl/BUILD.gn
+@@ -228,8 +228,10 @@ component("gl") {
+       "//ui/base:features",
+       "//ui/base/x",
+       "//ui/events/platform/x11",
+-      "//ui/gfx/linux:gbm_support_x11",
+     ]
++    if (current_os != "aix") {
++      deps += [ "//ui/gfx/linux:gbm_support_x11" ]
++    }
+ 
+     if (!use_static_angle) {
+       data_deps += [
+@@ -237,7 +239,7 @@ component("gl") {
+         "//third_party/angle:libGLESv2",
+       ]
+     }
+-    if (angle_shared_libvulkan && !is_chromeos) {
++    if (angle_shared_libvulkan && !is_chromeos && current_os != "aix") {
+       data_deps += [ "//third_party/vulkan-loader/src:libvulkan" ]
+     }
+   }
+diff --git a/ozone/common/BUILD.gn b/ozone/common/BUILD.gn
+index 808b393..4fdc8a3 100644
+--- a/ozone/common/BUILD.gn
++++ b/ozone/common/BUILD.gn
+@@ -43,7 +43,8 @@ source_set("common") {
+     "//ui/gl:buildflags",
+   ]
+ 
+-  if (ozone_platform_drm || ozone_platform_wayland || ozone_platform_x11) {
++  if (ozone_platform_drm || ozone_platform_wayland ||
++      (ozone_platform_x11 && current_os != "aix")) {
+     sources += [
+       "native_pixmap_egl_binding.cc",
+       "native_pixmap_egl_binding.h",
+diff --git a/ozone/platform/x11/BUILD.gn b/ozone/platform/x11/BUILD.gn
+index 75a94f4..49304de 100644
+--- a/ozone/platform/x11/BUILD.gn
++++ b/ozone/platform/x11/BUILD.gn
+@@ -8,7 +8,7 @@ import("//ui/base/ui_features.gni")
+ 
+ visibility = [ "//ui/ozone/*" ]
+ 
+-assert(is_linux || is_chromeos)
++assert(is_linux || is_chromeos || current_os == "aix")
+ 
+ source_set("x11") {
+   sources = [
+@@ -62,7 +62,6 @@ source_set("x11") {
+     "//ui/base:buildflags",
+     "//ui/base:data_exchange",
+     "//ui/base:hit_test",
+-    "//ui/base:wm_role_names",
+     "//ui/base/clipboard:clipboard_types",
+     "//ui/base/cursor",
+     "//ui/base/data_transfer_policy",
+@@ -83,8 +82,6 @@ source_set("x11") {
+     "//ui/events/x",
+     "//ui/gfx",
+     "//ui/gfx/geometry",
+-    "//ui/gfx/linux:gbm",
+-    "//ui/gfx/linux:gbm_support_x11",
+     "//ui/gfx/x",
+     "//ui/gl",
+     "//ui/ozone:ozone_base",
+@@ -94,6 +91,20 @@ source_set("x11") {
+     "//ui/platform_window/wm",
+   ]
+ 
++  if (current_os == "aix") {
++    # No DRM, GBM and dma-buf.
++    sources -= [
++      "native_pixmap_egl_x11_binding.cc",
++      "native_pixmap_egl_x11_binding.h",
++    ]
++  } else {
++    deps += [
++      "//ui/base:wm_role_names",
++      "//ui/gfx/linux:gbm",
++      "//ui/gfx/linux:gbm_support_x11",
++    ]
++  }
++
+   if (is_linux) {
+     sources += [
+       "linux_ui_delegate_x11.cc",
+@@ -108,7 +119,7 @@ source_set("x11") {
+ 
+   if (is_chromeos) {
+     deps += [ "//ui/base/ime/ash" ]
+-  } else {
++  } else if (is_linux) {
+     deps += [ "//ui/base/ime/linux" ]
+   }
+ 
+diff --git a/ozone/platform/x11/client_native_pixmap_factory_x11.cc b/ozone/platform/x11/client_native_pixmap_factory_x11.cc
+index 00856d0..7c8565f 100644
+--- a/ozone/platform/x11/client_native_pixmap_factory_x11.cc
++++ b/ozone/platform/x11/client_native_pixmap_factory_x11.cc
+@@ -4,12 +4,22 @@
+ 
+ #include "ui/ozone/platform/x11/client_native_pixmap_factory_x11.h"
+ 
++#include "build/build_config.h"
++
++#if BUILDFLAG(IS_AIX)
++#include "ui/ozone/common/stub_client_native_pixmap_factory.h"
++#else
+ #include "ui/gfx/linux/client_native_pixmap_factory_dmabuf.h"
++#endif
+ 
+ namespace ui {
+ 
+ gfx::ClientNativePixmapFactory* CreateClientNativePixmapFactoryX11() {
++#if BUILDFLAG(IS_AIX)
++  return CreateStubClientNativePixmapFactory();
++#else
+   return gfx::CreateClientNativePixmapFactoryDmabuf();
++#endif
+ }
+ 
+ }  // namespace ui
+diff --git a/ozone/platform/x11/ozone_platform_x11.cc b/ozone/platform/x11/ozone_platform_x11.cc
+index 71924ab..9210717 100644
+--- a/ozone/platform/x11/ozone_platform_x11.cc
++++ b/ozone/platform/x11/ozone_platform_x11.cc
+@@ -26,7 +26,6 @@
+ #include "ui/events/ozone/layout/keyboard_layout_engine_manager.h"
+ #include "ui/events/ozone/layout/stub/stub_keyboard_layout_engine.h"
+ #include "ui/events/platform/x11/x11_event_source.h"
+-#include "ui/gfx/linux/gbm_support_x11.h"
+ #include "ui/gfx/native_ui_types.h"
+ #include "ui/gfx/switches.h"
+ #include "ui/gfx/x/atom_cache.h"
+@@ -52,9 +51,16 @@
+ #include "ui/platform_window/platform_window.h"
+ #include "ui/platform_window/platform_window_init_properties.h"
+ 
++#if !BUILDFLAG(IS_AIX)
++#include "ui/gfx/linux/gbm_support_x11.h"
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "ui/base/dragdrop/os_exchange_data_provider_non_backed.h"
+ #include "ui/base/ime/ash/input_method_ash.h"
++#elif BUILDFLAG(IS_AIX)
++#include "ui/base/ime/input_method_minimal.h"
++#include "ui/ozone/platform/x11/os_exchange_data_provider_x11.h"
+ #else
+ #include "ui/base/ime/linux/input_method_auralinux.h"
+ #include "ui/ozone/platform/x11/os_exchange_data_provider_x11.h"
+@@ -136,6 +142,8 @@ class OzonePlatformX11 : public OzonePlatform,
+       gfx::AcceleratedWidget widget) override {
+ #if BUILDFLAG(IS_CHROMEOS)
+     return std::make_unique<ash::InputMethodAsh>(ime_key_event_dispatcher);
++#elif BUILDFLAG(IS_AIX)
++    return std::make_unique<InputMethodMinimal>(ime_key_event_dispatcher);
+ #else
+     return std::make_unique<InputMethodAuraLinux>(ime_key_event_dispatcher,
+                                                   widget);
+@@ -216,12 +224,14 @@ class OzonePlatformX11 : public OzonePlatform,
+   const PlatformRuntimeProperties& GetPlatformRuntimeProperties() override {
+     static OzonePlatform::PlatformRuntimeProperties properties;
+ 
++#if !BUILDFLAG(IS_AIX)
+     if (has_initialized_gpu() &&
+         ui::GBMSupportX11::GetInstance()->has_gbm_device()) {
+       // This property is set when the GetPlatformRuntimeProperties is
+       // called on the gpu process side.
+       properties.supports_native_pixmaps = true;
+     }
++#endif
+     properties.supports_subwindows_as_accelerated_widgets = false;
+     properties.supports_system_tray_windowing = true;
+     properties.supports_server_window_menus =
+@@ -290,11 +300,13 @@ class OzonePlatformX11 : public OzonePlatform,
+ 
+   void InitializeGPU(const InitParams& params) override {
+     InitializeCommon(params);
++#if !BUILDFLAG(IS_AIX)
+     if (params.enable_native_gpu_memory_buffers) {
+       base::ThreadPool::PostTask(FROM_HERE, base::BindOnce([]() {
+                                    ui::GBMSupportX11::GetInstance();
+                                  }));
+     }
++#endif
+     // In single process mode either the UI thread will create an event source
+     // or it's a test and an event source isn't desired.
+     if (!params.single_process)
+diff --git a/ozone/platform/x11/x11_surface_factory.cc b/ozone/platform/x11/x11_surface_factory.cc
+index ba53f20..ce1fcb3 100644
+--- a/ozone/platform/x11/x11_surface_factory.cc
++++ b/ozone/platform/x11/x11_surface_factory.cc
+@@ -6,22 +6,26 @@
+ 
+ #include <memory>
+ 
++#include "build/build_config.h"
+ #include "components/viz/common/resources/shared_image_format_utils.h"
+ #include "gpu/vulkan/buildflags.h"
+ #include "ui/events/platform/x11/x11_event_source.h"
+-#include "ui/gfx/linux/gbm_buffer.h"
+-#include "ui/gfx/linux/gbm_support_x11.h"
+-#include "ui/gfx/linux/native_pixmap_dmabuf.h"
+ #include "ui/gl/gl_bindings.h"
+ #include "ui/gl/gl_surface_egl.h"
+ #include "ui/gl/gl_surface_egl_x11_gles2.h"
+ #include "ui/ozone/common/egl_util.h"
+ #include "ui/ozone/common/gl_ozone_egl.h"
+-#include "ui/ozone/common/native_pixmap_egl_binding.h"
+ #include "ui/ozone/platform/x11/gl_surface_egl_readback_x11.h"
+-#include "ui/ozone/platform/x11/native_pixmap_egl_x11_binding.h"
+ #include "ui/ozone/platform/x11/x11_canvas_surface.h"
+ 
++#if !BUILDFLAG(IS_AIX)
++#include "ui/gfx/linux/gbm_buffer.h"
++#include "ui/gfx/linux/gbm_support_x11.h"
++#include "ui/gfx/linux/native_pixmap_dmabuf.h"
++#include "ui/ozone/common/native_pixmap_egl_binding.h"
++#include "ui/ozone/platform/x11/native_pixmap_egl_x11_binding.h"
++#endif
++
+ #if BUILDFLAG(ENABLE_VULKAN)
+ #include "ui/ozone/platform/x11/vulkan_implementation_x11.h"
+ #endif
+@@ -29,6 +33,7 @@
+ namespace ui {
+ namespace {
+ 
++#if !BUILDFLAG(IS_AIX)
+ enum class NativePixmapSupportType {
+   // Importing native pixmaps not supported.
+   kNone,
+@@ -53,6 +58,8 @@ NativePixmapSupportType GetNativePixmapSupportType() {
+   }
+ }
+ 
++#endif  // !BUILDFLAG(IS_AIX)
++
+ class GLOzoneEGLX11 : public GLOzoneEGL {
+  public:
+   GLOzoneEGLX11() = default;
+@@ -70,6 +77,9 @@ class GLOzoneEGLX11 : public GLOzoneEGL {
+   }
+ 
+   bool CanImportNativePixmap(viz::SharedImageFormat format) override {
++#if BUILDFLAG(IS_AIX)
++    return false;
++#else
+     if (GetNativePixmapSupportType() == NativePixmapSupportType::kNone) {
+       return false;
+     }
+@@ -84,6 +94,7 @@ class GLOzoneEGLX11 : public GLOzoneEGL {
+       default:
+         return false;
+     }
++#endif
+   }
+ 
+   scoped_refptr<gl::GLSurface> CreateViewGLSurface(
+@@ -145,6 +156,9 @@ class GLOzoneEGLX11 : public GLOzoneEGL {
+       const gfx::ColorSpace& color_space,
+       GLenum target,
+       GLuint texture_id) override {
++#if BUILDFLAG(IS_AIX)
++    return nullptr;
++#else
+     switch (GetNativePixmapSupportType()) {
+       case NativePixmapSupportType::kDMABuf: {
+         return NativePixmapEGLBinding::Create(pixmap, plane_format, plane,
+@@ -158,6 +172,7 @@ class GLOzoneEGLX11 : public GLOzoneEGL {
+       default:
+         return nullptr;
+     }
++#endif
+   }
+ 
+   bool is_swiftshader_ = false;
+@@ -217,6 +232,9 @@ scoped_refptr<gfx::NativePixmap> X11SurfaceFactory::CreateNativePixmap(
+     viz::SharedImageFormat format,
+     gfx::BufferUsage usage,
+     std::optional<gfx::Size> framebuffer_size) {
++#if BUILDFLAG(IS_AIX)
++  return nullptr;
++#else
+   scoped_refptr<gfx::NativePixmapDmaBuf> pixmap;
+   auto buffer =
+       ui::GBMSupportX11::GetInstance()->CreateBuffer(format, size, usage);
+@@ -232,11 +250,16 @@ scoped_refptr<gfx::NativePixmap> X11SurfaceFactory::CreateNativePixmap(
+   // CreateNativePixmap is non-blocking operation. Thus, it is safe to call it
+   // and return the result with the provided callback.
+   return pixmap;
++#endif
+ }
+ 
+ bool X11SurfaceFactory::CanCreateNativePixmapForFormat(
+     viz::SharedImageFormat format) {
++#if BUILDFLAG(IS_AIX)
++  return false;
++#else
+   return ui::GBMSupportX11::GetInstance()->CanCreateBufferForFormat(format);
++#endif
+ }
+ 
+ scoped_refptr<gfx::NativePixmap>
+@@ -245,6 +268,9 @@ X11SurfaceFactory::CreateNativePixmapFromHandle(
+     gfx::Size size,
+     viz::SharedImageFormat format,
+     gfx::NativePixmapHandle handle) {
++#if BUILDFLAG(IS_AIX)
++  return nullptr;
++#else
+   scoped_refptr<gfx::NativePixmapDmaBuf> pixmap;
+   auto buffer = ui::GBMSupportX11::GetInstance()->CreateBufferFromHandle(
+       size, format, std::move(handle));
+@@ -257,11 +283,16 @@ X11SurfaceFactory::CreateNativePixmapFromHandle(
+         size, format, std::move(buffer_handle));
+   }
+   return pixmap;
++#endif
+ }
+ 
+ bool X11SurfaceFactory::IsFormatSupportedForTexturing(
+     viz::SharedImageFormat format) const {
++#if BUILDFLAG(IS_AIX)
++  return false;
++#else
+   return ui::GBMSupportX11::GetInstance()->CanCreateBufferForFormat(format);
++#endif
+ }
+ 
+ }  // namespace ui

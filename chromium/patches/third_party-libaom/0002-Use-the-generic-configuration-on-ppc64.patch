@@ -1,0 +1,23 @@
+From a816afa013391eb0ef0cab18789f143f0e2a7b0e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:38:42 -0600
+Subject: [PATCH] Use the generic configuration on ppc64
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index d8dbb5b..2662605 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -29,7 +29,7 @@ if (current_cpu == "x86") {
+   cpu_arch_full = "arm64-cpu-detect"
+ } else if (current_cpu == "riscv64") {
+   cpu_arch_full = "generic"
+-} else if (current_cpu == "loong64") {
++} else if (current_cpu == "loong64" || current_cpu == "ppc64") {
+   cpu_arch_full = "generic"
+ } else {
+   cpu_arch_full = current_cpu

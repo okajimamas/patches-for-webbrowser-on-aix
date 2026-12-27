@@ -1,0 +1,27 @@
+From 373e556aa222c060959299f196b831206c2fc194 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:29:32 -0600
+Subject: [PATCH] protobuf: Don't allow weak descriptor messages on AIX
+
+They need __start_ and __stop_ symbols for the section pb_defaults, which only
+linkers for ELF provide. As on macOS and Windows, it is an optional feature.
+---
+ toolkit/components/protobuf/src/google/protobuf/port_def.inc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/toolkit/components/protobuf/src/google/protobuf/port_def.inc b/toolkit/components/protobuf/src/google/protobuf/port_def.inc
+index 1cd73d2149..94b9f31adf 100644
+--- a/toolkit/components/protobuf/src/google/protobuf/port_def.inc
++++ b/toolkit/components/protobuf/src/google/protobuf/port_def.inc
+@@ -561,7 +561,7 @@
+ #endif
+ #if defined(__GNUC__) && defined(__clang__) && !defined(__APPLE__) && \
+     !defined(_MSC_VER) && !defined(_WIN32) && !defined(__wasm__) &&   \
+-    !defined(__EMSCRIPTEN__)
++    !defined(__EMSCRIPTEN__) && !defined(_AIX)
+ #define PROTOBUF_DESCRIPTOR_WEAK_MESSAGES_ALLOWED
+ #endif
+ 
+-- 
+2.51.2
+

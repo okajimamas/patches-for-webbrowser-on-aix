@@ -1,0 +1,26 @@
+From 7219d738c2cc69a68b5555574c62bc61f9f31b54 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:46 -0600
+Subject: [PATCH] Don't add an ELF note with the build ID on AIX
+
+AIX uses XCOFF, so nothing could read it. The buildid_reader crate, which
+detects that Firefox was updated while running, isn't ported to XCOFF yet.
+---
+ toolkit/library/gen_buildid.py | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/toolkit/library/gen_buildid.py b/toolkit/library/gen_buildid.py
+index 8c52f6a5a9..118b2c48f5 100644
+--- a/toolkit/library/gen_buildid.py
++++ b/toolkit/library/gen_buildid.py
+@@ -48,6 +48,7 @@ def write_file(output, maybe_buildid):
+     if buildconfig.substs.get("TARGET_KERNEL") not in (
+         "Darwin",
+         "WINNT",
++        "AIX",  # XCOFF has no ELF notes.
+     ):
+         elf_note = """
+ #include <elf.h>
+-- 
+2.51.2
+

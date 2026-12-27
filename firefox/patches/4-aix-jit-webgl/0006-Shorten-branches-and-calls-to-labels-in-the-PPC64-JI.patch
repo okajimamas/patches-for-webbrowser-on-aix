@@ -1,0 +1,523 @@
+From d2743eaadd600738ddd1f6e04795b0ef8f2f6fbb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 05:49:05 +0000
+Subject: [PATCH] Shorten branches and calls to labels in the PPC64 JIT
+
+A conditional branch to a label that isn't bound yet reserved 10 extra
+instructions for a far jump to an absolute address. They became nops when the
+label was in reach, and were executed whenever the branch wasn't taken. In
+Octane's Richards, 51% of the instructions that JIT code executed were such
+nops.
+
+Limit the size of an assembler buffer to the reach of the b instruction, as on
+ARM. A conditional branch then needs just one extra instruction. Calls to
+labels and calls between wasm functions become a single bl, and rely on
+JumpImmediateRange for far calls.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/jit/BaselineJIT.h                  |   7 ++
+ js/src/jit/ProcessExecutableMemory.h      |   5 +-
+ js/src/jit/ppc64/Architecture-ppc64.h     |   5 +-
+ js/src/jit/ppc64/Assembler-ppc64.cpp      | 130 ++++------------------
+ js/src/jit/ppc64/Assembler-ppc64.h        |   2 -
+ js/src/jit/ppc64/MacroAssembler-ppc64.cpp |  83 ++++----------
+ js/src/jit/ppc64/MacroAssembler-ppc64.h   | 113 +++++++------------
+ 7 files changed, 99 insertions(+), 246 deletions(-)
+
+diff --git a/js/src/jit/BaselineJIT.h b/js/src/jit/BaselineJIT.h
+index 5dae8390fe..cc78eec4fa 100644
+--- a/js/src/jit/BaselineJIT.h
++++ b/js/src/jit/BaselineJIT.h
+@@ -69,6 +69,13 @@ using ResumeOffsetEntryVector =
+ // that limitation. Use a stricter limit on the acceptable script size to
+ // avoid crashing when branches go out of range.
+ static constexpr uint32_t BaselineMaxScriptLength = 1000000u;
++#elif defined(JS_CODEGEN_PPC64)
++// Conditional branches have a separate path for far targets, but code is still
++// limited to the 32MB which unconditional branches can reach, see
++// MaxCodeBytesPerBuffer. Exceeding that is reported as an out-of-memory error,
++// so don't try to compile scripts that could. This leaves space for 64 bytes of
++// code per byte of bytecode.
++static constexpr uint32_t BaselineMaxScriptLength = 500000u;
+ #else
+ static constexpr uint32_t BaselineMaxScriptLength = 0x0fffffffu;
+ #endif
+diff --git a/js/src/jit/ProcessExecutableMemory.h b/js/src/jit/ProcessExecutableMemory.h
+index 4a08d4a623..f17dc45881 100644
+--- a/js/src/jit/ProcessExecutableMemory.h
++++ b/js/src/jit/ProcessExecutableMemory.h
+@@ -45,13 +45,16 @@ static const size_t MaxCodeBytesPerProcess = 2044 * 1024 * 1024;
+ // checks that the offset is no greater than 2^27-4 in the offset's 28-bit
+ // signed field.
+ //
++// On PPC64, we are limited by JOffImm26::IsInRange(), which has the same range
++// as ARM-32.
++//
+ // On MIPS, there are no limitations because the assembler has to implement
+ // jump chaining to be effective at all (jump offsets are quite small).
+ //
+ // On x86 and x64, there are no limitations here because the assembler
+ // MOZ_CRASHes if the 32-bit offset is exceeded.
+ 
+-#if defined(JS_CODEGEN_ARM)
++#if defined(JS_CODEGEN_ARM) || defined(JS_CODEGEN_PPC64)
+ static const size_t MaxCodeBytesPerBuffer = (1 << 25) - 4;
+ #elif defined(JS_CODEGEN_ARM64)
+ static const size_t MaxCodeBytesPerBuffer = (1 << 27) - 4;
+diff --git a/js/src/jit/ppc64/Architecture-ppc64.h b/js/src/jit/ppc64/Architecture-ppc64.h
+index 88e3063fed..bfb4753b05 100644
+--- a/js/src/jit/ppc64/Architecture-ppc64.h
++++ b/js/src/jit/ppc64/Architecture-ppc64.h
+@@ -324,8 +324,9 @@ static constexpr uint32_t ShadowStackSpace = 32;
+ static const uint32_t SizeOfReturnAddressAfterCall = 0;
+ 
+ // PPC64 branch instructions have a 26-bit signed offset field, giving a
+-// range of +/- 32MB. We reduce this to leave room for jump island insertion.
+-static constexpr uint32_t JumpImmediateRange = (32 * 1024 * 1024) - 32;
++// range of +/- 32MB. We reduce this to leave room for jump island insertion, by
++// as much as ARM-32 does.
++static constexpr uint32_t JumpImmediateRange = 20 * 1024 * 1024;
+ 
+ // Size of each bailout table entry (a single bl instruction).
+ static const uint32_t BAILOUT_TABLE_ENTRY_SIZE = 4;
+diff --git a/js/src/jit/ppc64/Assembler-ppc64.cpp b/js/src/jit/ppc64/Assembler-ppc64.cpp
+index f8470718ac..0e13e347b0 100644
+--- a/js/src/jit/ppc64/Assembler-ppc64.cpp
++++ b/js/src/jit/ppc64/Assembler-ppc64.cpp
+@@ -2412,126 +2412,36 @@ void Assembler::bind(InstImm* inst, uintptr_t branch, uintptr_t target) {
+   }
+ 
+   if (i0->isOpcode((uint32_t)PPC_tw)) {
+-    // Tagged trap stanza. The tag tells us which branch type was reserved.
+-    TrapTag tag = (TrapTag)inst->traptag();
+-    Instruction* i1 = i0->next();
+-    Instruction* i2 = i1->next();
+-    Instruction* i3 = i2->next();
+-    Instruction* i4 = i3->next();
+-    Instruction* i5 = i4->next();
+-    Instruction* i6 = i5->next();
+-    Instruction* i7 = i6->next();
+-    Instruction* i8 = i7->next();
+-    Instruction* i9 = i8->next();
+-
+-    switch (tag) {
+-      case BCTag: {
+-        // inst[-1] is the original bc instruction.
+-        Instruction* bc = i0 - 1;
+-        // Try short bc (offset + 4 because bc is one instruction before tw).
+-        if (BOffImm16::IsInRange(offset + (intptr_t)sizeof(uint32_t))) {
+-          bc->setData(((bc->encode() ^ 0x01000000) & 0xFFFF0003) |
+-                      BOffImm16(offset + sizeof(uint32_t)).encode());
+-          i0->makeNop();
+-          i1->makeNop();
+-          i2->makeNop();
+-          i3->makeNop();
+-          i4->makeNop();
+-          i5->makeNop();
+-          i6->makeNop();
+-          i7->makeNop();
+-          i8->makeNop();
+-          i9->makeNop();
+-          return;
+-        }
+-        // Try short b (unconditional).
+-        if (JOffImm26::IsInRange(offset)) {
+-          i0->setData(PPC_b | JOffImm26(offset).encode());
+-          i1->makeNop();
+-          i2->makeNop();
+-          i3->makeNop();
+-          i4->makeNop();
+-          i5->makeNop();
+-          i6->makeNop();
+-          i7->makeNop();
+-          i8->makeNop();
+-          i9->makeNop();
+-          return;
+-        }
+-        // Long: WriteLoad64 to SecondScratchReg + mtctr + bctr.
+-        addLongJump(BufferOffset(branch), BufferOffset(target));
+-        WriteLoad64Instructions(i0, SecondScratchReg,
+-                                LabelBase::INVALID_OFFSET);
+-        i8->makeOp_mtctr(SecondScratchReg);
+-        i9->makeOp_bctr();
+-        break;
+-      }
+-      case CallTag: {
+-        // For calls, the actual call instruction goes at inst[9] and
+-        // the return address must be after the stanza.
+-        intptr_t callOffset = offset - 9 * (intptr_t)sizeof(uint32_t);
+-        if (JOffImm26::IsInRange(callOffset)) {
+-          i0->makeNop();
+-          i1->makeNop();
+-          i2->makeNop();
+-          i3->makeNop();
+-          i4->makeNop();
+-          i5->makeNop();
+-          i6->makeNop();
+-          i7->makeNop();
+-          i8->makeNop();
+-          i9->setData(PPC_b | JOffImm26(callOffset).encode() | LinkB);
+-          return;
+-        }
+-        // Long: WriteLoad64 to SecondScratchReg + mtctr + bctrl.
+-        addLongJump(BufferOffset(branch), BufferOffset(target));
+-        WriteLoad64Instructions(i0, SecondScratchReg,
+-                                LabelBase::INVALID_OFFSET);
+-        i8->makeOp_mtctr(SecondScratchReg);
+-        i9->makeOp_bctr(LinkB);
+-        break;
+-      }
+-      case BTag: {
+-        if (JOffImm26::IsInRange(offset)) {
+-          i0->setData(PPC_b | JOffImm26(offset).encode());
+-          i1->makeNop();
+-          i2->makeNop();
+-          i3->makeNop();
+-          i4->makeNop();
+-          i5->makeNop();
+-          i6->makeNop();
+-          i7->makeNop();
+-          i8->makeNop();
+-          i9->makeNop();
+-          return;
+-        }
+-        // Long: WriteLoad64 to SecondScratchReg + mtctr + bctr.
+-        addLongJump(BufferOffset(branch), BufferOffset(target));
+-        WriteLoad64Instructions(i0, SecondScratchReg,
+-                                LabelBase::INVALID_OFFSET);
+-        i8->makeOp_mtctr(SecondScratchReg);
+-        i9->makeOp_bctr();
+-        break;
+-      }
+-      default:
+-        MOZ_CRASH("Unexpected TrapTag");
+-    }
++    // Forward call: nop + bl. See MacroAssembler::call(Label*).
++    MOZ_RELEASE_ASSERT(inst->traptag() == CallTag);
++    intptr_t callOffset = offset - intptr_t(sizeof(uint32_t));
++    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(callOffset));
++    i0->makeNop();
++    i0->next()->setData(PPC_b | JOffImm26(callOffset).encode() | LinkB);
+     return;
+   }
+ 
+   if (i0->isOpcode(PPC_b)) {
+-    // Short unconditional branch — set offset, nop next-in-chain slot.
+-    MOZ_ASSERT(JOffImm26::IsInRange(offset));
++    // Unconditional branch: set the offset. The label link is never executed.
++    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(offset));
+     i0->setData((i0->encode() & ~0x03FFFFFC) | JOffImm26(offset).encode());
+     i0->next()->makeNop();
+     return;
+   }
+ 
+   if (i0->isOpcode(PPC_bc)) {
+-    // Short conditional branch — preserve upper 16 bits, set offset.
+-    MOZ_ASSERT(BOffImm16::IsInRange(offset));
+-    i0->setData((i0->encode() & 0xFFFF0003) | BOffImm16(offset).encode());
+-    i0->next()->makeNop();
++    if (BOffImm16::IsInRange(offset)) {
++      // Short conditional branch: preserve the upper 16 bits, set the offset.
++      i0->setData((i0->encode() & 0xFFFF0003) | BOffImm16(offset).encode());
++      i0->next()->makeNop();
++      return;
++    }
++    // Long conditional branch: skip an unconditional branch if the condition is
++    // false.
++    intptr_t longOffset = offset - intptr_t(sizeof(uint32_t));
++    MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(longOffset));
++    *inst = invertBranch(*inst, BOffImm16(2 * sizeof(uint32_t)));
++    i0->next()->setData(PPC_b | JOffImm26(longOffset).encode());
+     return;
+   }
+ 
+diff --git a/js/src/jit/ppc64/Assembler-ppc64.h b/js/src/jit/ppc64/Assembler-ppc64.h
+index 958d4ee2e2..907192dd83 100644
+--- a/js/src/jit/ppc64/Assembler-ppc64.h
++++ b/js/src/jit/ppc64/Assembler-ppc64.h
+@@ -1134,8 +1134,6 @@ class Assembler : public AssemblerShared {
+   // Trap tags encoded in the low bits of a trap word.
+   // FreeBSD and others may use r1 in their trap word, so bit 0 is avoided.
+   enum TrapTag {
+-    BTag = 2,
+-    BCTag = 4,
+     CallTag = 6,
+     DebugTag0 = 10,
+     DebugTag1 = 12,
+diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
+index 5762cb6d77..fe198ce51a 100644
+--- a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
++++ b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
+@@ -537,38 +537,20 @@ CodeOffset MacroAssembler::call(Register reg) {
+   return CodeOffset(currentOffset());
+ }
+ CodeOffset MacroAssembler::call(Label* label) {
++  // Open the no-pool window BEFORE computing the displacement.
++  // enterNoPool() can itself trigger a pending pool flush, advancing
++  // currentOffset(). A pre-flush displacement emitted at the post-flush
++  // position would overshoot the target by poolSize bytes.
++  m_buffer.enterNoPool(2);
+   if (label->bound()) {
+-    // Open the no-pool window BEFORE computing the displacement.
+-    // enterNoPool() can itself trigger a pending pool flush, advancing
+-    // currentOffset(). A pre-flush displacement emitted at the post-flush
+-    // position would overshoot the target by poolSize bytes.
+-    m_buffer.enterNoPool(kNoPoolPatchableBranchInsns);
+-    int32_t offset = label->offset() - currentOffset();
+-    // Call instruction goes at inst[9] in the 10-word stanza.
+-    int32_t callOffset = offset - 9 * (int32_t)sizeof(uint32_t);
+-    if (JOffImm26::IsInRange(callOffset)) {
+-      // Short: 9 nops + bl = 10 instructions.
+-      emitNopStanza(kNoPoolPatchableBranchInsns - 1);
+-      as_b(JOffImm26(callOffset), RelativeBranch, LinkB);
+-      m_buffer.leaveNoPool();
+-      return CodeOffset(currentOffset());
+-    }
+-    // Long call to bound label: stanza(8) + mtctr + bctrl = 10 instructions.
+-    BufferOffset bo =
+-        emitLoad64Stanza(SecondScratchReg, LabelBase::INVALID_OFFSET);
+-    xs_mtctr(SecondScratchReg);
+-    as_bctr(LinkB);
+-    m_buffer.leaveNoPool();
+-    addLongJump(bo, BufferOffset(label->offset()));
+-    return CodeOffset(currentOffset());
+-  }
+-  // Emit a CallTag stanza: trap + chain + 8 nops (10 instructions total).
+-  m_buffer.enterNoPool(kNoPoolPatchableBranchInsns);
+-  BufferOffset bo = emitTaggedStanza(CallTag, label);
+-  m_buffer.leaveNoPool();
+-  if (!oom()) {
+-    label->use(bo.getOffset());
++    as_b(label->offset() - currentOffset(), RelativeBranch, LinkB);
++  } else {
++    // The bl must be the last instruction, because it sets the return address.
++    // bind() turns the tagged trap into a nop and the label link into the bl.
++    BufferOffset bo = xs_trap_tagged(CallTag);
++    emitLabelLink(bo, label);
+   }
++  m_buffer.leaveNoPool();
+   return CodeOffset(currentOffset());
+ }
+ CodeOffset MacroAssembler::call(const Address& addr) {
+@@ -1259,39 +1241,22 @@ void MacroAssembler::call(JitCode* c) {
+ }
+ 
+ CodeOffset MacroAssembler::callWithPatch() {
+-  // Emit a CallTag-sized stanza of nops. Will be patched by patchCall.
+-  // Return offset AFTER the stanza (= the return address when bl executes).
+-  m_buffer.enterNoPool(kNoPoolPatchableBranchInsns);
+-  emitNopStanza(kNoPoolPatchableBranchInsns);
+-  m_buffer.leaveNoPool();
++  // Emit a nop that patchCall turns into a bl. Return the offset after it (=
++  // the return address when bl executes).
++  writeInst(NopInst);
+   return CodeOffset(currentOffset());
+ }
+ 
+ void MacroAssembler::patchCall(uint32_t callerOffset, uint32_t calleeOffset) {
+-  // callerOffset points AFTER the 10-instruction stanza (the return address).
+-  // Subtract to find the stanza start. The `bl` goes at inst[9].
+-  uint32_t stanzaStart = callerOffset - 10 * sizeof(uint32_t);
+-  Instruction* i0 = (Instruction*)(m_buffer.getInst(BufferOffset(stanzaStart)));
+-  // bl offset is relative to inst[9], which is at stanzaStart + 36.
+-  intptr_t blAddr = (intptr_t)stanzaStart + 9 * (intptr_t)sizeof(uint32_t);
+-  intptr_t callOffset = (intptr_t)calleeOffset - blAddr;
+-  if (JOffImm26::IsInRange(callOffset)) {
+-    i0[0].makeNop();
+-    i0[1].makeNop();
+-    i0[2].makeNop();
+-    i0[3].makeNop();
+-    i0[4].makeNop();
+-    i0[5].makeNop();
+-    i0[6].makeNop();
+-    i0[7].makeNop();
+-    i0[8].makeNop();
+-    i0[9].setData(PPC_b | JOffImm26(callOffset).encode() | LinkB);
+-  } else {
+-    addLongJump(BufferOffset(stanzaStart), BufferOffset(calleeOffset));
+-    WriteLoad64Instructions(i0, SecondScratchReg, LabelBase::INVALID_OFFSET);
+-    i0[8].makeOp_mtctr(SecondScratchReg);
+-    i0[9].makeOp_bctr(LinkB);
+-  }
++  // JumpImmediateRange makes the wasm module generator insert far jumps where
++  // the callee would be out of reach.
++  uint32_t blOffset = callerOffset - sizeof(uint32_t);
++  Instruction* inst = (Instruction*)(m_buffer.getInst(BufferOffset(blOffset)));
++  intptr_t offset = intptr_t(calleeOffset) - intptr_t(blOffset);
++  MOZ_RELEASE_ASSERT(JOffImm26::IsInRange(offset));
++  MOZ_ASSERT(inst->encode() == NopInst ||
++             (inst->encode() & 0xFC000003) == (PPC_b | LinkB));
++  inst->setData(PPC_b | JOffImm26(offset).encode() | LinkB);
+ }
+ 
+ void MacroAssembler::patchFarJump(CodeOffset farJump, uint32_t targetOffset) {
+diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.h b/js/src/jit/ppc64/MacroAssembler-ppc64.h
+index 001306ad3b..a7260c8bd3 100644
+--- a/js/src/jit/ppc64/MacroAssembler-ppc64.h
++++ b/js/src/jit/ppc64/MacroAssembler-ppc64.h
+@@ -62,20 +62,15 @@ inline bool is_uintN(uint64_t x, unsigned n) {
+ //       (6 dynamic insns, RAS-thrashing — kept only because P8 has no
+ //       addpcis).
+ //
+-// kNoPoolPatchableBranchInsns (10): patchable far call / jump /
+-//   unconditional branch. Three alternative shapes, all fitting the
+-//   same budget:
+-//     - load64 stanza (8) + mtctr + bctr[l]  = 10  (bound call/jump)
+-//     - 9 NOPs + bl                          = 10  (short bound call)
+-//     - xs_trap_tagged(TAG) + chain + 8 NOPs = 10  (fwd-ref stanza)
++// kNoPoolPatchableBranchInsns (10): patchable far call / jump to an absolute
++//   address: load64 stanza (8) + mtctr + bctr[l].
+ //
+-// kNoPoolCondLongBranchInsnsP8Max (14): conditional long branch, POWER8
+-//   Overflow worst case. POWER8 has no mcrxrx so overflow/carry test is
+-//   mfxer+rlwinm+mtcrf (3 insns) on top of the base shape. Budget =
+-//   3 (XER inspection) + 1 (bc) + 8 (load64 stanza) + 2 (mtctr+bctr) = 14.
++// Branches and calls to labels don't need this: MaxCodeBytesPerBuffer keeps
++// labels within reach of b and bl. Keep it that way. NOPs after conditional
++// branches are executed whenever the branch isn't taken, which is the common
++// case for guards.
+ static constexpr size_t kNoPoolLoad64StanzaInsns = 8;
+ static constexpr size_t kNoPoolPatchableBranchInsns = 10;
+-static constexpr size_t kNoPoolCondLongBranchInsnsP8Max = 14;
+ 
+ static constexpr Register CallReg = r12;
+ 
+@@ -402,13 +397,13 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+     }
+     return bo;
+   }
+-  // Forward-reference stanza: trap-tagged marker + label chain word + NOPs,
+-  // kNoPoolPatchableBranchInsns slots in all. Resolved when the label binds.
+-  BufferOffset emitTaggedStanza(TrapTag tag, Label* label) {
+-    BufferOffset bo = xs_trap_tagged(tag);
++  // Follow the forward reference at |bo| with a link to the previous use of
++  // |label|, and make it the latest use. bind() replaces both instructions.
++  void emitLabelLink(BufferOffset bo, Label* label) {
+     writeInst(label->used() ? label->offset() : LabelBase::INVALID_OFFSET);
+-    emitNopStanza(kNoPoolPatchableBranchInsns - 2);
+-    return bo;
++    if (!oom()) {
++      label->use(bo.getOffset());
++    }
+   }
+   // Emit an 8-instruction NOP stanza for a patchable 64-bit load.
+   // Pool flushes are inhibited during emission to prevent pool data
+@@ -809,36 +804,24 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+ 
+   // Returns the offset of the first instruction of the jump. It is sampled
+   // after enterNoPool(), which may dump a pending constant pool first.
++  //
++  // MaxCodeBytesPerBuffer keeps every label within reach of a b instruction.
+   BufferOffset jump(Label* label) {
++    // Open the no-pool window BEFORE computing the displacement. The
++    // enterNoPool() call itself can trigger a pool flush, which advances
++    // currentOffset(). Computing the displacement against the pre-flush
++    // offset and then emitting the b at the post-flush offset would land
++    // the branch (poolSize) bytes past the intended target.
++    m_buffer.enterNoPool(2);
++    BufferOffset bo;
+     if (label->bound()) {
+-      // Open the no-pool window BEFORE computing the displacement. The
+-      // enterNoPool() call itself can trigger a pool flush, which advances
+-      // currentOffset(). Computing the displacement against the pre-flush
+-      // offset and then emitting the b at the post-flush offset would land
+-      // the branch (poolSize) bytes past the intended target.
+-      m_buffer.enterNoPool(1);
+-      int32_t offset = label->offset() - currentOffset();
+-      if (JOffImm26::IsInRange(offset)) {
+-        BufferOffset bo = as_b(offset);
+-        m_buffer.leaveNoPool();
+-        return bo;
+-      }
+-      m_buffer.leaveNoPool();
+-      // Long jump to bound label.
+-      BufferOffset bo =
+-          emitLoad64Stanza(SecondScratchReg, LabelBase::INVALID_OFFSET);
+-      xs_mtctr(SecondScratchReg);
+-      as_bctr();
+-      addLongJump(bo, BufferOffset(label->offset()));
+-      return bo;
++      bo = as_b(label->offset() - currentOffset());
++    } else {
++      // Resolved when the label binds.
++      bo = as_b(0);
++      emitLabelLink(bo, label);
+     }
+-    // Unbound label: emit trap-tagged stanza (10 slots).
+-    m_buffer.enterNoPool(kNoPoolPatchableBranchInsns);
+-    BufferOffset bo = emitTaggedStanza(BTag, label);
+     m_buffer.leaveNoPool();
+-    if (!oom()) {
+-      label->use(bo.getOffset());
+-    }
+     return bo;
+   }
+   void jump(Register reg) {
+@@ -872,14 +855,14 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+         return;
+       }
+     }
++    // Open the no-pool window BEFORE computing the displacement. Same
++    // hazard as jump(): enterNoPool may itself flush a pending pool,
++    // advancing currentOffset(); the bc must emit with a displacement
++    // computed against the post-flush offset. Budget covers max 6
++    // instructions: POWER8 Overflow XER ops (3) + cror (1) + bc (1) + b or
++    // label link (1).
++    m_buffer.enterNoPool(6);
+     if (label->bound()) {
+-      // Open the no-pool window BEFORE computing the displacement. Same
+-      // hazard as jump(): enterNoPool may itself flush a pending pool,
+-      // advancing currentOffset(); the bc must emit with a displacement
+-      // computed against the post-flush offset. Budget covers max 5
+-      // instructions: POWER8 Overflow XER ops (3) + cror (1) + bc (1) for
+-      // the worst-case DoubleCondition+Overflow short path.
+-      m_buffer.enterNoPool(5);
+       // For DoubleCondition, as_bc emits cror/crandc before the bc
+       // instruction, advancing currentOffset() by 4. Account for this
+       // in the offset calculation.
+@@ -890,33 +873,19 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+       int32_t offset = label->offset() - currentOffset() + crAdjust;
+       if (BOffImm16::IsInRange(offset)) {
+         as_bc((int16_t)offset, cond);
+-        m_buffer.leaveNoPool();
+-        return;
++      } else {
++        // Skip a long branch if the condition is false.
++        as_bc((int16_t)(2 * sizeof(uint32_t)), InvertCondition(cond));
++        as_b(label->offset() - currentOffset());
+       }
+       m_buffer.leaveNoPool();
+-      // Long conditional branch for bound label.
+-      // XER ops(0-3) + cror(0-1) + bc(1) + stanza(8) + mtctr(1) + bctr(1).
+-      // P8 Overflow: mfxer+rlwinm+mtcrf+bc+stanza+mtctr+bctr = 14 max.
+-      m_buffer.enterNoPool(kNoPoolCondLongBranchInsnsP8Max);
+-      as_bc((int16_t)44, InvertCondition(cond));
+-      BufferOffset boLoad =
+-          emitLoad64Stanza(SecondScratchReg, LabelBase::INVALID_OFFSET);
+-      xs_mtctr(SecondScratchReg);
+-      as_bctr();
+-      m_buffer.leaveNoPool();
+-      addLongJump(boLoad, BufferOffset(label->offset()));
+       return;
+     }
+-    // Forward reference: emit BCTag stanza.
+-    // XER ops(0-3) + cror(0-1) + bc(1) + trap_tagged(1) + chain(1) + 8 NOPs.
+-    // P8 Overflow: mfxer+rlwinm+mtcrf+bc+trap+chain+8NOPs = 14 max.
+-    m_buffer.enterNoPool(kNoPoolCondLongBranchInsnsP8Max);
+-    as_bc((int16_t)44, InvertCondition(cond));
+-    BufferOffset bo = emitTaggedStanza(BCTag, label);
++    // Forward reference: bc + label link. When the label binds, the link
++    // becomes a nop, or a long branch if the label is out of reach for bc.
++    BufferOffset bo = as_bc((int16_t)0, cond);
++    emitLabelLink(bo, label);
+     m_buffer.leaveNoPool();
+-    if (!oom()) {
+-      label->use(bo.getOffset());
+-    }
+   }
+ 
+   // Set dest = 1 if CR0 satisfies cond, else dest = 0.
+-- 
+2.51.2
+

@@ -1,0 +1,49 @@
+From eda31803c23f162664fff0f7f18d4df23105445d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Fri, 25 Dec 2026 05:27:40 -0600
+Subject: [PATCH] Copy canvas snapshots, because the buffer can be
+ freed before them
+
+BorrowSnapshot() of the buffer textures returned a surface that pointed into
+the buffer of the texture. The caller may keep the snapshot longer than the
+texture.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/layers/BufferTexture.cpp | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/gfx/layers/BufferTexture.cpp b/gfx/layers/BufferTexture.cpp
+index d526cace4a..266c381fad 100644
+--- a/gfx/layers/BufferTexture.cpp
++++ b/gfx/layers/BufferTexture.cpp
+@@ -9,6 +9,7 @@
+ #include "libyuv.h"
+ #include "mozilla/fallible.h"
+ #include "mozilla/gfx/2D.h"
++#include "mozilla/gfx/DataSurfaceHelpers.h"
+ #include "mozilla/gfx/Logging.h"
+ #include "mozilla/gfx/Swizzle.h"
+ #include "mozilla/layers/CompositableForwarder.h"
+@@ -365,10 +366,14 @@ already_AddRefed<gfx::SourceSurface> BufferTextureData::BorrowSnapshot() {
+   if (stride.isNothing()) {
+     return nullptr;
+   }
+-  RefPtr<gfx::DataSourceSurface> dataSurface =
+-      gfx::Factory::CreateWrappingDataSourceSurface(
+-          GetBuffer(), stride.value(), rgb.size(), rgb.format());
+-  RefPtr<gfx::SourceSurface> surface = dataSurface;
++  const uint8_t* buffer = GetBuffer();
++  if (!buffer) {
++    return nullptr;
++  }
++  // The snapshot can be used after this texture is gone, so it needs its own
++  // copy of the data.
++  RefPtr<gfx::SourceSurface> surface = gfx::CreateDataSourceSurfaceFromData(
++      rgb.size(), rgb.format(), buffer, stride.value());
+   return surface.forget();
+ }
+ #endif
+-- 
+2.51.2
+

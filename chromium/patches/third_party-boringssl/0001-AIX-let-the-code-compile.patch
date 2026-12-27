@@ -1,0 +1,27 @@
+From a0181581a7ea82baf00411ccc24d936bf7144545 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:20:19 -0600
+Subject: [PATCH] AIX: let the code compile
+
+Not usable yet: BoringSSL assumes a little-endian machine. Port it and pass crypto_test first.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/include/openssl/target.h | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/include/openssl/target.h b/src/include/openssl/target.h
+index 8d4763d..69997d0 100644
+--- a/src/include/openssl/target.h
++++ b/src/include/openssl/target.h
+@@ -52,6 +52,10 @@
+ #define OPENSSL_32_BIT
+ #elif defined(__asmjs__)
+ #define OPENSSL_32_BIT
++#elif defined(_AIX) && defined(__PPC64__)
++// Big-endian: this lets the code compile. The results are wrong until the
++// little-endian assumptions are fixed. Run crypto_test before any use.
++#define OPENSSL_64_BIT
+ #elif defined(__myriad2__)
+ #define OPENSSL_32_BIT
+ #else

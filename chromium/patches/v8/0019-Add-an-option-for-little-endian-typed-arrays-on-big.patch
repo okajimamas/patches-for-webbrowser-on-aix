@@ -1,0 +1,1202 @@
+From 6e24ea2cc383f862717cfcc86c60fa4b14c15ec2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 12:31:57 -0600
+Subject: [PATCH] Add an option for little-endian typed arrays on big-endian
+ targets
+
+Many programs on the web read typed arrays of different element sizes over the
+same buffer and expect little endian. With v8_little_endian_typed_arrays the
+elements are stored that way: in the runtime, the builtins, the inline caches,
+Maglev, Turboshaft and Atomics. DataView keeps its explicit byte order, and the
+memory of WebAssembly is little endian already. The option is off by default;
+embedders that turn it on have to convert typed array contents they use.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                                      |   6 +
+ gni/v8.gni                                    |   5 +
+ src/builtins/builtins-iterator-inl.h          |   4 +-
+ .../builtins-sharedarraybuffer-gen.cc         |  41 ++---
+ src/codegen/code-stub-assembler.cc            | 144 ++++++++++++++++--
+ src/codegen/code-stub-assembler.h             |  12 ++
+ src/compiler/code-assembler.h                 |   2 +
+ .../turboshaft/machine-lowering-reducer-inl.h | 101 +++++++++++-
+ src/execution/futex-emulation.cc              |   7 +-
+ src/ic/accessor-assembler.cc                  |  14 +-
+ src/maglev/maglev-assembler.h                 |  10 ++
+ src/maglev/maglev-ir.cc                       |  24 +++
+ src/maglev/ppc/maglev-assembler-ppc-inl.h     |  61 ++++++++
+ src/objects/elements.cc                       |  32 ++--
+ src/objects/typed-array-byte-order.h          |  89 +++++++++++
+ src/runtime/runtime-atomics.cc                |  61 ++++++--
+ src/runtime/runtime-typedarray.cc             |   3 +
+ 17 files changed, 548 insertions(+), 68 deletions(-)
+ create mode 100644 src/objects/typed-array-byte-order.h
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 01ed454..70e910c 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -991,6 +991,7 @@ external_v8_defines = [
+   "V8_ENABLE_CHECKS",
+   "V8_ENABLE_MEMORY_ACCOUNTING_CHECKS",
+   "V8_COMPRESS_POINTERS",
++  "V8_LITTLE_ENDIAN_TYPED_ARRAYS",
+   "V8_COMPRESS_POINTERS_IN_SHARED_CAGE",
+   "V8_31BIT_SMIS_ON_64BIT_ARCH",
+   "V8_COMPRESS_ZONES",
+@@ -1056,6 +1057,9 @@ if (v8_use_perfetto_json_export) {
+ if (v8_use_perfetto_sdk) {
+   enabled_external_v8_defines += [ "V8_USE_PERFETTO_SDK" ]
+ }
++if (v8_little_endian_typed_arrays) {
++  enabled_external_v8_defines += [ "V8_LITTLE_ENDIAN_TYPED_ARRAYS" ]
++}
+ if (v8_enable_map_packing) {
+   enabled_external_v8_defines += [ "V8_MAP_PACKING" ]
+ }
+@@ -3099,6 +3103,7 @@ generated_file("v8_generate_features_json") {
+     v8_enable_javascript_promise_hooks = v8_enable_javascript_promise_hooks
+     v8_enable_lite_mode = v8_enable_lite_mode
+     v8_enable_map_packing = v8_enable_map_packing
++    v8_little_endian_typed_arrays = v8_little_endian_typed_arrays
+     v8_enable_object_print = v8_enable_object_print
+     v8_enable_pointer_compression = v8_enable_pointer_compression
+     v8_enable_pointer_compression_shared_cage =
+@@ -4414,6 +4419,7 @@ v8_header_set("v8_internal_headers") {
+     "src/objects/trusted-pointer.h",
+     "src/objects/turbofan-types-inl.h",
+     "src/objects/turbofan-types.h",
++    "src/objects/typed-array-byte-order.h",
+     "src/objects/turboshaft-types-inl.h",
+     "src/objects/turboshaft-types.h",
+     "src/objects/type-hints.h",
+diff --git a/gni/v8.gni b/gni/v8.gni
+index e29a7c5..c14b18b 100644
+--- a/gni/v8.gni
++++ b/gni/v8.gni
+@@ -19,6 +19,11 @@ if (is_ios) {
+ }
+ 
+ declare_args() {
++  # Store the elements of typed arrays as little endian on big-endian targets.
++  # Embedders then have to do the same with the contents of typed arrays.
++  # Sets -DV8_LITTLE_ENDIAN_TYPED_ARRAYS.
++  v8_little_endian_typed_arrays = false
++
+   # Includes files needed for correctness fuzzing.
+   v8_correctness_fuzzer = false
+ 
+diff --git a/src/builtins/builtins-iterator-inl.h b/src/builtins/builtins-iterator-inl.h
+index a8632ba..04a2d66 100644
+--- a/src/builtins/builtins-iterator-inl.h
++++ b/src/builtins/builtins-iterator-inl.h
+@@ -16,6 +16,7 @@
+ #include "src/objects/js-objects-inl.h"
+ #include "src/objects/objects-inl.h"
+ #include "src/objects/ordered-hash-table-inl.h"
++#include "src/objects/typed-array-byte-order.h"
+ 
+ namespace v8 {
+ namespace internal {
+@@ -262,7 +263,8 @@ MaybeDirectHandle<Object> IterableForEach(Isolate* isolate,
+               isolate->factory()->NewStringFromAsciiChecked("iteration"))); \
+           return MaybeDirectHandle<Object>();                               \
+         }                                                                   \
+-        ctype val = static_cast<ctype*>(typed_array->DataPtr())[i];         \
++        ctype val = LoadTypedArrayElement(                                  \
++            static_cast<ctype*>(typed_array->DataPtr()) + i);               \
+         if constexpr (ElementsKind::TYPE##_ELEMENTS == FLOAT16_ELEMENTS) {  \
+           if (!double_visitor(fp16_ieee_to_fp32_value(val))) {              \
+             return MaybeDirectHandle<Object>();                             \
+diff --git a/src/builtins/builtins-sharedarraybuffer-gen.cc b/src/builtins/builtins-sharedarraybuffer-gen.cc
+index 8a47778..604cfc1 100644
+--- a/src/builtins/builtins-sharedarraybuffer-gen.cc
++++ b/src/builtins/builtins-sharedarraybuffer-gen.cc
+@@ -221,7 +221,7 @@ TNode<BigInt> SharedArrayBufferBuiltinsAssembler::BigIntFromSigned64(
+   TNode<IntPtrT> high = Projection<1>(signed64);
+   return BigIntFromInt32Pair(low, high);
+ #else
+-  return BigIntFromInt64(signed64);
++  return BigIntFromInt64(ReverseTypedArrayValue<IntPtrT>(signed64));
+ #endif
+ }
+ 
+@@ -232,7 +232,7 @@ TNode<BigInt> SharedArrayBufferBuiltinsAssembler::BigIntFromUnsigned64(
+   TNode<UintPtrT> high = Projection<1>(unsigned64);
+   return BigIntFromUint32Pair(low, high);
+ #else
+-  return BigIntFromUint64(unsigned64);
++  return BigIntFromUint64(ReverseTypedArrayValue<UintPtrT>(unsigned64));
+ #endif
+ }
+ 
+@@ -286,20 +286,20 @@ TF_BUILTIN(AtomicsLoad, SharedArrayBufferBuiltinsAssembler) {
+                                          backing_store, index_word)));
+ 
+   BIND(&i16);
+-  Return(SmiFromInt32(AtomicLoad<Int16T>(
+-      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 1))));
++  Return(SmiFromInt32(ReverseTypedArrayValue(AtomicLoad<Int16T>(
++      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 1)))));
+ 
+   BIND(&u16);
+-  Return(SmiFromInt32(AtomicLoad<Uint16T>(
+-      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 1))));
++  Return(SmiFromInt32(ReverseTypedArrayValue(AtomicLoad<Uint16T>(
++      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 1)))));
+ 
+   BIND(&i32);
+-  Return(ChangeInt32ToTagged(AtomicLoad<Int32T>(
+-      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 2))));
++  Return(ChangeInt32ToTagged(ReverseTypedArrayValue(AtomicLoad<Int32T>(
++      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 2)))));
+ 
+   BIND(&u32);
+-  Return(ChangeUint32ToTagged(AtomicLoad<Uint32T>(
+-      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 2))));
++  Return(ChangeUint32ToTagged(ReverseTypedArrayValue(AtomicLoad<Uint32T>(
++      AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 2)))));
+   BIND(&i64);
+   Return(BigIntFromSigned64(AtomicLoad64<AtomicInt64>(
+       AtomicMemoryOrder::kSeqCst, backing_store, WordShl(index_word, 3))));
+@@ -388,12 +388,14 @@ TF_BUILTIN(AtomicsStore, SharedArrayBufferBuiltinsAssembler) {
+ 
+   BIND(&u16);
+   AtomicStore(MachineRepresentation::kWord16, AtomicMemoryOrder::kSeqCst,
+-              backing_store, WordShl(index_word, 1), value_word32);
++              backing_store, WordShl(index_word, 1),
++              ReverseTypedArrayValue(UncheckedCast<Uint16T>(value_word32)));
+   Return(value_integer);
+ 
+   BIND(&u32);
+   AtomicStore(MachineRepresentation::kWord32, AtomicMemoryOrder::kSeqCst,
+-              backing_store, WordShl(index_word, 2), value_word32);
++              backing_store, WordShl(index_word, 2),
++              ReverseTypedArrayValue(UncheckedCast<Uint32T>(value_word32)));
+   Return(value_integer);
+ 
+   BIND(&u64);
+@@ -411,7 +413,8 @@ TF_BUILTIN(AtomicsStore, SharedArrayBufferBuiltinsAssembler) {
+   BigIntToRawBytes(value_bigint, &var_low, &var_high);
+   TNode<UintPtrT> high = Is64() ? TNode<UintPtrT>() : var_high.value();
+   AtomicStore64(AtomicMemoryOrder::kSeqCst, backing_store,
+-                WordShl(index_word, 3), var_low.value(), high);
++                WordShl(index_word, 3), ReverseTypedArrayValue(var_low.value()),
++                high);
+   Return(value_bigint);
+ 
+   // This shouldn't happen, we've already validated the type.
+@@ -458,7 +461,7 @@ TF_BUILTIN(AtomicsExchange, SharedArrayBufferBuiltinsAssembler) {
+   TNode<UintPtrT> index_word =
+       ValidateAtomicAccess(array, index_or_field_name, context);
+ 
+-#if V8_TARGET_ARCH_MIPS64
++#if V8_TARGET_ARCH_MIPS64 || defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
+   TNode<Number> index_number = ChangeUintPtrToTagged(index_word);
+   Return(CallRuntime(Runtime::kAtomicsExchange, context, array, index_number,
+                      value));
+@@ -558,7 +561,7 @@ TF_BUILTIN(AtomicsExchange, SharedArrayBufferBuiltinsAssembler) {
+   // This shouldn't happen, we've already validated the type.
+   BIND(&other);
+   Unreachable();
+-#endif  // V8_TARGET_ARCH_MIPS64
++#endif  // V8_TARGET_ARCH_MIPS64 || V8_LITTLE_ENDIAN_TYPED_ARRAYS
+ 
+   BIND(&validate_fail);
+   {
+@@ -598,7 +601,7 @@ TF_BUILTIN(AtomicsCompareExchange, SharedArrayBufferBuiltinsAssembler) {
+   TNode<UintPtrT> index_word =
+       ValidateAtomicAccess(array, index_or_field_name, context);
+ 
+-#if V8_TARGET_ARCH_MIPS64
++#if V8_TARGET_ARCH_MIPS64 || defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
+   TNode<Number> index_number = ChangeUintPtrToTagged(index_word);
+   Return(CallRuntime(Runtime::kAtomicsCompareExchange, context, array,
+                      index_number, old_value, new_value));
+@@ -717,7 +720,7 @@ TF_BUILTIN(AtomicsCompareExchange, SharedArrayBufferBuiltinsAssembler) {
+   // This shouldn't happen, we've already validated the type.
+   BIND(&other);
+   Unreachable();
+-#endif  // V8_TARGET_ARCH_MIPS64
++#endif  // V8_TARGET_ARCH_MIPS64 || V8_LITTLE_ENDIAN_TYPED_ARRAYS
+ 
+   BIND(&validate_failed);
+   {
+@@ -778,7 +781,7 @@ void SharedArrayBufferBuiltinsAssembler::AtomicBinopBuiltinCommon(
+   // 2. Let i be ? ValidateAtomicAccess(typedArray, index).
+   TNode<UintPtrT> index_word = ValidateAtomicAccess(array, index, context);
+ 
+-#if V8_TARGET_ARCH_MIPS64
++#if V8_TARGET_ARCH_MIPS64 || defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
+   TNode<Number> index_number = ChangeUintPtrToTagged(index_word);
+   Return(CallRuntime(runtime_function, context, array, index_number, value));
+ #else
+@@ -868,7 +871,7 @@ void SharedArrayBufferBuiltinsAssembler::AtomicBinopBuiltinCommon(
+   // // This shouldn't happen, we've already validated the type.
+   BIND(&other);
+   Unreachable();
+-#endif  // V8_TARGET_ARCH_MIPS64
++#endif  // V8_TARGET_ARCH_MIPS64 || V8_LITTLE_ENDIAN_TYPED_ARRAYS
+ 
+   BIND(&validate_failed);
+   if (access_mode == TypedArrayAccessMode::kWrite) {
+diff --git a/src/codegen/code-stub-assembler.cc b/src/codegen/code-stub-assembler.cc
+index 59dae5a..ee5ab37 100644
+--- a/src/codegen/code-stub-assembler.cc
++++ b/src/codegen/code-stub-assembler.cc
+@@ -41,6 +41,7 @@
+ #include "src/objects/property-descriptor-object.h"
+ #include "src/objects/tagged-field.h"
+ #include "src/objects/tagged-index.h"
++#include "src/objects/typed-array-byte-order.h"
+ #include "src/roots/roots.h"
+ #include "src/runtime/runtime.h"
+ #include "third_party/v8/codegen/fp16-inl.h"
+@@ -3311,6 +3312,113 @@ TNode<BigInt> CodeStubAssembler::BigIntFromUint64(TNode<UintPtrT> value) {
+   return var_result.value();
+ }
+ 
++namespace {
++MachineRepresentation ElementsKindToMachineRepresentation(ElementsKind kind);
++}  // namespace
++
++template <typename Type>
++TNode<Type> CodeStubAssembler::LoadTypedArrayValue(TNode<RawPtrT> data_pointer,
++                                                   TNode<IntPtrT> offset) {
++  if constexpr (!kReverseTypedArrayElements || std::is_same_v<Type, Uint8T> ||
++                std::is_same_v<Type, Int8T>) {
++    return Load<Type>(data_pointer, offset);
++  } else if constexpr (std::is_same_v<Type, Float32T>) {
++    return BitcastInt32ToFloat32(
++        Word32ReverseBytes(Load<Uint32T>(data_pointer, offset)));
++  } else if constexpr (std::is_same_v<Type, Float64T>) {
++    return BitcastInt64ToFloat64(UncheckedCast<Int64T>(
++        Word64ReverseBytes(Load<Uint64T>(data_pointer, offset))));
++  } else {
++    return ReverseTypedArrayValue(Load<Type>(data_pointer, offset));
++  }
++}
++
++template <typename Type>
++TNode<Type> CodeStubAssembler::ReverseTypedArrayValue(TNode<Type> value) {
++  static_assert(!std::is_same_v<Type, Float32T> &&
++                !std::is_same_v<Type, Float64T>);
++  if constexpr (!kReverseTypedArrayElements || std::is_same_v<Type, Uint8T> ||
++                std::is_same_v<Type, Int8T>) {
++    return value;
++  } else if constexpr (std::is_same_v<Type, Int16T>) {
++    return UncheckedCast<Type>(
++        Word32Sar(Signed(Word32ReverseBytes(value)), Int32Constant(16)));
++  } else if constexpr (std::is_same_v<Type, Uint16T> ||
++                       std::is_same_v<Type, Float16RawBitsT>) {
++    return UncheckedCast<Type>(
++        Word32Shr(Unsigned(Word32ReverseBytes(value)), Int32Constant(16)));
++  } else if constexpr (std::is_same_v<Type, Int32T> ||
++                       std::is_same_v<Type, Uint32T>) {
++    return UncheckedCast<Type>(Word32ReverseBytes(value));
++  } else {
++    return ReinterpretCast<Type>(
++        Word64ReverseBytes(ReinterpretCast<Word64T>(value)));
++  }
++}
++
++template <typename Type>
++void CodeStubAssembler::StoreTypedArrayValue(ElementsKind kind,
++                                             TNode<RawPtrT> data_pointer,
++                                             TNode<IntPtrT> offset,
++                                             TNode<Type> value) {
++  MachineRepresentation rep = ElementsKindToMachineRepresentation(kind);
++  if constexpr (kReverseTypedArrayElements) {
++    if constexpr (std::is_same_v<Type, Float32T>) {
++      StoreNoWriteBarrier(MachineRepresentation::kWord32, data_pointer, offset,
++                          Word32ReverseBytes(BitcastFloat32ToInt32(value)));
++      return;
++    } else if constexpr (std::is_same_v<Type, Float64T>) {
++      StoreNoWriteBarrier(MachineRepresentation::kWord64, data_pointer, offset,
++                          Word64ReverseBytes(BitcastFloat64ToInt64(value)));
++      return;
++    } else if constexpr (std::is_convertible_v<TNode<Type>, TNode<Word32T>>) {
++      switch (ElementsKindToByteSize(kind)) {
++        case 1:
++          break;
++        case 2:
++          StoreNoWriteBarrier(
++              MachineRepresentation::kWord16, data_pointer, offset,
++              ReverseTypedArrayValue(ReinterpretCast<Uint16T>(value)));
++          return;
++        case 4:
++          StoreNoWriteBarrier(rep, data_pointer, offset,
++                              Word32ReverseBytes(value));
++          return;
++        default:
++          UNREACHABLE();
++      }
++    }
++  }
++  StoreNoWriteBarrier(rep, data_pointer, offset, value);
++}
++
++template V8_EXPORT_PRIVATE TNode<Uint16T> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Int16T> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Uint32T> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Int32T> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Float16RawBitsT> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Float32T> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Float64T> CodeStubAssembler::LoadTypedArrayValue(
++    TNode<RawPtrT>, TNode<IntPtrT>);
++template V8_EXPORT_PRIVATE TNode<Uint16T> CodeStubAssembler::ReverseTypedArrayValue(
++    TNode<Uint16T>);
++template V8_EXPORT_PRIVATE TNode<Int16T> CodeStubAssembler::ReverseTypedArrayValue(
++    TNode<Int16T>);
++template V8_EXPORT_PRIVATE TNode<Uint32T> CodeStubAssembler::ReverseTypedArrayValue(
++    TNode<Uint32T>);
++template V8_EXPORT_PRIVATE TNode<Int32T> CodeStubAssembler::ReverseTypedArrayValue(
++    TNode<Int32T>);
++template V8_EXPORT_PRIVATE TNode<UintPtrT> CodeStubAssembler::ReverseTypedArrayValue(
++    TNode<UintPtrT>);
++template V8_EXPORT_PRIVATE TNode<IntPtrT> CodeStubAssembler::ReverseTypedArrayValue(
++    TNode<IntPtrT>);
++
+ TNode<Numeric> CodeStubAssembler::LoadFixedTypedArrayElementAsTagged(
+     TNode<RawPtrT> data_pointer, TNode<UintPtrT> index,
+     ElementsKind elements_kind) {
+@@ -3323,24 +3431,32 @@ TNode<Numeric> CodeStubAssembler::LoadFixedTypedArrayElementAsTagged(
+     case INT8_ELEMENTS:
+       return SmiFromInt32(Load<Int8T>(data_pointer, offset));
+     case UINT16_ELEMENTS:
+-      return SmiFromInt32(Load<Uint16T>(data_pointer, offset));
++      return SmiFromInt32(LoadTypedArrayValue<Uint16T>(data_pointer, offset));
+     case INT16_ELEMENTS:
+-      return SmiFromInt32(Load<Int16T>(data_pointer, offset));
++      return SmiFromInt32(LoadTypedArrayValue<Int16T>(data_pointer, offset));
+     case UINT32_ELEMENTS:
+-      return ChangeUint32ToTagged(Load<Uint32T>(data_pointer, offset));
++      return ChangeUint32ToTagged(LoadTypedArrayValue<Uint32T>(data_pointer, offset));
+     case INT32_ELEMENTS:
+-      return ChangeInt32ToTagged(Load<Int32T>(data_pointer, offset));
++      return ChangeInt32ToTagged(LoadTypedArrayValue<Int32T>(data_pointer, offset));
+     case FLOAT16_ELEMENTS:
+       return AllocateHeapNumberWithValue(
+-          ChangeFloat16ToFloat64(Load<Float16RawBitsT>(data_pointer, offset)));
++          ChangeFloat16ToFloat64(LoadTypedArrayValue<Float16RawBitsT>(data_pointer, offset)));
+     case FLOAT32_ELEMENTS:
+       return AllocateHeapNumberWithValue(
+-          ChangeFloat32ToFloat64(Load<Float32T>(data_pointer, offset)));
++          ChangeFloat32ToFloat64(LoadTypedArrayValue<Float32T>(data_pointer, offset)));
+     case FLOAT64_ELEMENTS:
+-      return AllocateHeapNumberWithValue(Load<Float64T>(data_pointer, offset));
++      return AllocateHeapNumberWithValue(LoadTypedArrayValue<Float64T>(data_pointer, offset));
+     case BIGINT64_ELEMENTS:
++      if (kReverseTypedArrayElements) {
++        return BigIntFromInt64(ReinterpretCast<IntPtrT>(
++            LoadTypedArrayValue<Int64T>(data_pointer, offset)));
++      }
+       return LoadFixedBigInt64ArrayElementAsTagged(data_pointer, offset);
+     case BIGUINT64_ELEMENTS:
++      if (kReverseTypedArrayElements) {
++        return BigIntFromUint64(ReinterpretCast<UintPtrT>(
++            LoadTypedArrayValue<Uint64T>(data_pointer, offset)));
++      }
+       return LoadFixedBigUint64ArrayElementAsTagged(data_pointer, offset);
+     default:
+       UNREACHABLE();
+@@ -13636,7 +13752,8 @@ void CodeStubAssembler::StoreElementTypedArrayBigInt(TNode<RawPtrT> elements,
+                           IntPtrAdd(offset, IntPtrConstant(kSystemPointerSize)),
+                           var_low.value());
+     } else {
+-      StoreNoWriteBarrier(rep, elements, offset, var_low.value());
++      StoreNoWriteBarrier(rep, elements, offset,
++                          ReverseTypedArrayValue(var_low.value()));
+     }
+ #else
+     StoreNoWriteBarrier(rep, elements, offset, var_low.value());
+@@ -13678,8 +13795,7 @@ void CodeStubAssembler::StoreElementTypedArrayWord32(TNode<RawPtrT> elements,
+   }
+   TNode<IntPtrT> offset = ElementOffsetFromIndex(index, kind, 0);
+   // TODO(cbruni): Add OOB check once typed.
+-  MachineRepresentation rep = ElementsKindToMachineRepresentation(kind);
+-  StoreNoWriteBarrier(rep, elements, offset, value);
++  StoreTypedArrayValue(kind, elements, offset, value);
+ }
+ 
+ template <>
+@@ -13720,8 +13836,12 @@ void CodeStubAssembler::StoreElementTypedArray(TNode<TArray> elements,
+   DCHECK(IsTypedArrayElementsKind(kind));
+   TNode<IntPtrT> offset = ElementOffsetFromIndex(index, kind, 0);
+   // TODO(cbruni): Add OOB check once typed.
+-  MachineRepresentation rep = ElementsKindToMachineRepresentation(kind);
+-  StoreNoWriteBarrier(rep, elements, offset, value);
++  if constexpr (std::is_same_v<TArray, RawPtrT>) {
++    StoreTypedArrayValue(kind, elements, offset, value);
++  } else {
++    MachineRepresentation rep = ElementsKindToMachineRepresentation(kind);
++    StoreNoWriteBarrier(rep, elements, offset, value);
++  }
+ }
+ 
+ template <typename TIndex>
+diff --git a/src/codegen/code-stub-assembler.h b/src/codegen/code-stub-assembler.h
+index 3d52ef5..2391a80 100644
+--- a/src/codegen/code-stub-assembler.h
++++ b/src/codegen/code-stub-assembler.h
+@@ -1687,6 +1687,18 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
+       TNode<RawPtrT> data_pointer, TNode<UintPtrT> index,
+       TNode<Int32T> elements_kind);
+   // Parts of the above, factored out for readability:
++  // Load and store the value of an element of a typed array, which may be in
++  // another byte order than that of the machine.
++  template <typename Type>
++  TNode<Type> LoadTypedArrayValue(TNode<RawPtrT> data_pointer,
++                                  TNode<IntPtrT> offset);
++  template <typename Type>
++  void StoreTypedArrayValue(ElementsKind kind, TNode<RawPtrT> data_pointer,
++                            TNode<IntPtrT> offset, TNode<Type> value);
++  // Changes an integer between the byte order of typed arrays and that of the
++  // machine.
++  template <typename Type>
++  TNode<Type> ReverseTypedArrayValue(TNode<Type> value);
+   TNode<BigInt> LoadFixedBigInt64ArrayElementAsTagged(
+       TNode<RawPtrT> data_pointer, TNode<IntPtrT> offset);
+   TNode<BigInt> LoadFixedBigUint64ArrayElementAsTagged(
+diff --git a/src/compiler/code-assembler.h b/src/compiler/code-assembler.h
+index 0a45428..cf9e137 100644
+--- a/src/compiler/code-assembler.h
++++ b/src/compiler/code-assembler.h
+@@ -363,6 +363,8 @@ TNode<Float64T> Float64Add(TNode<Float64T> a, TNode<Float64T> b);
+   V(Word64Ctz, Int64T, Word64T)                                 \
+   V(Word32Popcnt, Int32T, Word32T)                              \
+   V(Word64Popcnt, Int64T, Word64T)                              \
++  V(Word32ReverseBytes, Word32T, Word32T)                       \
++  V(Word64ReverseBytes, Word64T, Word64T)                       \
+   V(Word32BitwiseNot, Word32T, Word32T)                         \
+   V(WordNot, WordT, WordT)                                      \
+   V(Word64Not, Word64T, Word64T)                                \
+diff --git a/src/compiler/turboshaft/machine-lowering-reducer-inl.h b/src/compiler/turboshaft/machine-lowering-reducer-inl.h
+index f600cd8..cac963a 100644
+--- a/src/compiler/turboshaft/machine-lowering-reducer-inl.h
++++ b/src/compiler/turboshaft/machine-lowering-reducer-inl.h
+@@ -37,6 +37,7 @@
+ #include "src/objects/instance-type.h"
+ #include "src/objects/oddball.h"
+ #include "src/objects/string-inl.h"
++#include "src/objects/typed-array-byte-order.h"
+ #include "src/runtime/runtime.h"
+ #include "src/utils/utils.h"
+ 
+@@ -2905,14 +2906,101 @@ class MachineLoweringReducer : public Next {
+     }
+   }
+ 
++  static bool IsReversedTypedArrayElement(const ElementAccess& access) {
++    return kReverseTypedArrayElements &&
++           ElementSizeInBytes(access.machine_type.representation()) > 1;
++  }
++
++  // The reversed bytes are always loaded and stored as an integer.
++  V<Any> LoadReversedTypedArrayElement(V<WordPtr> data_ptr,
++                                       ElementAccess access,
++                                       V<WordPtr> index) {
++    const MachineType type = access.machine_type;
++    switch (ElementSizeInBytes(type.representation())) {
++      case 2: {
++        access.machine_type = MachineType::Uint16();
++        V<Word32> reversed = __ Word32ReverseBytes(V<Word32>::Cast(
++            __ LoadArrayBufferElement(data_ptr, access, index)));
++        return type.IsSigned() ? __ Word32ShiftRightArithmetic(reversed, 16)
++                               : __ Word32ShiftRightLogical(reversed, 16);
++      }
++      case 4: {
++        if (type == MachineType::Float32()) {
++          access.machine_type = MachineType::Uint32();
++        }
++        V<Word32> value = __ Word32ReverseBytes(V<Word32>::Cast(
++            __ LoadArrayBufferElement(data_ptr, access, index)));
++        if (type != MachineType::Float32()) return value;
++        return __ BitcastWord32ToFloat32(value);
++      }
++      case 8: {
++        if (type == MachineType::Float64()) {
++          access.machine_type = MachineType::Uint64();
++        }
++        V<Word64> value = __ Word64ReverseBytes(V<Word64>::Cast(
++            __ LoadArrayBufferElement(data_ptr, access, index)));
++        if (type != MachineType::Float64()) return value;
++        return __ BitcastWord64ToFloat64(value);
++      }
++      default:
++        UNREACHABLE();
++    }
++  }
++
++  void StoreReversedTypedArrayElement(V<WordPtr> data_ptr, ElementAccess access,
++                                      V<WordPtr> index, V<Any> value) {
++    const MachineType type = access.machine_type;
++    switch (ElementSizeInBytes(type.representation())) {
++      case 2: {
++        access.machine_type = MachineType::Uint16();
++        __ StoreArrayBufferElement(
++            data_ptr, access, index,
++            __ Word32ShiftRightLogical(
++                __ Word32ReverseBytes(V<Word32>::Cast(value)), 16));
++        return;
++      }
++      case 4: {
++        V<Word32> bits;
++        if (type == MachineType::Float32()) {
++          access.machine_type = MachineType::Uint32();
++          bits = __ BitcastFloat32ToWord32(V<Float32>::Cast(value));
++        } else {
++          bits = V<Word32>::Cast(value);
++        }
++        __ StoreArrayBufferElement(data_ptr, access, index,
++                                   __ Word32ReverseBytes(bits));
++        return;
++      }
++      case 8: {
++        V<Word64> bits;
++        if (type == MachineType::Float64()) {
++          access.machine_type = MachineType::Uint64();
++          bits = __ BitcastFloat64ToWord64(V<Float64>::Cast(value));
++        } else {
++          bits = V<Word64>::Cast(value);
++        }
++        __ StoreArrayBufferElement(data_ptr, access, index,
++                                   __ Word64ReverseBytes(bits));
++        return;
++      }
++      default:
++        UNREACHABLE();
++    }
++  }
++
+   V<Any> REDUCE(LoadTypedElement)(OpIndex buffer, V<Object> base,
+                                   V<WordPtr> external, V<WordPtr> index,
+                                   ExternalArrayType array_type) {
+     V<WordPtr> data_ptr = BuildTypedArrayDataPointer(base, external);
+ 
+     // Perform the actual typed element access.
+-    V<Any> result = __ LoadArrayBufferElement(
+-        data_ptr, AccessBuilder::ForTypedArrayElement(array_type, true), index);
++    ElementAccess access = AccessBuilder::ForTypedArrayElement(array_type, true);
++    V<Any> result;
++    if (IsReversedTypedArrayElement(access)) {
++      result = LoadReversedTypedArrayElement(data_ptr, access, index);
++    } else {
++      result = __ LoadArrayBufferElement(data_ptr, access, index);
++    }
+ 
+     // We need to keep the {buffer} alive so that the GC will not release the
+     // ArrayBuffer (if there's any) as long as we are still operating on it.
+@@ -2946,9 +3034,12 @@ class MachineLoweringReducer : public Next {
+     V<WordPtr> data_ptr = BuildTypedArrayDataPointer(base, external);
+ 
+     // Perform the actual typed element access.
+-    __ StoreArrayBufferElement(
+-        data_ptr, AccessBuilder::ForTypedArrayElement(array_type, true), index,
+-        value);
++    ElementAccess access = AccessBuilder::ForTypedArrayElement(array_type, true);
++    if (IsReversedTypedArrayElement(access)) {
++      StoreReversedTypedArrayElement(data_ptr, access, index, value);
++    } else {
++      __ StoreArrayBufferElement(data_ptr, access, index, value);
++    }
+ 
+     // We need to keep the {buffer} alive so that the GC will not release the
+     // ArrayBuffer (if there's any) as long as we are still operating on it.
+diff --git a/src/execution/futex-emulation.cc b/src/execution/futex-emulation.cc
+index 26074a2..afc84f8 100644
+--- a/src/execution/futex-emulation.cc
++++ b/src/execution/futex-emulation.cc
+@@ -18,6 +18,7 @@
+ #include "src/objects/js-array-buffer-inl.h"
+ #include "src/objects/js-promise-inl.h"
+ #include "src/objects/objects-inl.h"
++#include "src/objects/typed-array-byte-order.h"
+ #include "src/tasks/cancelable-task.h"
+ 
+ namespace v8::internal {
+@@ -387,7 +388,8 @@ Tagged<Object> FutexEmulation::WaitSync(Isolate* isolate, void* wait_location,
+     T loaded_value = p->load();
+ #if defined(V8_TARGET_BIG_ENDIAN)
+     // If loading a Wasm value, it needs to be reversed on Big Endian platforms.
+-    if (call_type == CallType::kIsWasm) {
++    // So does an element of a typed array that is stored as little endian.
++    if (call_type == CallType::kIsWasm || kReverseTypedArrayElements) {
+       DCHECK(sizeof(T) == kInt32Size || sizeof(T) == kInt64Size);
+       loaded_value = ByteReverse(loaded_value);
+     }
+@@ -527,7 +529,8 @@ Tagged<Object> FutexEmulation::WaitAsync(
+     T loaded_value = p->load();
+ #if defined(V8_TARGET_BIG_ENDIAN)
+     // If loading a Wasm value, it needs to be reversed on Big Endian platforms.
+-    if (call_type == CallType::kIsWasm) {
++    // So does an element of a typed array that is stored as little endian.
++    if (call_type == CallType::kIsWasm || kReverseTypedArrayElements) {
+       DCHECK(sizeof(T) == kInt32Size || sizeof(T) == kInt64Size);
+       loaded_value = ByteReverse(loaded_value);
+     }
+diff --git a/src/ic/accessor-assembler.cc b/src/ic/accessor-assembler.cc
+index 5521374..0b10613 100644
+--- a/src/ic/accessor-assembler.cc
++++ b/src/ic/accessor-assembler.cc
+@@ -2783,28 +2783,28 @@ void AccessorAssembler::EmitElementLoad(
+         {
+           Comment("UINT16_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(1));
+-          TNode<Int32T> element = Load<Uint16T>(data_ptr.value(), index);
++          TNode<Int32T> element = LoadTypedArrayValue<Uint16T>(data_ptr.value(), index);
+           exit_point->Return(SmiFromInt32(element));
+         }
+         BIND(&int16_elements);
+         {
+           Comment("INT16_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(1));
+-          TNode<Int32T> element = Load<Int16T>(data_ptr.value(), index);
++          TNode<Int32T> element = LoadTypedArrayValue<Int16T>(data_ptr.value(), index);
+           exit_point->Return(SmiFromInt32(element));
+         }
+         BIND(&uint32_elements);
+         {
+           Comment("UINT32_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(2));
+-          TNode<Uint32T> element = Load<Uint32T>(data_ptr.value(), index);
++          TNode<Uint32T> element = LoadTypedArrayValue<Uint32T>(data_ptr.value(), index);
+           exit_point->Return(ChangeUint32ToTagged(element));
+         }
+         BIND(&int32_elements);
+         {
+           Comment("INT32_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(2));
+-          TNode<Int32T> element = Load<Int32T>(data_ptr.value(), index);
++          TNode<Int32T> element = LoadTypedArrayValue<Int32T>(data_ptr.value(), index);
+           exit_point->Return(ChangeInt32ToTagged(element));
+         }
+         BIND(&float16_elements);
+@@ -2812,7 +2812,7 @@ void AccessorAssembler::EmitElementLoad(
+           Comment("FLOAT16_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(1));
+           TNode<Float16RawBitsT> raw_element =
+-              Load<Float16RawBitsT>(data_ptr.value(), index);
++              LoadTypedArrayValue<Float16RawBitsT>(data_ptr.value(), index);
+           *var_double_value = ChangeFloat16ToFloat64(raw_element);
+           Goto(rebox_double);
+         }
+@@ -2820,7 +2820,7 @@ void AccessorAssembler::EmitElementLoad(
+         {
+           Comment("FLOAT32_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(2));
+-          TNode<Float32T> element = Load<Float32T>(data_ptr.value(), index);
++          TNode<Float32T> element = LoadTypedArrayValue<Float32T>(data_ptr.value(), index);
+           *var_double_value = ChangeFloat32ToFloat64(element);
+           Goto(rebox_double);
+         }
+@@ -2828,7 +2828,7 @@ void AccessorAssembler::EmitElementLoad(
+         {
+           Comment("FLOAT64_ELEMENTS");
+           TNode<IntPtrT> index = WordShl(intptr_index, IntPtrConstant(3));
+-          TNode<Float64T> element = Load<Float64T>(data_ptr.value(), index);
++          TNode<Float64T> element = LoadTypedArrayValue<Float64T>(data_ptr.value(), index);
+           *var_double_value = element;
+           Goto(rebox_double);
+         }
+diff --git a/src/maglev/maglev-assembler.h b/src/maglev/maglev-assembler.h
+index f07d406..c862fba 100644
+--- a/src/maglev/maglev-assembler.h
++++ b/src/maglev/maglev-assembler.h
+@@ -283,6 +283,16 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
+ 
+   inline void BuildTypedArrayDataPointer(Register data_pointer,
+                                          Register object);
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++  // Load and store values of 2, 4 or 8 bytes in the other byte order.
++  inline void LoadReversedField(Register result, MemOperand operand, int size,
++                                bool is_signed);
++  inline void LoadReversedFloat(DoubleRegister result, MemOperand operand,
++                                int size, Register scratch);
++  inline void StoreReversedField(MemOperand operand, Register value, int size);
++  inline void StoreReversedFloat(MemOperand operand, DoubleRegister value,
++                                 int size);
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
+   inline MemOperand TypedArrayElementOperand(Register data_pointer,
+                                              Register index, int element_size);
+ 
+diff --git a/src/maglev/maglev-ir.cc b/src/maglev/maglev-ir.cc
+index badfb79..623c6ba 100644
+--- a/src/maglev/maglev-ir.cc
++++ b/src/maglev/maglev-ir.cc
+@@ -7355,6 +7355,19 @@ void GenerateTypedArrayLoadFromDataPointer(MaglevAssembler* masm,
+   int element_size = ElementsKindToByteSize(kind);
+   MemOperand operand =
+       __ TypedArrayElementOperand(data_pointer, index, element_size);
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++  if (element_size > 1) {
++    if constexpr (std::is_same_v<ResultReg, Register>) {
++      __ LoadReversedField(result_reg, operand, element_size,
++                           IsSignedIntTypedArrayElementsKind(kind));
++    } else {
++      DCHECK(kind == FLOAT32_ELEMENTS || kind == FLOAT64_ELEMENTS);
++      // The data pointer isn't needed after the load.
++      __ LoadReversedFloat(result_reg, operand, element_size, data_pointer);
++    }
++    return;
++  }
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
+   if constexpr (std::is_same_v<ResultReg, Register>) {
+     if (IsSignedIntTypedArrayElementsKind(kind)) {
+       __ LoadSignedField(result_reg, operand, element_size);
+@@ -7423,6 +7436,17 @@ void GenerateTypedArrayStoreToDataPointer(MaglevAssembler* masm,
+   int element_size = ElementsKindToByteSize(kind);
+   MemOperand operand =
+       __ TypedArrayElementOperand(data_pointer, index, element_size);
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++  if (element_size > 1) {
++    if constexpr (std::is_same_v<ValueReg, Register>) {
++      __ StoreReversedField(operand, value, element_size);
++    } else {
++      DCHECK(kind == FLOAT32_ELEMENTS || kind == FLOAT64_ELEMENTS);
++      __ StoreReversedFloat(operand, value, element_size);
++    }
++    return;
++  }
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
+   if constexpr (std::is_same_v<ValueReg, Register>) {
+     __ StoreField(operand, value, element_size);
+   } else {
+diff --git a/src/maglev/ppc/maglev-assembler-ppc-inl.h b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 3eafb52..9f38f60 100644
+--- a/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -342,6 +342,67 @@ inline MemOperand MaglevAssembler::TypedArrayElementOperand(
+   return MemOperand(data_pointer);
+ }
+ 
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++inline void MaglevAssembler::LoadReversedField(Register result,
++                                               MemOperand operand, int size,
++                                               bool is_signed) {
++  if (size == 2) {
++    if (is_signed) {
++      LoadS16LE(result, operand, r0);
++    } else {
++      LoadU16LE(result, operand, r0);
++    }
++  } else {
++    DCHECK_EQ(size, 4);
++    if (is_signed) {
++      LoadS32LE(result, operand, r0);
++    } else {
++      LoadU32LE(result, operand, r0);
++    }
++  }
++}
++
++inline void MaglevAssembler::LoadReversedFloat(DoubleRegister result,
++                                               MemOperand operand, int size,
++                                               Register scratch) {
++  if (size == 4) {
++    LoadU32LE(scratch, operand, r0);
++    MovIntToFloat(result, scratch, r0);
++  } else {
++    DCHECK_EQ(size, 8);
++    LoadU64LE(scratch, operand, r0);
++    MovInt64ToDouble(result, scratch);
++  }
++}
++
++inline void MaglevAssembler::StoreReversedField(MemOperand operand,
++                                                Register value, int size) {
++  if (size == 2) {
++    StoreU16LE(value, operand, r0);
++  } else {
++    DCHECK_EQ(size, 4);
++    StoreU32LE(value, operand, r0);
++  }
++}
++
++inline void MaglevAssembler::StoreReversedFloat(MemOperand operand,
++                                                DoubleRegister value,
++                                                int size) {
++  TemporaryRegisterScope temps(this);
++  Register scratch = temps.AcquireScratch();
++  if (size == 4) {
++    DoubleRegister double_scratch = temps.AcquireScratchDouble();
++    frsp(double_scratch, value);
++    MovFloatToInt(scratch, double_scratch, double_scratch);
++    StoreU32LE(scratch, operand, r0);
++  } else {
++    DCHECK_EQ(size, 8);
++    MovDoubleToInt64(scratch, value);
++    StoreU64LE(scratch, operand, r0);
++  }
++}
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
++
+ inline void MaglevAssembler::StoreDataViewElement(Register value,
+                                                   Register data_pointer,
+                                                   Register index,
+diff --git a/src/objects/elements.cc b/src/objects/elements.cc
+index 1ea26fb..317132c 100644
+--- a/src/objects/elements.cc
++++ b/src/objects/elements.cc
+@@ -27,6 +27,7 @@
+ #include "src/objects/objects.h"
+ #include "src/objects/slots-atomic-inl.h"
+ #include "src/objects/slots.h"
++#include "src/objects/typed-array-byte-order.h"
+ #include "src/utils/utils.h"
+ #include "third_party/fp16/src/include/fp16.h"
+ 
+@@ -3517,8 +3518,10 @@ class TypedElementsAccessor
+     SetImpl(entry_ptr, FromObject(value), is_shared);
+   }
+ 
+-  static void SetImpl(ElementType* data_ptr, ElementType value,
++  static void SetImpl(ElementType* data_ptr, ElementType element,
+                       IsSharedBuffer is_shared) {
++    using StoredType = TypedArrayStoredType<ElementType>;
++    const StoredType value = ToTypedArrayByteOrder(element);
+     // TODO(ishell, v8:8875): Independent of pointer compression, 8-byte size
+     // fields (external pointers, doubles and BigInt data) are not always 8-byte
+     // aligned. This is relying on undefined behaviour in C++, since {data_ptr}
+@@ -3533,10 +3536,10 @@ class TypedElementsAccessor
+     // required for JavaScript, but will avoid undefined behaviour in C++ and is
+     // unlikely to introduce noticeable overhead.
+     if (IsAligned(reinterpret_cast<uintptr_t>(data_ptr),
+-                  alignof(std::atomic<ElementType>))) {
++                  alignof(std::atomic<StoredType>))) {
+       // Use a single relaxed atomic store.
+-      static_assert(sizeof(std::atomic<ElementType>) == sizeof(ElementType));
+-      reinterpret_cast<std::atomic<ElementType>*>(data_ptr)->store(
++      static_assert(sizeof(std::atomic<StoredType>) == sizeof(ElementType));
++      reinterpret_cast<std::atomic<StoredType>*>(data_ptr)->store(
+           value, std::memory_order_relaxed);
+       return;
+     }
+@@ -3584,12 +3587,12 @@ class TypedElementsAccessor
+   }
+ 
+   static ElementType GetImpl(ElementType* data_ptr, IsSharedBuffer is_shared) {
++    using StoredType = TypedArrayStoredType<ElementType>;
+     // TODO(ishell, v8:8875): Independent of pointer compression, 8-byte size
+     // fields (external pointers, doubles and BigInt data) are not always
+     // 8-byte aligned.
+     if (!is_shared) {
+-      return base::ReadUnalignedValue<ElementType>(
+-          reinterpret_cast<Address>(data_ptr));
++      return LoadTypedArrayElement(data_ptr);
+     }
+ 
+     // The JavaScript memory model allows for racy reads and writes to a
+@@ -3597,14 +3600,15 @@ class TypedElementsAccessor
+     // required for JavaScript, but will avoid undefined behaviour in C++ and is
+     // unlikely to introduce noticeable overhead.
+     if (IsAligned(reinterpret_cast<uintptr_t>(data_ptr),
+-                  alignof(std::atomic<ElementType>))) {
++                  alignof(std::atomic<StoredType>))) {
+       // Use a single relaxed atomic load.
+-      static_assert(sizeof(std::atomic<ElementType>) == sizeof(ElementType));
++      static_assert(sizeof(std::atomic<StoredType>) == sizeof(ElementType));
+       // Note: acquire semantics are not needed here, but clang seems to merge
+       // this atomic load with the non-atomic load above if we use relaxed
+       // semantics. This will result in TSan failures.
+-      return reinterpret_cast<std::atomic<ElementType>*>(data_ptr)->load(
+-          std::memory_order_acquire);
++      return FromTypedArrayByteOrder<ElementType>(
++          reinterpret_cast<std::atomic<StoredType>*>(data_ptr)->load(
++              std::memory_order_acquire));
+     }
+ 
+     // Some static CHECKs (are optimized out if succeeding) to ensure that
+@@ -3627,10 +3631,10 @@ class TypedElementsAccessor
+           reinterpret_cast<std::atomic<uint32_t>*>(data_ptr)[word].load(
+               std::memory_order_relaxed);
+     }
+-    ElementType result;
++    StoredType result;
+     CHECK_EQ(sizeof(words), sizeof(result));
+     memcpy(&result, words, sizeof(result));
+-    return result;
++    return FromTypedArrayByteOrder<ElementType>(result);
+   }
+ 
+   static PropertyDetails GetDetailsImpl(Tagged<JSObject> holder,
+@@ -3784,6 +3788,10 @@ class TypedElementsAccessor
+       size_t num_bytes = static_cast<size_t>(reinterpret_cast<int8_t*>(last) -
+                                              reinterpret_cast<int8_t*>(first));
+       memset(first, static_cast<int8_t>(scalar), num_bytes);
++    } else if (kReverseTypedArrayElements && sizeof(ElementType) > 1) {
++      for (; first != last; ++first) {
++        AccessorClass::SetImpl(first, scalar, kUnshared);
++      }
+     } else if (COMPRESS_POINTERS_BOOL && alignof(ElementType) > kTaggedSize) {
+       // TODO(ishell, v8:8875): See UnalignedSlot<T> for details.
+       std::fill(UnalignedSlot<ElementType>(first),
+diff --git a/src/objects/typed-array-byte-order.h b/src/objects/typed-array-byte-order.h
+new file mode 100644
+index 0000000..d0d90fc
+--- /dev/null
++++ b/src/objects/typed-array-byte-order.h
+@@ -0,0 +1,89 @@
++// Copyright 2026 the V8 project authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef V8_OBJECTS_TYPED_ARRAY_BYTE_ORDER_H_
++#define V8_OBJECTS_TYPED_ARRAY_BYTE_ORDER_H_
++
++#include <type_traits>
++
++#include "src/base/bits.h"
++#include "src/base/macros.h"
++#include "src/base/memory.h"
++#include "src/common/globals.h"
++
++namespace v8::internal {
++
++// The elements of typed arrays are stored in the byte order of the machine.
++// With V8_LITTLE_ENDIAN_TYPED_ARRAYS, big-endian machines store them as little
++// endian, like the memory of WebAssembly: much of the web expects that.
++//
++// An element in the other byte order must not be handled as a floating point
++// value, so it has an unsigned integer type.
++#ifdef V8_LITTLE_ENDIAN_TYPED_ARRAYS
++#if !V8_TARGET_BIG_ENDIAN
++#error V8_LITTLE_ENDIAN_TYPED_ARRAYS is for big-endian targets
++#endif
++constexpr bool kReverseTypedArrayElements = true;
++template <typename T>
++using TypedArrayStoredType = std::conditional_t<
++    sizeof(T) == 1, T,
++    std::conditional_t<
++        sizeof(T) == 2, uint16_t,
++        std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>>>;
++#else
++constexpr bool kReverseTypedArrayElements = false;
++template <typename T>
++using TypedArrayStoredType = T;
++#endif  // V8_LITTLE_ENDIAN_TYPED_ARRAYS
++
++template <typename T>
++inline TypedArrayStoredType<T> ReverseTypedArrayElement(
++    TypedArrayStoredType<T> value) {
++  if constexpr (!kReverseTypedArrayElements || sizeof(T) == 1) {
++    return value;
++  } else if constexpr (sizeof(T) == 2) {
++    return base::bits::ByteReverse16(value);
++  } else if constexpr (sizeof(T) == 4) {
++    return base::bits::ByteReverse32(value);
++  } else {
++    static_assert(sizeof(T) == 8);
++    return base::bits::ByteReverse64(value);
++  }
++}
++
++template <typename T>
++inline TypedArrayStoredType<T> ToTypedArrayByteOrder(T value) {
++  return ReverseTypedArrayElement<T>(
++      base::bit_cast<TypedArrayStoredType<T>>(value));
++}
++
++template <typename T>
++inline T FromTypedArrayByteOrder(TypedArrayStoredType<T> stored) {
++  return base::bit_cast<T>(ReverseTypedArrayElement<T>(stored));
++}
++
++template <typename T>
++inline T LoadTypedArrayElement(const T* element) {
++  return FromTypedArrayByteOrder<T>(
++      base::ReadUnalignedValue<TypedArrayStoredType<T>>(
++          reinterpret_cast<Address>(element)));
++}
++
++// Changes the elements to the byte order of the machine, or back.
++template <typename T>
++inline void ReverseTypedArrayElements(T* elements, size_t length) {
++  if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
++    using Stored = TypedArrayStoredType<T>;
++    for (size_t i = 0; i < length; ++i) {
++      Address address = reinterpret_cast<Address>(elements + i);
++      base::WriteUnalignedValue<Stored>(
++          address, ReverseTypedArrayElement<T>(
++                       base::ReadUnalignedValue<Stored>(address)));
++    }
++  }
++}
++
++}  // namespace v8::internal
++
++#endif  // V8_OBJECTS_TYPED_ARRAY_BYTE_ORDER_H_
+diff --git a/src/runtime/runtime-atomics.cc b/src/runtime/runtime-atomics.cc
+index 8185e48..77bdb06 100644
+--- a/src/runtime/runtime-atomics.cc
++++ b/src/runtime/runtime-atomics.cc
+@@ -11,6 +11,7 @@
+ #include "src/objects/js-array-buffer-inl.h"
+ #include "src/objects/js-shared-array-inl.h"
+ #include "src/objects/js-struct-inl.h"
++#include "src/objects/typed-array-byte-order.h"
+ #include "src/runtime/runtime-utils.h"
+ 
+ // Implement Atomic accesses to ArrayBuffers and SharedArrayBuffers.
+@@ -288,11 +289,32 @@ inline Tagged<Object> ToObject(Isolate* isolate, uint64_t t) {
+   return *BigInt::FromUint64(isolate, t);
+ }
+ 
++template <typename T>
++inline TypedArrayStoredType<T>* StoredElement(void* buffer, size_t index) {
++  return static_cast<TypedArrayStoredType<T>*>(buffer) + index;
++}
++
++// Adds {value} to an element that isn't in the byte order of the machine.
++template <typename T>
++inline T AddReversedSeqCst(TypedArrayStoredType<T>* p, T value) {
++  using Stored = TypedArrayStoredType<T>;
++  Stored seen = LoadSeqCst(p);
++  while (true) {
++    Stored sum = static_cast<Stored>(ReverseTypedArrayElement<T>(seen) +
++                                     static_cast<Stored>(value));
++    Stored before =
++        CompareExchangeSeqCst(p, seen, ReverseTypedArrayElement<T>(sum));
++    if (before == seen) return FromTypedArrayByteOrder<T>(seen);
++    seen = before;
++  }
++}
++
+ template <typename T>
+ struct Load {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer,
+                                   size_t index) {
+-    T result = LoadSeqCst(static_cast<T*>(buffer) + index);
++    T result =
++        FromTypedArrayByteOrder<T>(LoadSeqCst(StoredElement<T>(buffer, index)));
+     return ToObject(isolate, result);
+   }
+ };
+@@ -302,7 +324,7 @@ struct Store {
+   static inline void Do(Isolate* isolate, void* buffer, size_t index,
+                         Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    StoreSeqCst(static_cast<T*>(buffer) + index, value);
++    StoreSeqCst(StoredElement<T>(buffer, index), ToTypedArrayByteOrder(value));
+   }
+ };
+ 
+@@ -311,7 +333,8 @@ struct Exchange {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer, size_t index,
+                                   Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    T result = ExchangeSeqCst(static_cast<T*>(buffer) + index, value);
++    T result = FromTypedArrayByteOrder<T>(
++        ExchangeSeqCst(StoredElement<T>(buffer, index), ToTypedArrayByteOrder(value)));
+     return ToObject(isolate, result);
+   }
+ };
+@@ -322,8 +345,9 @@ inline Tagged<Object> DoCompareExchange(Isolate* isolate, void* buffer,
+                                         Handle<Object> newobj) {
+   T oldval = FromObject<T>(oldobj);
+   T newval = FromObject<T>(newobj);
+-  T result =
+-      CompareExchangeSeqCst(static_cast<T*>(buffer) + index, oldval, newval);
++  T result = FromTypedArrayByteOrder<T>(CompareExchangeSeqCst(
++      StoredElement<T>(buffer, index), ToTypedArrayByteOrder(oldval),
++      ToTypedArrayByteOrder(newval)));
+   return ToObject(isolate, result);
+ }
+ 
+@@ -332,7 +356,14 @@ struct Add {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer, size_t index,
+                                   Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    T result = AddSeqCst(static_cast<T*>(buffer) + index, value);
++    T result;
++    if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
++      result = AddReversedSeqCst<T>(
++          StoredElement<T>(buffer, index),
++          value);
++    } else {
++      result = AddSeqCst(static_cast<T*>(buffer) + index, value);
++    }
+     return ToObject(isolate, result);
+   }
+ };
+@@ -342,7 +373,14 @@ struct Sub {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer, size_t index,
+                                   Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    T result = SubSeqCst(static_cast<T*>(buffer) + index, value);
++    T result;
++    if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
++      result = AddReversedSeqCst<T>(
++          StoredElement<T>(buffer, index),
++          static_cast<T>(-static_cast<TypedArrayStoredType<T>>(value)));
++    } else {
++      result = SubSeqCst(static_cast<T*>(buffer) + index, value);
++    }
+     return ToObject(isolate, result);
+   }
+ };
+@@ -352,7 +390,8 @@ struct And {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer, size_t index,
+                                   Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    T result = AndSeqCst(static_cast<T*>(buffer) + index, value);
++    T result = FromTypedArrayByteOrder<T>(
++        AndSeqCst(StoredElement<T>(buffer, index), ToTypedArrayByteOrder(value)));
+     return ToObject(isolate, result);
+   }
+ };
+@@ -362,7 +401,8 @@ struct Or {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer, size_t index,
+                                   Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    T result = OrSeqCst(static_cast<T*>(buffer) + index, value);
++    T result = FromTypedArrayByteOrder<T>(
++        OrSeqCst(StoredElement<T>(buffer, index), ToTypedArrayByteOrder(value)));
+     return ToObject(isolate, result);
+   }
+ };
+@@ -372,7 +412,8 @@ struct Xor {
+   static inline Tagged<Object> Do(Isolate* isolate, void* buffer, size_t index,
+                                   Handle<Object> obj) {
+     T value = FromObject<T>(obj);
+-    T result = XorSeqCst(static_cast<T*>(buffer) + index, value);
++    T result = FromTypedArrayByteOrder<T>(
++        XorSeqCst(StoredElement<T>(buffer, index), ToTypedArrayByteOrder(value)));
+     return ToObject(isolate, result);
+   }
+ };
+diff --git a/src/runtime/runtime-typedarray.cc b/src/runtime/runtime-typedarray.cc
+index 50f4b04..daf6cc6 100644
+--- a/src/runtime/runtime-typedarray.cc
++++ b/src/runtime/runtime-typedarray.cc
+@@ -9,6 +9,7 @@
+ #include "src/objects/elements.h"
+ #include "src/objects/js-array-buffer-inl.h"
+ #include "src/objects/objects-inl.h"
++#include "src/objects/typed-array-byte-order.h"
+ #include "src/runtime/runtime-utils.h"
+ #include "src/runtime/runtime.h"
+ #include "third_party/fp16/src/include/fp16.h"
+@@ -164,6 +165,7 @@ RUNTIME_FUNCTION(Runtime_TypedArraySortFast) {
+     ctype* data = copy_data ? reinterpret_cast<ctype*>(data_copy_ptr)        \
+                             : static_cast<ctype*>(array->DataPtr());         \
+     size_t length = byte_length / sizeof(ctype);                             \
++    ReverseTypedArrayElements(data, length);                                 \
+     if (kExternal##Type##Array == kExternalFloat64Array ||                   \
+         kExternal##Type##Array == kExternalFloat32Array) {                   \
+       if (COMPRESS_POINTERS_BOOL && alignof(ctype) > kTaggedSize) {          \
+@@ -185,6 +187,7 @@ RUNTIME_FUNCTION(Runtime_TypedArraySortFast) {
+         std::sort(data, data + length);                                      \
+       }                                                                      \
+     }                                                                        \
++    ReverseTypedArrayElements(data, length);                                 \
+     break;                                                                   \
+   }
+     TYPED_ARRAYS(TYPED_ARRAY_SORT)

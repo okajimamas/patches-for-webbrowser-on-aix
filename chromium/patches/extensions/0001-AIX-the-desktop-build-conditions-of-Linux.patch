@@ -1,0 +1,62 @@
+From 7d592f79208c40c7389c82c41e5768f9cd044668 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:16:21 -0600
+Subject: [PATCH] AIX: the desktop build conditions of Linux
+
+Made with aixify.py: is_linux becomes (is_linux || current_os == "aix"). GN accepts the chrome target now; it isn't compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/api/networking_private/BUILD.gn | 2 +-
+ browser/api/system_cpu/BUILD.gn         | 2 +-
+ shell/BUILD.gn                          | 4 ++--
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/browser/api/networking_private/BUILD.gn b/browser/api/networking_private/BUILD.gn
+index 599d298..27fb440 100644
+--- a/browser/api/networking_private/BUILD.gn
++++ b/browser/api/networking_private/BUILD.gn
+@@ -41,7 +41,7 @@ source_set("networking_private") {
+ 
+   public_deps = [ "//extensions/browser:browser_sources" ]
+ 
+-  if (is_linux && use_dbus) {
++  if ((is_linux || current_os == "aix") && use_dbus) {
+     sources = default_sources + [
+                 "network_config_dbus_constants_linux.cc",
+                 "network_config_dbus_constants_linux.h",
+diff --git a/browser/api/system_cpu/BUILD.gn b/browser/api/system_cpu/BUILD.gn
+index 76bc447..e81e9f6 100644
+--- a/browser/api/system_cpu/BUILD.gn
++++ b/browser/api/system_cpu/BUILD.gn
+@@ -36,7 +36,7 @@ source_set("system_cpu") {
+     sources += [ "cpu_info_provider_mac.cc" ]
+   }
+ 
+-  if (is_linux || is_chromeos || enable_desktop_android_extensions) {
++  if ((is_linux || current_os == "aix") || is_chromeos || enable_desktop_android_extensions) {
+     sources += [ "cpu_info_provider_linux.cc" ]
+   }
+ 
+diff --git a/shell/BUILD.gn b/shell/BUILD.gn
+index ab50447..f7e744e 100644
+--- a/shell/BUILD.gn
++++ b/shell/BUILD.gn
+@@ -12,7 +12,7 @@ import("//testing/test.gni")
+ import("//tools/grit/grit_rule.gni")
+ import("//tools/v8_context_snapshot/v8_context_snapshot.gni")
+ 
+-if (is_linux || is_chromeos) {
++if ((is_linux || current_os == "aix") || is_chromeos) {
+   import("//build/linux/extract_symbols.gni")
+ }
+ 
+@@ -209,7 +209,7 @@ source_set("app_shell_lib") {
+     }
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [
+       "browser/api/file_system/shell_file_system_delegate.cc",
+       "browser/api/file_system/shell_file_system_delegate.h",

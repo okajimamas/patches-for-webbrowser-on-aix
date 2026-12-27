@@ -1,0 +1,28 @@
+From 84916e8e1ad5582184808ff71766873348b7fd41 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:35:49 -0600
+Subject: [PATCH] Set the byte order from the compiler
+
+The generic configuration said little-endian.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ source/config/linux/generic/config/aom_config.h | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/source/config/linux/generic/config/aom_config.h b/source/config/linux/generic/config/aom_config.h
+index a3a005c..e45d2cb 100644
+--- a/source/config/linux/generic/config/aom_config.h
++++ b/source/config/linux/generic/config/aom_config.h
+@@ -22,7 +22,11 @@
+ #define CONFIG_AV1_ENCODER 1
+ #define CONFIG_AV1_HIGHBITDEPTH 0
+ #define CONFIG_AV1_TEMPORAL_DENOISING 1
++#if defined(__BIG_ENDIAN__)
++#define CONFIG_BIG_ENDIAN 1
++#else
+ #define CONFIG_BIG_ENDIAN 0
++#endif
+ #define CONFIG_BITRATE_ACCURACY 0
+ #define CONFIG_BITRATE_ACCURACY_BL 0
+ #define CONFIG_BITSTREAM_DEBUG 0

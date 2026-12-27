@@ -1,0 +1,51 @@
+From 9d79007d6b9e98121f80323aeb1070ac5cfc9a8f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] AIX: find the executable with getargs()
+
+CHROME_EXE_PATH overrides the result.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base_paths_posix.cc | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/base_paths_posix.cc b/base_paths_posix.cc
+index 284e538..d57fb6f 100644
+--- a/base_paths_posix.cc
++++ b/base_paths_posix.cc
+@@ -20,9 +20,11 @@
+ #include "base/files/file_util.h"
+ #include "base/logging.h"
+ #include "base/nix/xdg_util.h"
++#include "base/no_destructor.h"
+ #include "base/notreached.h"
+ #include "base/path_service.h"
+ #include "base/posix/sysctl.h"
++#include "base/process/process_handle.h"
+ #include "base/process/process_metrics.h"
+ #include "build/build_config.h"
+ 
+@@ -61,7 +63,21 @@ bool PathProviderPosix(int key, FilePath* result) {
+       }
+       *result = FilePath(bin_dir);
+       return true;
+-#elif BUILDFLAG(IS_OPENBSD) || BUILDFLAG(IS_AIX)
++#elif BUILDFLAG(IS_AIX)
++      // Remember the first answer. A relative path is only valid until the
++      // current directory changes.
++      static const NoDestructor<FilePath> exe_path([] {
++        const char* path = getenv("CHROME_EXE_PATH");
++        return path ? FilePath(path)
++                    : MakeAbsoluteFilePath(
++                          GetProcessExecutablePath(GetCurrentProcessHandle()));
++      }());
++      if (exe_path->empty()) {
++        return false;
++      }
++      *result = *exe_path;
++      return true;
++#elif BUILDFLAG(IS_OPENBSD)
+       // There is currently no way to get the executable path on OpenBSD
+       char* cpath;
+       if ((cpath = getenv("CHROME_EXE_PATH")) != NULL) {

@@ -1,0 +1,104 @@
+From 802adce14b4be90d1e3cb3114a8229c63e44eaa4 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 03:51:04 -0600
+Subject: [PATCH] AIX: build with clang 22
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                   |  6 ++++++
+ src/base/immediate-crash.h |  6 +++++-
+ src/base/memcopy.h         | 24 ++++++++++++------------
+ src/utils/memcopy.h        |  2 +-
+ 4 files changed, 24 insertions(+), 14 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 15de217..01ed454 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1630,6 +1630,8 @@ config("toolchain") {
+         # Work around AIX assembler popcntb bug.
+         "-mno-popcntb",
+       ]
++    } else if (current_os == "aix") {
++      cflags += [ "-mcpu=pwr8" ]
+     } else if (!v8_target_is_simulator) {
+       cflags += [ "-mcpu=pwr9" ]
+     }
+@@ -7460,6 +7462,10 @@ v8_source_set("v8_heap_base") {
+     sources += [ "src/heap/base/asm/arm64/push_registers_asm.cc" ]
+   } else if (current_cpu == "ppc64") {
+     sources += [ "src/heap/base/asm/ppc/push_registers_asm.cc" ]
++    if (current_os == "aix" && is_clang) {
++      # clang cannot parse the .csect directive in file-scope assembly.
++      cflags = [ "-fno-integrated-as" ]
++    }
+   } else if (current_os == "zos") {
+     sources += [ "src/heap/base/asm/zos/push_registers_asm.cc" ]
+   } else if (current_cpu == "s390x") {
+diff --git a/src/base/immediate-crash.h b/src/base/immediate-crash.h
+index 9c25a7d..9ec7a7d 100644
+--- a/src/base/immediate-crash.h
++++ b/src/base/immediate-crash.h
+@@ -79,7 +79,11 @@
+ 
+ // GDB software breakpoint instruction.
+ // Same as `bkpt` under the assembler.
+-#if V8_OS_AIX
++#if V8_OS_AIX && defined(__clang__)
++// clang parses inline assembly itself and does not know .vbyte. This is the
++// same instruction, 0x7D821008.
++#define TRAP_SEQUENCE1_() asm volatile("tw 12, 2, 2")
++#elif V8_OS_AIX
+ #define TRAP_SEQUENCE1_() asm volatile(".vbyte 4,0x7D821008");
+ #else
+ #define TRAP_SEQUENCE1_() asm volatile(".4byte 0x7D821008");
+diff --git a/src/base/memcopy.h b/src/base/memcopy.h
+index 7075d39..b1d8a36 100644
+--- a/src/base/memcopy.h
++++ b/src/base/memcopy.h
+@@ -181,20 +181,20 @@ V8_INLINE void MemMove(void* dest, const void* src, size_t size) {
+ }
+ 
+ #if V8_TARGET_BIG_ENDIAN
+-inline void MemCopyAndSwitchEndianness(void* dst, void* src,
++inline void MemCopyAndSwitchEndianness(void* dst, const void* src,
+                                        size_t num_elements,
+                                        size_t element_size) {
+-#define COPY_LOOP(type, reverse)                            \
+-  {                                                         \
+-    for (uint32_t i = 0; i < num_elements; i++) {           \
+-      type t;                                               \
+-      type* s = reinterpret_cast<type*>(src) + i;           \
+-      type* d = reinterpret_cast<type*>(dst) + i;           \
+-      memcpy(&t, reinterpret_cast<void*>(s), element_size); \
+-      t = reverse(t);                                       \
+-      memcpy(reinterpret_cast<void*>(d), &t, element_size); \
+-    }                                                       \
+-    return;                                                 \
++#define COPY_LOOP(type, reverse)                                  \
++  {                                                               \
++    for (uint32_t i = 0; i < num_elements; i++) {                 \
++      type t;                                                     \
++      const type* s = reinterpret_cast<const type*>(src) + i;     \
++      type* d = reinterpret_cast<type*>(dst) + i;                 \
++      memcpy(&t, reinterpret_cast<const void*>(s), element_size); \
++      t = reverse(t);                                             \
++      memcpy(reinterpret_cast<void*>(d), &t, element_size);       \
++    }                                                             \
++    return;                                                       \
+   }
+ 
+   switch (element_size) {
+diff --git a/src/utils/memcopy.h b/src/utils/memcopy.h
+index 787c1f1..2b4ed6f 100644
+--- a/src/utils/memcopy.h
++++ b/src/utils/memcopy.h
+@@ -32,7 +32,7 @@ inline void MemCopy(void* dest, const void* src, size_t size) {
+ }
+ 
+ #if V8_TARGET_BIG_ENDIAN
+-inline void MemCopyAndSwitchEndianness(void* dst, void* src,
++inline void MemCopyAndSwitchEndianness(void* dst, const void* src,
+                                        size_t num_elements,
+                                        size_t element_size) {
+   v8::base::MemCopyAndSwitchEndianness(dst, src, num_elements, element_size);

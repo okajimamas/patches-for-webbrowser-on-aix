@@ -1,0 +1,47 @@
+From d8dd97f32dff3173992a82f845d61b657a620753 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] AIX: leave out the sampling profiler and process titles
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ process/set_process_title.cc |  2 +-
+ profiler/module_cache_aix.cc | 16 ++++++++++++++++
+ 2 files changed, 17 insertions(+), 1 deletion(-)
+ create mode 100644 profiler/module_cache_aix.cc
+
+diff --git a/process/set_process_title.cc b/process/set_process_title.cc
+index aacd4a8..08f580b 100644
+--- a/process/set_process_title.cc
++++ b/process/set_process_title.cc
+@@ -44,7 +44,7 @@ namespace base {
+ 
+ // TODO(jrg): Find out if setproctitle or equivalent is available on Android.
+ #if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_SOLARIS) && \
+-    !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA)
++    !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_AIX)
+ 
+ void SetProcessTitleFromCommandLine(const char** main_argv) {
+   // Build a single string which consists of all the arguments separated
+diff --git a/profiler/module_cache_aix.cc b/profiler/module_cache_aix.cc
+new file mode 100644
+index 0000000..ed36815
+--- /dev/null
++++ b/profiler/module_cache_aix.cc
+@@ -0,0 +1,16 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/profiler/module_cache.h"
++
++namespace base {
++
++// The sampling profiler isn't supported on AIX.
++// static
++std::unique_ptr<const ModuleCache::Module> ModuleCache::CreateModuleForAddress(
++    uintptr_t address) {
++  return nullptr;
++}
++
++}  // namespace base

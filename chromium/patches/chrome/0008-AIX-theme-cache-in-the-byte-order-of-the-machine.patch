@@ -1,0 +1,27 @@
+From 25a34edd599bc568a2e4cddc4e1e880498241139 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:26 -0600
+Subject: [PATCH] AIX: theme cache in the byte order of the machine
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/themes/browser_theme_pack.cc | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/browser/themes/browser_theme_pack.cc b/browser/themes/browser_theme_pack.cc
+index 21e9c39cf..fb0887f49 100644
+--- a/browser/themes/browser_theme_pack.cc
++++ b/browser/themes/browser_theme_pack.cc
+@@ -1366,7 +1366,11 @@ void BrowserThemePack::InitHeader() {
+ 
+ // TODO(erg): Need to make this endian safe on other computers. Prerequisite
+ // is that ui::DataPack removes this same check.
+-#if defined(__BYTE_ORDER)
++#if BUILDFLAG(IS_AIX)
++  // The pack is a cache that the same machine writes and reads, so the structs
++  // in it are in the byte order of the machine. ui::DataPack swaps its own
++  // header and index.
++#elif defined(__BYTE_ORDER)
+   // Linux check
+   static_assert(__BYTE_ORDER == __LITTLE_ENDIAN,
+                 "datapack assumes little endian");

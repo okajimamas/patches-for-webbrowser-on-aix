@@ -1,0 +1,288 @@
+From d52274451837ddecf2839473221615d051ce4a9b Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 17:15:25 -0600
+Subject: [PATCH] Allocate the JS heap within 47 bits on AIX
+
+mmap ignores the requested address on AIX unless MAP_FIXED is passed, and
+otherwise returns addresses starting at 0x0a00000000000000. These do not fit
+in the 47 bits that a JS::Value has for pointers, so the shell crashed with
+"Could not allocate even after 1000 tries".
+
+Choose the addresses in Memory.cpp instead and pass MAP_FIXED, which by default
+fails if the range is in use. Refuse to start with XPG_SUS_ENV=ON, where
+MAP_FIXED replaces existing mappings. Hand out addresses contiguously rather
+than at random, because AIX uses a 256MiB segment for each scattered chunk.
+---
+ js/src/gc/Memory.cpp | 163 +++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 158 insertions(+), 5 deletions(-)
+
+diff --git a/js/src/gc/Memory.cpp b/js/src/gc/Memory.cpp
+index 05c858b87f..d4812ed3de 100644
+--- a/js/src/gc/Memory.cpp
++++ b/js/src/gc/Memory.cpp
+@@ -153,7 +153,7 @@ size_t SystemAddressBits() { return numAddressBits; }
+ size_t VirtualMemoryLimit() { return virtualMemoryLimit; }
+ 
+ bool UsingScattershotAllocator() {
+-#ifdef JS_64BIT
++#if defined(JS_64BIT) && !defined(XP_AIX)
+   return numAddressBits >= MinAddressBitsForRandomAlloc;
+ #else
+   return false;
+@@ -208,6 +208,43 @@ static void* MapAlignedPagesLastDitch(size_t length, size_t alignment,
+ static void* MapAlignedPagesRandom(size_t length, size_t alignment);
+ #endif
+ 
++#ifdef XP_AIX
++#  ifndef JS_64BIT
++#    error "The GC memory code only supports 64-bit AIX"
++#  endif
++
++/*
++ * On AIX, mmap ignores the requested address unless MAP_FIXED is passed, and
++ * otherwise returns addresses starting at 0x0a00000000000000. The JS engine
++ * needs pointers to fit in 47 bits, so we have to choose all addresses
++ * ourselves. By default MAP_FIXED fails if any part of the range is in use,
++ * which is what we need. (It only replaces existing mappings if the process was
++ * started with XPG_SUS_ENV=ON, see CheckMapFixedDoesNotReplace.)
++ *
++ * We don't use the scattershot allocator, because AIX manages address space in
++ * segments of 256MiB, and scattering chunks would use one segment for each of
++ * them. Instead we hand out addresses in increasing order from a random start,
++ * and reuse the most recently freed region if it is suitable.
++ */
++static const size_t AIXSegmentSize = size_t(256) * 1024 * 1024;
++
++/* The heap grows up from 0x110000000, so leave it plenty of space. */
++static const size_t AIXMinAddress = size_t(1) << 44;
++
++struct AIXAddressRange {
++  size_t start = 0;
++  size_t end = 0;
++  mozilla::Atomic<size_t, mozilla::Relaxed> next;
++  mozilla::Atomic<size_t, mozilla::Relaxed> lastFreed;
++};
++
++/* As with the scattershot allocator, huge allocations are kept separate. */
++static AIXAddressRange aixSmallRange;
++static AIXAddressRange aixHugeRange;
++
++static void* MapAlignedPagesAIX(size_t length, size_t alignment);
++#endif
++
+ void* TestMapAlignedPagesLastDitch(size_t length, size_t alignment) {
+   void* region = MapAlignedPagesLastDitch(length, alignment, StallAndRetry::No);
+   if (region) {
+@@ -252,6 +289,13 @@ static inline void* MapInternal(void* desired, size_t length) {
+   }
+ #else
+   int flags = MAP_PRIVATE | MAP_ANON;
++#  ifdef XP_AIX
++  // Without MAP_FIXED the desired address is ignored. This does not replace
++  // existing mappings, see CheckMapFixedDoesNotReplace.
++  if (desired) {
++    flags |= MAP_FIXED;
++  }
++#  endif
+   region = MozTaggedAnonymousMmap(desired, length, int(PageAccess::ReadWrite),
+                                   flags, -1, 0, "js-gc-heap");
+   if (region == MAP_FAILED) {
+@@ -346,7 +390,36 @@ static inline uint64_t GetNumberInRange(uint64_t minNum, uint64_t maxNum) {
+   return minNum + rndNum;
+ }
+ 
+-#  ifndef XP_WIN
++#  ifdef XP_AIX
++/*
++ * If the process was started with XPG_SUS_ENV=ON, MAP_FIXED silently replaces
++ * existing mappings, and we would overwrite memory that is in use.
++ */
++static void CheckMapFixedDoesNotReplace() {
++  void* region = MapMemory(pageSize);
++  if (!region) {
++    return;
++  }
++  void* again = MapMemoryAtFuzzy(region, pageSize);
++  UnmapInternal(region, pageSize);
++  MOZ_RELEASE_ASSERT(!again,
++                     "SpiderMonkey does not work with XPG_SUS_ENV=ON on AIX");
++}
++
++static void InitAIXAddressRanges() {
++  auto init = [](AIXAddressRange& range, size_t start, size_t end) {
++    range.start = start;
++    range.end = end;
++    // Start at a random segment in the first half of the range.
++    size_t segments = (end - start) / 2 / AIXSegmentSize;
++    range.next = start + AIXSegmentSize * GetNumberInRange(0, segments);
++  };
++  init(aixSmallRange, minValidAddress, hugeSplit + 1);
++  init(aixHugeRange, hugeSplit + 1, maxValidAddress + 1);
++}
++#  endif
++
++#  if !defined(XP_WIN) && !defined(XP_AIX)
+ static inline uint64_t FindAddressLimitInner(size_t highBit, size_t tries);
+ 
+ /*
+@@ -418,7 +491,7 @@ static inline uint64_t FindAddressLimitInner(size_t highBit, size_t tries) {
+   }
+   return highestSeen;
+ }
+-#  endif  // !defined(XP_WIN)
++#  endif  // !defined(XP_WIN) && !defined(XP_AIX)
+ 
+ #endif  // defined(JS_64BIT)
+ 
+@@ -443,12 +516,22 @@ void InitMemorySubsystem() {
+     minValidAddress = size_t(sysinfo.lpMinimumApplicationAddress);
+     maxValidAddress = size_t(sysinfo.lpMaximumApplicationAddress);
+     numAddressBits = mozilla::FloorLog2(maxValidAddress) + 1;
++#  elif defined(XP_AIX)
++    // Processes can use all 64 bits, but we restrict ourselves to 47.
++    numAddressBits = 47;
++    minValidAddress = AIXMinAddress;
++    maxValidAddress = (UINT64_C(1) << numAddressBits) - 1;
+ #  else
+     // No standard way to determine these, so fall back to FindAddressLimit().
+     numAddressBits = FindAddressLimit();
+     minValidAddress = allocGranularity;
+     maxValidAddress = (UINT64_C(1) << numAddressBits) - 1 - allocGranularity;
+ #  endif
++#  ifdef XP_AIX
++    hugeSplit = (UINT64_C(1) << (numAddressBits - 1)) - 1;
++    CheckMapFixedDoesNotReplace();
++    InitAIXAddressRanges();
++#  else
+     // Sanity check the address to ensure we don't use more than 47 bits.
+     uint64_t maxJSAddress = UINT64_C(0x00007fffffffffff) - allocGranularity;
+     if (maxValidAddress > maxJSAddress) {
+@@ -457,6 +540,7 @@ void InitMemorySubsystem() {
+     } else {
+       hugeSplit = (UINT64_C(1) << (numAddressBits - 1)) - 1 - allocGranularity;
+     }
++#  endif
+ #else  // !defined(JS_64BIT)
+     numAddressBits = 32;
+ #endif
+@@ -591,7 +675,18 @@ void* MapAlignedPages(size_t length, size_t alignment,
+   return region;
+ #else
+ 
+-#  ifdef JS_64BIT
++#  ifdef XP_AIX
++  // The generic code below relies on mmap returning usable addresses.
++  void* region = MapAlignedPagesAIX(length, alignment);
++  if (region) {
++    MOZ_RELEASE_ASSERT(!IsInvalidRegion(region, length));
++    MOZ_ASSERT(OffsetFromAligned(region, alignment) == 0);
++    RecordMemoryAlloc(length);
++  }
++  return region;
++#  else
++
++#    ifdef JS_64BIT
+   // Use the scattershot allocator if the address range is large enough.
+   if (UsingScattershotAllocator()) {
+     void* region = MapAlignedPagesRandom(length, alignment);
+@@ -602,7 +697,7 @@ void* MapAlignedPages(size_t length, size_t alignment,
+       return region;
+     }
+   }
+-#  endif
++#    endif
+ 
+   // Try to allocate the region.
+   void* region = MapMemory(length);
+@@ -656,9 +751,54 @@ void* MapAlignedPages(size_t length, size_t alignment,
+ 
+   RecordMemoryAlloc(length);
+   return region;
++#  endif  // !XP_AIX
+ #endif  // !__wasi__
+ }
+ 
++#ifdef XP_AIX
++static void* MapAlignedPagesAIX(size_t length, size_t alignment) {
++  AIXAddressRange& range =
++      length < HugeAllocationSize ? aixSmallRange : aixHugeRange;
++  const size_t rangeSize = range.end - range.start;
++  if (length > rangeSize || alignment > rangeSize - length) {
++    return nullptr;
++  }
++
++  // Try to reuse the last region that was freed.
++  size_t freed = range.lastFreed.exchange(0);
++  if (freed && freed % alignment == 0 && length <= range.end - freed) {
++    if (void* region = MapMemoryAt(reinterpret_cast<void*>(freed), length)) {
++      return region;
++    }
++  }
++
++  for (size_t i = 1; i <= 1024; ++i) {
++    size_t current = range.next;
++    size_t desired = AlignBytes(current, alignment);
++    if (desired > range.end - length) {
++      // Start again from the beginning, skipping regions that are in use.
++      desired = AlignBytes(range.start, alignment);
++    }
++    if (!range.next.compareExchange(current, desired + length)) {
++      continue;
++    }
++    if (void* region = MapMemoryAt(reinterpret_cast<void*>(desired), length)) {
++      return region;
++    }
++    if (i % 16 == 0) {
++      // Check for OOM.
++      void* region = MapMemory(length);
++      if (!region) {
++        return nullptr;
++      }
++      UnmapInternal(region, length);
++    }
++  }
++
++  return nullptr;
++}
++#endif
++
+ #ifdef JS_64BIT
+ 
+ /*
+@@ -968,6 +1108,11 @@ void UnmapPages(void* region, size_t length) {
+ 
+   UnmapInternal(region, length);
+ 
++#ifdef XP_AIX
++  (length < HugeAllocationSize ? aixSmallRange : aixHugeRange).lastFreed =
++      uintptr_t(region);
++#endif
++
+ #ifndef __wasi__
+   RecordMemoryFree(length);
+ #endif
+@@ -1159,13 +1304,21 @@ void* AllocateMappedContent(int fd, size_t offset, size_t length,
+     return nullptr;
+   }
+ 
++#    ifdef XP_AIX
++  // On AIX, MAP_FIXED fails if the range is in use, so unmap it first. If
++  // another thread takes the range before we do, this just fails.
++  UnmapInternal(region, mappedLength);
++#    endif
++
+   // Calling mmap with MAP_FIXED will replace the previous mapping, allowing
+   // us to reuse the region we obtained without racing with other threads.
+   uint8_t* map =
+       static_cast<uint8_t*>(mmap(region, alignedLength, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_FIXED, fd, alignedOffset));
+   if (map == MAP_FAILED) {
++#    ifndef XP_AIX
+     UnmapInternal(region, mappedLength);
++#    endif
+     RecordMemoryFree(mappedLength);
+     return nullptr;
+   }
+-- 
+2.51.2
+

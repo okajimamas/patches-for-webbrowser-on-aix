@@ -1,0 +1,63 @@
+From 1699ed78f3800cc5c23905cb099004e11aa76c5e Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 17:50:05 -0600
+Subject: [PATCH] Build NSPR on AIX
+
+Export the AIX configuration header, declare the functions that _aix.h uses, and
+don't use dladdr() when the Firefox build defines HAVE_DLADDR as 0.
+
+Not verified yet when committed: this is part of the first full build.
+---
+ config/external/nspr/pr/moz.build | 1 +
+ nsprpub/pr/include/md/_aix.h      | 2 ++
+ nsprpub/pr/src/linking/prlink.c   | 2 +-
+ 3 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/config/external/nspr/pr/moz.build b/config/external/nspr/pr/moz.build
+index b363a39214..f2cd779632 100644
+--- a/config/external/nspr/pr/moz.build
++++ b/config/external/nspr/pr/moz.build
+@@ -264,6 +264,7 @@ EXPORTS.nspr += [
+ ]
+ 
+ EXPORTS.nspr.md += [
++    "/nsprpub/pr/include/md/_aix64.cfg",
+     "/nsprpub/pr/include/md/_darwin.cfg",
+     "/nsprpub/pr/include/md/_freebsd.cfg",
+     "/nsprpub/pr/include/md/_linux.cfg",
+diff --git a/nsprpub/pr/include/md/_aix.h b/nsprpub/pr/include/md/_aix.h
+index 6729796562..27f7c3745d 100644
+--- a/nsprpub/pr/include/md/_aix.h
++++ b/nsprpub/pr/include/md/_aix.h
+@@ -78,6 +78,7 @@ extern PRIntervalTime _MD_AixIntervalPerSec(void);
+ #define _MD_ATOMIC_ADD(ptr, val)   ((PRInt32)fetch_and_add((atomic_p)ptr, val) + val)
+ #define _MD_ATOMIC_DECREMENT(val)   ((PRInt32)fetch_and_add((atomic_p)val, -1) - 1)
+ #define _MD_ATOMIC_SET(val, newval) _AIX_AtomicSet(val, newval)
++extern PRInt32 _AIX_AtomicSet(PRInt32 *val, PRInt32 newval);
+ #endif /* AIX_HAVE_ATOMIC_OP_H */
+ 
+ #define USE_SETJMP
+@@ -204,6 +205,7 @@ struct _MDCPU {
+ #define _MD_IOQ_LOCK()
+ #define _MD_IOQ_UNLOCK()
+ 
++extern void _MD_EarlyInit(void);
+ #define _MD_EARLY_INIT              _MD_EarlyInit
+ #define _MD_FINAL_INIT          _PR_UnixInit
+ #define _MD_INIT_RUNNING_CPU(cpu)   _MD_unix_init_running_cpu(cpu)
+diff --git a/nsprpub/pr/src/linking/prlink.c b/nsprpub/pr/src/linking/prlink.c
+index 98ef78b956..07d6496e54 100644
+--- a/nsprpub/pr/src/linking/prlink.c
++++ b/nsprpub/pr/src/linking/prlink.c
+@@ -870,7 +870,7 @@ unlock:
+ 
+ PR_IMPLEMENT(char*)
+ PR_GetLibraryFilePathname(const char* name, PRFuncPtr addr) {
+-#if defined(USE_DLFCN) && defined(HAVE_DLADDR)
++#if defined(USE_DLFCN) && defined(HAVE_DLADDR) && HAVE_DLADDR
+   Dl_info dli;
+   char* result;
+ 
+-- 
+2.51.2
+

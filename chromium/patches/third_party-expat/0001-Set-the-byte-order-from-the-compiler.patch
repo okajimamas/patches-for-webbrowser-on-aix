@@ -1,0 +1,26 @@
+From 46241c2bd61423b19bb2628451d7f43d37ea761d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:42:41 -0600
+Subject: [PATCH] Set the byte order from the compiler
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/expat_config/expat_config.h | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/include/expat_config/expat_config.h b/include/expat_config/expat_config.h
+index 04f03f5..ac6c40d 100644
+--- a/include/expat_config/expat_config.h
++++ b/include/expat_config/expat_config.h
+@@ -8,7 +8,11 @@
+ /* #undef AC_APPLE_UNIVERSAL_BUILD */
+ 
+ /* 1234 = LILENDIAN, 4321 = BIGENDIAN */
++#if defined(__BIG_ENDIAN__)
++#define BYTEORDER 4321
++#else
+ #define BYTEORDER 1234
++#endif
+ 
+ /* Define to 1 if you have the `arc4random' function. */
+ /* #undef HAVE_ARC4RANDOM */

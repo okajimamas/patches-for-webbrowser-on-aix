@@ -1,0 +1,123 @@
+From 9e7f799370af2958e7697086bdce72f8e7d8e59d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:48:31 -0600
+Subject: [PATCH] AIX: UDP socket options
+
+There is no ip_mreqn: join and leave IPv4 groups with group_req, which takes the index of the interface. The interface for sending can't be chosen by index. The TOS byte of received IPv4 packets isn't available, so ECN marks are not read there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/network_interfaces_posix.cc |  1 +
+ socket/udp_socket_posix.cc       | 37 ++++++++++++++++++++++++++++++--
+ 2 files changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/base/network_interfaces_posix.cc b/base/network_interfaces_posix.cc
+index 0f330e9..09909fe 100644
+--- a/base/network_interfaces_posix.cc
++++ b/base/network_interfaces_posix.cc
+@@ -5,6 +5,7 @@
+ #include "net/base/network_interfaces_posix.h"
+ 
+ #include <netinet/in.h>
++#include <sys/socket.h>
+ #include <sys/types.h>
+ 
+ #include <memory>
+diff --git a/socket/udp_socket_posix.cc b/socket/udp_socket_posix.cc
+index 5fb76fa..1aa84a2 100644
+--- a/socket/udp_socket_posix.cc
++++ b/socket/udp_socket_posix.cc
+@@ -559,18 +559,24 @@ int UDPSocketPosix::SetRecvTos() {
+ #endif  // BUILDFLAG(IS_APPLE)
+   }
+ 
++#if BUILDFLAG(IS_AIX)
++  // AIX can't report the TOS byte of IPv4 packets. Callers give up the
++  // connection on an error, but it works without ECN too.
++  return OK;
++#else
+   int rv = setsockopt(socket_, IPPROTO_IP, IP_RECVTOS, &ecn, sizeof(ecn));
+   return rv == 0 ? OK : MapSystemError(errno);
++#endif
+ }
+ 
+ void UDPSocketPosix::SetMsgConfirm(bool confirm) {
+-#if !BUILDFLAG(IS_APPLE)
++#if !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
+   if (confirm) {
+     sendto_flags_ |= MSG_CONFIRM;
+   } else {
+     sendto_flags_ &= ~MSG_CONFIRM;
+   }
+-#endif  // !BUILDFLAG(IS_APPLE)
++#endif  // !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
+ }
+ 
+ int UDPSocketPosix::AllowAddressReuse() {
+@@ -906,6 +912,10 @@ int UDPSocketPosix::SetMulticastOptions() {
+   if (multicast_interface_ != 0) {
+     switch (addr_family_) {
+       case AF_INET: {
++#if BUILDFLAG(IS_AIX)
++        // AIX takes only the address of an interface here, not its index.
++        return ERR_NOT_IMPLEMENTED;
++#else
+         ip_mreqn mreq = {};
+         mreq.imr_ifindex = multicast_interface_;
+         mreq.imr_address.s_addr = htonl(INADDR_ANY);
+@@ -914,6 +924,7 @@ int UDPSocketPosix::SetMulticastOptions() {
+         if (rv)
+           return MapSystemError(errno);
+         break;
++#endif
+       }
+       case AF_INET6: {
+         uint32_t interface_index = multicast_interface_;
+@@ -972,12 +983,23 @@ int UDPSocketPosix::JoinGroup(const IPAddress& group_address) const {
+     case IPAddress::kIPv4AddressSize: {
+       if (addr_family_ != AF_INET)
+         return ERR_ADDRESS_INVALID;
++#if BUILDFLAG(IS_AIX)
++      // There is no ip_mreqn. This takes the index of the interface, too.
++      group_req mreq = {};
++      mreq.gr_interface = multicast_interface_;
++      auto* group = reinterpret_cast<sockaddr_in*>(&mreq.gr_group);
++      group->sin_len = sizeof(sockaddr_in);
++      group->sin_family = AF_INET;
++      group->sin_addr = ToInAddr(group_address);
++      int rv = setsockopt(socket_, IPPROTO_IP, MCAST_JOIN_GROUP, &mreq, sizeof(mreq));
++#else
+       ip_mreqn mreq = {};
+       mreq.imr_ifindex = multicast_interface_;
+       mreq.imr_address.s_addr = htonl(INADDR_ANY);
+       mreq.imr_multiaddr = ToInAddr(group_address);
+       int rv = setsockopt(socket_, IPPROTO_IP, IP_ADD_MEMBERSHIP,
+                           &mreq, sizeof(mreq));
++#endif
+       if (rv < 0)
+         return MapSystemError(errno);
+       return OK;
+@@ -1009,12 +1031,23 @@ int UDPSocketPosix::LeaveGroup(const IPAddress& group_address) const {
+     case IPAddress::kIPv4AddressSize: {
+       if (addr_family_ != AF_INET)
+         return ERR_ADDRESS_INVALID;
++#if BUILDFLAG(IS_AIX)
++      // There is no ip_mreqn. This takes the index of the interface, too.
++      group_req mreq = {};
++      mreq.gr_interface = multicast_interface_;
++      auto* group = reinterpret_cast<sockaddr_in*>(&mreq.gr_group);
++      group->sin_len = sizeof(sockaddr_in);
++      group->sin_family = AF_INET;
++      group->sin_addr = ToInAddr(group_address);
++      int rv = setsockopt(socket_, IPPROTO_IP, MCAST_LEAVE_GROUP, &mreq, sizeof(mreq));
++#else
+       ip_mreqn mreq = {};
+       mreq.imr_ifindex = multicast_interface_;
+       mreq.imr_address.s_addr = INADDR_ANY;
+       mreq.imr_multiaddr = ToInAddr(group_address);
+       int rv = setsockopt(socket_, IPPROTO_IP, IP_DROP_MEMBERSHIP,
+                           &mreq, sizeof(mreq));
++#endif
+       if (rv < 0)
+         return MapSystemError(errno);
+       return OK;

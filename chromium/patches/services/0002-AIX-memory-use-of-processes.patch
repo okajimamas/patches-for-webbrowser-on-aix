@@ -1,0 +1,71 @@
+From e848cbab00a9bae2d69e7fb3717902af622e4177 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:08:02 -0600
+Subject: [PATCH] AIX: memory use of processes
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../cpp/memory_instrumentation/BUILD.gn       |  4 ++
+ .../memory_instrumentation/os_metrics_aix.cc  | 38 +++++++++++++++++++
+ 2 files changed, 42 insertions(+)
+ create mode 100644 resource_coordinator/public/cpp/memory_instrumentation/os_metrics_aix.cc
+
+diff --git a/resource_coordinator/public/cpp/memory_instrumentation/BUILD.gn b/resource_coordinator/public/cpp/memory_instrumentation/BUILD.gn
+index c1a5250..a06b463 100644
+--- a/resource_coordinator/public/cpp/memory_instrumentation/BUILD.gn
++++ b/resource_coordinator/public/cpp/memory_instrumentation/BUILD.gn
+@@ -35,6 +35,10 @@ component("memory_instrumentation") {
+     sources += [ "os_metrics_fuchsia.cc" ]
+   }
+ 
++  if (current_os == "aix") {
++    sources += [ "os_metrics_aix.cc" ]
++  }
++
+   defines = [ "IS_RESOURCE_COORDINATOR_PUBLIC_MEMORY_INSTRUMENTATION_IMPL" ]
+ 
+   deps = []
+diff --git a/resource_coordinator/public/cpp/memory_instrumentation/os_metrics_aix.cc b/resource_coordinator/public/cpp/memory_instrumentation/os_metrics_aix.cc
+new file mode 100644
+index 0000000..a1c987c
+--- /dev/null
++++ b/resource_coordinator/public/cpp/memory_instrumentation/os_metrics_aix.cc
+@@ -0,0 +1,38 @@
++// Copyright 2017 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "services/resource_coordinator/public/cpp/memory_instrumentation/os_metrics.h"
++
++#include <vector>
++
++#include "base/notimplemented.h"
++#include "base/process/process.h"
++#include "base/process/process_handle.h"
++
++namespace memory_instrumentation {
++
++// static
++bool OSMetrics::FillOSMemoryDump(base::ProcessHandle handle,
++                                 const MemDumpFlagSet& flags,
++                                 mojom::RawOSMemDump* dump) {
++  auto info = GetMemoryInfo(handle);
++  if (!info.has_value()) {
++    return false;
++  }
++
++  dump->platform_private_footprint->rss_anon_bytes = info->rss_anon_bytes;
++  dump->platform_private_footprint->vm_swap_bytes = info->vm_swap_bytes;
++  dump->resident_set_kb =
++      base::saturated_cast<uint32_t>(info->resident_set_bytes / 1024);
++  return true;
++}
++
++// static
++std::vector<mojom::VmRegionPtr> OSMetrics::GetProcessMemoryMaps(
++    base::ProcessHandle) {
++  NOTIMPLEMENTED();
++  return std::vector<mojom::VmRegionPtr>();
++}
++
++}  // namespace memory_instrumentation

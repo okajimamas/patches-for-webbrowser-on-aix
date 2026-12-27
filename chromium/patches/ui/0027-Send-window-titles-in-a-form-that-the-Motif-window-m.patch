@@ -1,0 +1,69 @@
+From a63dc8942f653739861c0632044a1c3d31a03b85 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:50:28 -0600
+Subject: [PATCH] Send window titles in a form that the Motif window manager
+ shows
+
+mwm ignores WM_NAME of the type UTF8_STRING, so all title bars were empty. Use STRING for ASCII and COMPOUND_TEXT for the rest on AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ozone/platform/x11/x11_window.cc | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/ozone/platform/x11/x11_window.cc b/ozone/platform/x11/x11_window.cc
+index 3dfd327..cbed749 100644
+--- a/ozone/platform/x11/x11_window.cc
++++ b/ozone/platform/x11/x11_window.cc
+@@ -12,6 +12,7 @@
+ #include "base/notimplemented.h"
+ #include "base/notreached.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "net/base/network_interfaces.h"
+@@ -62,6 +63,22 @@
+ namespace ui {
+ namespace {
+ 
++#if BUILDFLAG(IS_AIX)
++// Returns `utf8` as an extended segment of the X11 encoding COMPOUND_TEXT, in
++// the form that Xlib on AIX writes and reads itself.
++std::string ToCompoundText(const std::string& utf8) {
++  static constexpr char kCharset[] = "UTF-8\x02";
++  // The length has 14 bits.
++  std::string text;
++  base::TruncateUTF8ToByteSize(utf8, 0x3f00, &text);
++  const size_t length = strlen(kCharset) + text.size();
++  std::string result = "\x1b%/0";
++  result += static_cast<char>(0x80 | (length >> 7));
++  result += static_cast<char>(0x80 | (length & 0x7f));
++  return result + kCharset + text;
++}
++#endif
++
+ using mojom::DragOperation;
+ 
+ // Opacity for drag widget windows.
+@@ -624,8 +641,20 @@ void X11Window::SetTitle(const std::u16string& title) {
+   std::string utf8str = base::UTF16ToUTF8(title);
+   connection_->SetStringProperty(xwindow_, x11::GetAtom("_NET_WM_NAME"),
+                                  x11::GetAtom("UTF8_STRING"), utf8str);
++#if BUILDFLAG(IS_AIX)
++  // The Motif window manager ignores titles of the type UTF8_STRING.
++  if (base::IsStringASCII(utf8str)) {
++    connection_->SetStringProperty(xwindow_, x11::Atom::WM_NAME,
++                                   x11::Atom::STRING, utf8str);
++  } else {
++    connection_->SetStringProperty(xwindow_, x11::Atom::WM_NAME,
++                                   x11::GetAtom("COMPOUND_TEXT"),
++                                   ToCompoundText(utf8str));
++  }
++#else
+   connection_->SetStringProperty(xwindow_, x11::Atom::WM_NAME,
+                                  x11::GetAtom("UTF8_STRING"), utf8str);
++#endif
+ }
+ 
+ void X11Window::SetCapture() {

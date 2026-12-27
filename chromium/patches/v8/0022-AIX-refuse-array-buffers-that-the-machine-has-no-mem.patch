@@ -1,0 +1,151 @@
+From 11093298449d070a8ab92a5f59d44075713b2e77 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 16:19:38 -0600
+Subject: [PATCH] AIX: refuse array buffers that the machine has no memory for
+
+malloc() accepts any size on AIX and calloc() then fills the memory until the system ends processes. Reserved address space costs kernel memory too, so all buffers of a process may reserve 2 TB together. Larger requests give a RangeError.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/objects/backing-store.cc | 59 +++++++++++++++++++++++++++++++++---
+ 1 file changed, 55 insertions(+), 4 deletions(-)
+
+diff --git a/src/objects/backing-store.cc b/src/objects/backing-store.cc
+index 251ddd3..8271ba7 100644
+--- a/src/objects/backing-store.cc
++++ b/src/objects/backing-store.cc
+@@ -27,6 +27,10 @@
+     if (v8_flags.trace_backing_store) PrintF(__VA_ARGS__); \
+   } while (false)
+ 
++#if V8_OS_AIX
++#include <sys/vminfo.h>
++#endif
++
+ namespace v8::internal {
+ 
+ namespace {
+@@ -86,6 +90,43 @@ void RecordStatus(Isolate* isolate, AllocationStatus status) {
+       static_cast<int>(status));
+ }
+ 
++#if V8_OS_AIX
++// malloc() on AIX hands out address space without checking that memory exists
++// for it, and calloc() then fills it until the system runs out of paging space
++// and ends processes. So refuse large buffers that don't fit into the memory
++// that is available without paging, and leave half of that to others.
++bool MemoryIsAvailable(size_t byte_length) {
++  constexpr size_t kAlwaysAllowed = 16 * MB;
++  if (byte_length <= kAlwaysAllowed) return true;
++  struct vminfo info = {};
++  if (vmgetinfo(&info, VMINFO, sizeof(info)) != 0) return byte_length <= GB;
++  return byte_length <= info.memavailable / 2;
++}
++
++// Reserving address space isn't free on AIX: the kernel needs 8 to 15 MB of
++// memory for each TB, even if it is never used. mmap() doesn't refuse
++// petabytes, so limit what all buffers of a process reserve together.
++constexpr size_t kMaxReservedBytes = size_t{2048} * GB;
++std::atomic<size_t> reserved_bytes{0};
++
++bool AddReservation(size_t size) {
++  size_t old = reserved_bytes.load(std::memory_order_relaxed);
++  do {
++    if (size > kMaxReservedBytes || old > kMaxReservedBytes - size) return false;
++  } while (!reserved_bytes.compare_exchange_weak(old, old + size,
++                                                 std::memory_order_relaxed));
++  return true;
++}
++
++void RemoveReservation(size_t size) {
++  reserved_bytes.fetch_sub(size, std::memory_order_relaxed);
++}
++#else
++bool MemoryIsAvailable(size_t) { return true; }
++bool AddReservation(size_t) { return true; }
++void RemoveReservation(size_t) {}
++#endif  // V8_OS_AIX
++
+ }  // namespace
+ 
+ // The backing store for a Wasm shared memory remembers all the isolates
+@@ -158,11 +199,13 @@ BackingStore::~BackingStore() {
+       auto page_allocator = page_allocator_.lock();
+       FreePages(page_allocator.get(), reinterpret_cast<void*>(region.begin()),
+                 region.size());
++      RemoveReservation(region.size());
+     }
+ #else
+     if (!region.is_empty()) {
+       FreePages(GetPlatformPageAllocator(),
+                 reinterpret_cast<void*>(region.begin()), region.size());
++      RemoveReservation(region.size());
+     }
+ #endif
+   };
+@@ -213,6 +256,7 @@ std::unique_ptr<BackingStore> BackingStore::Allocate(
+   auto allocator = isolate->array_buffer_allocator();
+   CHECK_NOT_NULL(allocator);
+   if (byte_length > allocator->MaxAllocationSize()) return {};
++  if (!MemoryIsAvailable(byte_length)) return {};
+   if (byte_length != 0) {
+     auto counters = isolate->counters();
+     int mb_length = static_cast<int>(byte_length / MB);
+@@ -347,8 +391,10 @@ std::unique_ptr<BackingStore> BackingStore::TryAllocateAndPartiallyCommitMemory(
+   PageAllocator* page_allocator = GetPlatformPageAllocator();
+ #endif
+   auto allocate_pages = [&] {
++    if (!AddReservation(reservation_size)) return false;
+     allocation_base = AllocatePages(page_allocator, reservation_size, page_size,
+                                     PageAllocator::kNoAccess);
++    if (allocation_base == nullptr) RemoveReservation(reservation_size);
+     return allocation_base != nullptr;
+   };
+   if (!gc_retry(allocate_pages)) {
+@@ -368,13 +414,15 @@ std::unique_ptr<BackingStore> BackingStore::TryAllocateAndPartiallyCommitMemory(
+   size_t committed_byte_length = initial_pages * page_size;
+   auto commit_memory = [&] {
+     return committed_byte_length == 0 ||
++           (MemoryIsAvailable(committed_byte_length) &&
+            SetPermissions(page_allocator, buffer_start, committed_byte_length,
+-                          PageAllocator::kReadWrite);
++                          PageAllocator::kReadWrite));
+   };
+   if (!gc_retry(commit_memory)) {
+     TRACE_BS("BSw:try   failed to set permissions (%p, %zu)\n", buffer_start,
+              committed_byte_length);
+     FreePages(page_allocator, allocation_base, reservation_size);
++    RemoveReservation(reservation_size);
+     // SetPermissions put us over the process memory limit.
+     // We return an empty result so that the caller can throw an exception.
+     return {};
+@@ -549,7 +597,8 @@ std::optional<size_t> BackingStore::GrowWasmMemoryInPlace(Isolate* isolate,
+     new_length = (current_pages + delta_pages) * wasm::kWasmPageSize;
+ 
+     // Try to adjust the permissions on the memory.
+-    if (!i::SetPermissions(GetPlatformPageAllocator(), buffer_start_,
++    if (!MemoryIsAvailable(delta_pages * wasm::kWasmPageSize) ||
++        !i::SetPermissions(GetPlatformPageAllocator(), buffer_start_,
+                            new_length, PageAllocator::kReadWrite)) {
+       // This is a nondeterministic failure; mark as such in the WasmEngine (for
+       // differential fuzzing).
+@@ -656,7 +705,8 @@ BackingStore::ResizeOrGrowResult BackingStore::ResizeInPlace(
+   }
+ 
+   // Try to adjust the permissions on the memory.
+-  if (!i::SetPermissions(GetPlatformPageAllocator(), buffer_start_,
++  if (!MemoryIsAvailable(new_byte_length - byte_length_) ||
++      !i::SetPermissions(GetPlatformPageAllocator(), buffer_start_,
+                          new_committed_length, PageAllocator::kReadWrite)) {
+     return kFailure;
+   }
+@@ -700,7 +750,8 @@ BackingStore::ResizeOrGrowResult BackingStore::GrowInPlace(
+     }
+ 
+     // Try to adjust the permissions on the memory.
+-    if (!i::SetPermissions(GetPlatformPageAllocator(), buffer_start_,
++    if (!MemoryIsAvailable(new_byte_length - old_byte_length) ||
++        !i::SetPermissions(GetPlatformPageAllocator(), buffer_start_,
+                            new_committed_length, PageAllocator::kReadWrite)) {
+       return kFailure;
+     }

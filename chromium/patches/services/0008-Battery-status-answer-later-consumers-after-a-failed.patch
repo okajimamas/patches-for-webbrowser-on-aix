@@ -1,0 +1,32 @@
+From 1c6987093769165297be52a017755740f053c637 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 14:26:02 -0600
+Subject: [PATCH] Battery status: answer later consumers after a failed start
+
+Only the first consumer got the default values when no battery information is available. The promise of navigator.getBattery() stayed open for all others.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ device/battery/battery_status_service.cc | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/device/battery/battery_status_service.cc b/device/battery/battery_status_service.cc
+index 2098570..f1ff4a2 100644
+--- a/device/battery/battery_status_service.cc
++++ b/device/battery/battery_status_service.cc
+@@ -45,9 +45,12 @@ base::CallbackListSubscription BatteryStatusService::AddCallback(
+ 
+   if (callback_list_.empty()) {
+     bool success = battery_fetcher_->StartListeningBatteryChange();
+-    // On failure pass the default values back.
+-    if (!success)
+-      callback.Run(mojom::BatteryStatus());
++    // On failure pass the default values back, to the consumers that are added
++    // later as well.
++    if (!success) {
++      status_ = mojom::BatteryStatus();
++      status_updated_ = true;
++    }
+   }
+ 
+   if (status_updated_) {

@@ -1,0 +1,353 @@
+From 78fe4c168e7e84706c430a88f79a003d83e0ba1b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:05:02 -0600
+Subject: [PATCH] Unit tests: support big-endian machines
+
+The checksums of the bucket ranges were also computed independently.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ containers/span_reader_unittest.cc            | 20 +++++++++++++------
+ containers/span_unittest.cc                   |  7 +++++--
+ containers/span_writer_unittest.cc            | 19 ++++++++++++------
+ memory/shared_memory_mapping_unittest.cc      | 19 ++++++++++++------
+ metrics/bucket_ranges_unittest.cc             | 18 +++++++++++++----
+ strings/string_number_conversions_unittest.cc | 12 +++++++++--
+ 6 files changed, 69 insertions(+), 26 deletions(-)
+
+diff --git a/containers/span_reader_unittest.cc b/containers/span_reader_unittest.cc
+index 99df4f6..c082dfa 100644
+--- a/containers/span_reader_unittest.cc
++++ b/containers/span_reader_unittest.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "base/containers/span_reader.h"
+ 
++#include <bit>
++
+ #include "testing/gmock/include/gmock/gmock.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+@@ -12,6 +14,12 @@ using testing::Optional;
+ namespace base {
+ namespace {
+ 
++// Converts a value between little-endian and the byte order of the machine.
++template <typename T>
++constexpr T LittleEndian(T value) {
++  return std::endian::native == std::endian::big ? std::byteswap(value) : value;
++}
++
+ TEST(SpanReaderTest, Construct) {
+   std::array<const int, 5u> kArray = {1, 2, 3, 4, 5};
+ 
+@@ -348,7 +356,7 @@ TEST(SpanReaderTest, ReadNativeEndian_Unsigned) {
+     EXPECT_TRUE(r.Skip(1u));
+     EXPECT_TRUE(r.ReadU16NativeEndian(val));
+     EXPECT_EQ(r.remaining(), 2u);
+-    EXPECT_EQ(val, 0x0302u);
++    EXPECT_EQ(LittleEndian(val), 0x0302u);
+   }
+   {
+     uint32_t val;
+@@ -357,7 +365,7 @@ TEST(SpanReaderTest, ReadNativeEndian_Unsigned) {
+     EXPECT_TRUE(r.Skip(1u));
+     EXPECT_TRUE(r.ReadU32NativeEndian(val));
+     EXPECT_EQ(r.remaining(), 0u);
+-    EXPECT_EQ(val, 0x05040302u);
++    EXPECT_EQ(LittleEndian(val), 0x05040302u);
+   }
+   {
+     uint64_t val;
+@@ -366,7 +374,7 @@ TEST(SpanReaderTest, ReadNativeEndian_Unsigned) {
+     EXPECT_TRUE(r.Skip(1u));
+     EXPECT_TRUE(r.ReadU64NativeEndian(val));
+     EXPECT_EQ(r.remaining(), 0u);
+-    EXPECT_EQ(val, 0x0908070605040302llu);
++    EXPECT_EQ(LittleEndian(val), 0x0908070605040302llu);
+   }
+ }
+ 
+@@ -390,7 +398,7 @@ TEST(SpanReaderTest, ReadNativeEndian_Signed) {
+     EXPECT_TRUE(r.Skip(1u));
+     EXPECT_TRUE(r.ReadI16NativeEndian(val));
+     EXPECT_EQ(r.remaining(), 2u);
+-    EXPECT_EQ(val, 0x0302);
++    EXPECT_EQ(LittleEndian(val), 0x0302);
+   }
+   {
+     int32_t val;
+@@ -399,7 +407,7 @@ TEST(SpanReaderTest, ReadNativeEndian_Signed) {
+     EXPECT_TRUE(r.Skip(1u));
+     EXPECT_TRUE(r.ReadI32NativeEndian(val));
+     EXPECT_EQ(r.remaining(), 0u);
+-    EXPECT_EQ(val, 0x05040302);
++    EXPECT_EQ(LittleEndian(val), 0x05040302);
+   }
+   {
+     int64_t val;
+@@ -408,7 +416,7 @@ TEST(SpanReaderTest, ReadNativeEndian_Signed) {
+     EXPECT_TRUE(r.Skip(1u));
+     EXPECT_TRUE(r.ReadI64NativeEndian(val));
+     EXPECT_EQ(r.remaining(), 0u);
+-    EXPECT_EQ(val, 0x0908070605040302ll);
++    EXPECT_EQ(LittleEndian(val), 0x0908070605040302ll);
+   }
+ }
+ 
+diff --git a/containers/span_unittest.cc b/containers/span_unittest.cc
+index e322add..5fe3e43 100644
+--- a/containers/span_unittest.cc
++++ b/containers/span_unittest.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "base/containers/span.h"
+ 
++#include <bit>
+ #include <stdint.h>
+ 
+ #include <algorithm>
+@@ -1870,7 +1871,8 @@ TEST(SpanTest, AsByteSpan) {
+                                    span<const uint8_t, 6u * sizeof(int)>>);
+       EXPECT_EQ(byte_span.size(), 6u * sizeof(int));
+       // Little endian puts the low bits in the first byte.
+-      EXPECT_EQ(byte_span[0u], 2);
++      EXPECT_EQ(byte_span[std::endian::native == std::endian::big ? 3u : 0u],
++                2);
+     }(as_byte_span({2, 3, 5, 7, 11, 13}));
+   }
+ }
+@@ -1899,7 +1901,8 @@ TEST(SpanTest, AsWritableByteSpan) {
+           std::is_same_v<decltype(byte_span), span<uint8_t, 6u * sizeof(int)>>);
+       EXPECT_EQ(byte_span.size(), 6u * sizeof(int));
+       // Little endian puts the low bits in the first byte.
+-      EXPECT_EQ(byte_span[0u], 2);
++      EXPECT_EQ(byte_span[std::endian::native == std::endian::big ? 3u : 0u],
++                2);
+     }(as_writable_byte_span(kMutArray));
+   }
+ }
+diff --git a/containers/span_writer_unittest.cc b/containers/span_writer_unittest.cc
+index c64f984..07cfc8e 100644
+--- a/containers/span_writer_unittest.cc
++++ b/containers/span_writer_unittest.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "base/containers/span_writer.h"
+ 
++#include <bit>
+ #include <array>
+ #include <memory>
+ 
+@@ -13,6 +14,12 @@
+ namespace base {
+ namespace {
+ 
++// Converts a value between little-endian and the byte order of the machine.
++template <typename T>
++constexpr T LittleEndian(T value) {
++  return std::endian::native == std::endian::big ? std::byteswap(value) : value;
++}
++
+ using testing::ElementsAre;
+ using testing::Optional;
+ using testing::Pointee;
+@@ -167,21 +174,21 @@ TEST(SpanWriterTest, WriteNativeEndian_Unsigned) {
+   {
+     auto r = SpanWriter(span(kArray));
+     EXPECT_TRUE(r.Skip(1u));
+-    EXPECT_TRUE(r.WriteU16NativeEndian(0x0809));
++    EXPECT_TRUE(r.WriteU16NativeEndian(LittleEndian(uint16_t{0x0809})));
+     EXPECT_EQ(r.remaining(), 2u);
+     EXPECT_EQ(kArray, span<const uint8_t>({1, 9, 8, 4, 5}));
+   }
+   {
+     auto r = SpanWriter(span(kArray));
+     EXPECT_TRUE(r.Skip(1u));
+-    EXPECT_TRUE(r.WriteU32NativeEndian(0x06070809u));
++    EXPECT_TRUE(r.WriteU32NativeEndian(LittleEndian(uint32_t{0x06070809u})));
+     EXPECT_EQ(r.remaining(), 0u);
+     EXPECT_EQ(kArray, span<const uint8_t>({1, 9, 8, 7, 6}));
+   }
+   {
+     auto r = SpanWriter(span(kBigArray));
+     EXPECT_TRUE(r.Skip(1u));
+-    EXPECT_TRUE(r.WriteU64NativeEndian(0x0203040506070809lu));
++    EXPECT_TRUE(r.WriteU64NativeEndian(LittleEndian(uint64_t{0x0203040506070809lu})));
+     EXPECT_EQ(r.remaining(), 0u);
+     EXPECT_EQ(kBigArray, span<const uint8_t>({1, 9, 8, 7, 6, 5, 4, 3, 2}));
+   }
+@@ -201,21 +208,21 @@ TEST(SpanWriterTest, WriteNativeEndian_Signed) {
+   {
+     auto r = SpanWriter(span(kArray));
+     EXPECT_TRUE(r.Skip(1u));
+-    EXPECT_TRUE(r.WriteI16NativeEndian(-0x0809));
++    EXPECT_TRUE(r.WriteI16NativeEndian(LittleEndian(int16_t{-0x0809})));
+     EXPECT_EQ(r.remaining(), 2u);
+     EXPECT_EQ(kArray, span<const uint8_t>({1, 0xf7, 0xf7, 4, 5}));
+   }
+   {
+     auto r = SpanWriter(span(kArray));
+     EXPECT_TRUE(r.Skip(1u));
+-    EXPECT_TRUE(r.WriteI32NativeEndian(-0x06070809));
++    EXPECT_TRUE(r.WriteI32NativeEndian(LittleEndian(int32_t{-0x06070809})));
+     EXPECT_EQ(r.remaining(), 0u);
+     EXPECT_EQ(kArray, span<const uint8_t>({1, 0xf7, 0xf7, 0xf8, 0xf9}));
+   }
+   {
+     auto r = SpanWriter(span(kBigArray));
+     EXPECT_TRUE(r.Skip(1u));
+-    EXPECT_TRUE(r.WriteI64NativeEndian(-0x0203040506070809l));
++    EXPECT_TRUE(r.WriteI64NativeEndian(LittleEndian(int64_t{-0x0203040506070809l})));
+     EXPECT_EQ(r.remaining(), 0u);
+     EXPECT_EQ(kBigArray, span<const uint8_t>({1, 0xf7, 0xf7, 0xf8, 0xf9, 0xfa,
+                                               0xfb, 0xfc, 0xfd}));
+diff --git a/memory/shared_memory_mapping_unittest.cc b/memory/shared_memory_mapping_unittest.cc
+index 3666b8f..00c8357 100644
+--- a/memory/shared_memory_mapping_unittest.cc
++++ b/memory/shared_memory_mapping_unittest.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "base/memory/shared_memory_mapping.h"
+ 
++#include <bit>
+ #include <stdint.h>
+ 
+ #include <algorithm>
+@@ -21,6 +22,12 @@
+ 
+ namespace base {
+ 
++// Converts a value between little-endian and the byte order of the machine.
++template <typename T>
++constexpr T LittleEndian(T value) {
++  return std::endian::native == std::endian::big ? std::byteswap(value) : value;
++}
++
+ namespace {
+ template <typename T>
+ using ElementType = std::pointer_traits<T>::element_type;
+@@ -81,8 +88,8 @@ TEST_F(SharedMemoryMappingTest, SpanWithAutoDeducedElementCount) {
+   for (size_t i = 0; i < write_span.size(); ++i) {
+     write_span[i] = i + 1;
+   }
+-  EXPECT_EQ(0x04030201u, read_span[0]);
+-  EXPECT_EQ(0x08070605u, read_span[1]);
++  EXPECT_EQ(LittleEndian(0x04030201u), read_span[0]);
++  EXPECT_EQ(LittleEndian(0x08070605u), read_span[1]);
+ }
+ 
+ TEST_F(SharedMemoryMappingTest, SpanWithExplicitElementCount) {
+@@ -108,13 +115,13 @@ TEST_F(SharedMemoryMappingTest, SpanWithExplicitElementCount) {
+   for (size_t i = 0; i < write_span.size(); ++i) {
+     write_span[i] = i + 1;
+   }
+-  EXPECT_EQ(0x04030201u, read_span[0]);
+-  EXPECT_EQ(0x08070605u, read_span[1]);
+-  EXPECT_EQ(0x04030201u, read_span_2[0]);
++  EXPECT_EQ(LittleEndian(0x04030201u), read_span[0]);
++  EXPECT_EQ(LittleEndian(0x08070605u), read_span[1]);
++  EXPECT_EQ(LittleEndian(0x04030201u), read_span_2[0]);
+ 
+   std::ranges::fill(write_span_2, 0);
+   EXPECT_EQ(0u, read_span[0]);
+-  EXPECT_EQ(0x08070605u, read_span[1]);
++  EXPECT_EQ(LittleEndian(0x08070605u), read_span[1]);
+   EXPECT_EQ(0u, read_span_2[0]);
+ }
+ 
+diff --git a/metrics/bucket_ranges_unittest.cc b/metrics/bucket_ranges_unittest.cc
+index 099cc10..3710cfd 100644
+--- a/metrics/bucket_ranges_unittest.cc
++++ b/metrics/bucket_ranges_unittest.cc
+@@ -6,11 +6,21 @@
+ 
+ #include <stdint.h>
+ 
++#include "build/build_config.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ 
+ namespace base {
+ namespace {
+ 
++// The checksum covers the bytes of the ranges, so it depends on the byte order.
++#if defined(ARCH_CPU_BIG_ENDIAN)
++constexpr uint32_t kChecksum012 = 2767231596u;
++constexpr uint32_t kChecksum013 = 3556223738u;
++#else
++constexpr uint32_t kChecksum012 = 289217253u;
++constexpr uint32_t kChecksum013 = 2843835776u;
++#endif
++
+ TEST(BucketRangesTest, NormalSetup) {
+   BucketRanges ranges(5);
+   ASSERT_EQ(5u, ranges.size());
+@@ -64,13 +74,13 @@ TEST(BucketRangesTest, Checksum) {
+   ranges.set_range(2, 2);
+ 
+   ranges.ResetChecksum();
+-  EXPECT_EQ(289217253u, ranges.checksum());
++  EXPECT_EQ(kChecksum012, ranges.checksum());
+ 
+   ranges.set_range(2, 3);
+   EXPECT_FALSE(ranges.HasValidChecksum());
+ 
+   ranges.ResetChecksum();
+-  EXPECT_EQ(2843835776u, ranges.checksum());
++  EXPECT_EQ(kChecksum013, ranges.checksum());
+   EXPECT_TRUE(ranges.HasValidChecksum());
+ }
+ 
+@@ -82,7 +92,7 @@ TEST(BucketRangesTest, FromData) {
+     EXPECT_EQ(ranges.range(0), 0);
+     EXPECT_EQ(ranges.range(1), 1);
+     EXPECT_EQ(ranges.range(2), 2);
+-    EXPECT_EQ(ranges.checksum(), 289217253u);
++    EXPECT_EQ(ranges.checksum(), kChecksum012);
+   }
+   // Known good value #2
+   {
+@@ -91,7 +101,7 @@ TEST(BucketRangesTest, FromData) {
+     EXPECT_EQ(ranges.range(0), 0);
+     EXPECT_EQ(ranges.range(1), 1);
+     EXPECT_EQ(ranges.range(2), 3);
+-    EXPECT_EQ(ranges.checksum(), 2843835776u);
++    EXPECT_EQ(ranges.checksum(), kChecksum013);
+   }
+ 
+   // Must be non-empty.
+diff --git a/strings/string_number_conversions_unittest.cc b/strings/string_number_conversions_unittest.cc
+index 04b871b..9cb75d8 100644
+--- a/strings/string_number_conversions_unittest.cc
++++ b/strings/string_number_conversions_unittest.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "base/strings/string_number_conversions.h"
+ 
++#include <algorithm>
++#include <bit>
+ #include <errno.h>
+ #include <limits.h>
+ #include <stddef.h>
+@@ -917,13 +919,19 @@ TEST(StringNumberConversionsTest, DoubleToString) {
+   }
+ 
+   // The following two values were seen in crashes in the wild.
+-  const char input_bytes[8] = {0, 0, 0, 0, '\xee', '\x6d', '\x73', '\x42'};
++  char input_bytes[8] = {0, 0, 0, 0, '\xee', '\x6d', '\x73', '\x42'};
+   double input = 0;
++  if constexpr (std::endian::native == std::endian::big) {
++    std::ranges::reverse(input_bytes);
++  }
+   UNSAFE_TODO(memcpy(&input, input_bytes, std::size(input_bytes)));
+   EXPECT_EQ("1.335179083776e+12", NumberToString(input));
+-  const char input_bytes2[8] = {0,      0,      0,      '\xa0',
++  char input_bytes2[8] = {0,      0,      0,      '\xa0',
+                                 '\xda', '\x6c', '\x73', '\x42'};
+   input = 0;
++  if constexpr (std::endian::native == std::endian::big) {
++    std::ranges::reverse(input_bytes2);
++  }
+   UNSAFE_TODO(memcpy(&input, input_bytes2, std::size(input_bytes2)));
+   EXPECT_EQ("1.33489033216e+12", NumberToString(input));
+ }

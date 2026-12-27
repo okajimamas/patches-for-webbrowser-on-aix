@@ -1,0 +1,61 @@
+From 54242439bb0e2ccbdfc7b0bcd317af27b1a86f10 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Convert the samples of WAV files from and to little endian
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ audio/audio_debug_file_writer.cc | 10 +++++++---
+ audio/wav_audio_handler.cc       |  4 +++-
+ 2 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/audio/audio_debug_file_writer.cc b/audio/audio_debug_file_writer.cc
+index a35190f..47a5b2a 100644
+--- a/audio/audio_debug_file_writer.cc
++++ b/audio/audio_debug_file_writer.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "media/audio/audio_debug_file_writer.h"
+ 
++#include <bit>
+ #include <stdint.h>
+ #include <array>
+ #include <limits>
+@@ -170,9 +171,12 @@ void AudioDebugFileWriter::DoWrite(std::unique_ptr<AudioBus> data) {
+ 
+   samples_ += total_samples;
+ 
+-  // `interleaved_data_` is in little endian format, which is what we want
+-  // to write to the file.
+-  //static_assert(ARCH_CPU_LITTLE_ENDIAN);
++  // The file has little endian samples.
++  if constexpr (std::endian::native == std::endian::big) {
++    for (int16_t& sample : interleaved_data_->first(total_samples)) {
++      sample = std::byteswap(sample);
++    }
++  }
+ 
+   file_.WriteAtCurrentPos(
+       base::as_bytes(interleaved_data_->first(total_samples)));
+diff --git a/audio/wav_audio_handler.cc b/audio/wav_audio_handler.cc
+index 6ad4a80..03b5bf4 100644
+--- a/audio/wav_audio_handler.cc
++++ b/audio/wav_audio_handler.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "media/audio/wav_audio_handler.h"
+ 
++#include <bit>
+ #include <algorithm>
+ #include <array>
+ #include <cstring>
+@@ -260,7 +261,8 @@ void InterleavedBytesToAudioBus(AudioBus* bus,
+   const size_t requested_frames = static_cast<size_t>(bus->frames());
+   CHECK_LE(frames, requested_frames);
+ 
+-  if (base::IsAligned(source_data.data(), alignof(SampleType))) {
++  if (std::endian::native == std::endian::little &&
++      base::IsAligned(source_data.data(), alignof(SampleType))) {
+     bus->FromInterleavedBytes<Traits>(source_data,
+                                       /*zero_remaining_frames=*/true);
+     return;

@@ -1,0 +1,42 @@
+From 87934e6f7444e64581d9e00e3d6ce36903f2ea55 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:02:42 -0600
+Subject: [PATCH] Rename sync(), which <unistd.h> may declare
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ source/libaom/aom_util/aom_thread.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/source/libaom/aom_util/aom_thread.c b/source/libaom/aom_util/aom_thread.c
+index c4b3bf7..9d3dc3f 100644
+--- a/source/libaom/aom_util/aom_thread.c
++++ b/source/libaom/aom_util/aom_thread.c
+@@ -127,7 +127,8 @@ static void init(AVxWorker *const worker) {
+   worker->status_ = AVX_WORKER_STATUS_NOT_OK;
+ }
+ 
+-static int sync(AVxWorker *const worker) {
++// Not sync(), which <unistd.h> may declare.
++static int sync_worker(AVxWorker *const worker) {
+ #if CONFIG_MULTITHREAD
+   change_state(worker, AVX_WORKER_STATUS_OK);
+ #endif
+@@ -188,7 +189,7 @@ static int reset(AVxWorker *const worker) {
+     worker->status_ = AVX_WORKER_STATUS_OK;
+ #endif
+   } else if (worker->status_ > AVX_WORKER_STATUS_OK) {
+-    ok = sync(worker);
++    ok = sync_worker(worker);
+   }
+   assert(!ok || (worker->status_ == AVX_WORKER_STATUS_OK));
+   return ok;
+@@ -227,7 +228,7 @@ static void end(AVxWorker *const worker) {
+ 
+ //------------------------------------------------------------------------------
+ 
+-static AVxWorkerInterface g_worker_interface = { init,   reset,   sync,
++static AVxWorkerInterface g_worker_interface = { init,   reset,   sync_worker,
+                                                  launch, execute, end };
+ 
+ int aom_set_worker_interface(const AVxWorkerInterface *const winterface) {

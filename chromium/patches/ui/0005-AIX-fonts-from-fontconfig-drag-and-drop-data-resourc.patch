@@ -1,0 +1,182 @@
+From a1efd7fcb7f16ba30216f977b0b57b413a1ead33 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:46:42 -0600
+Subject: [PATCH] AIX: fonts from fontconfig, drag and drop data, resources
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/BUILD.gn                                      | 9 +++++----
+ base/dragdrop/os_exchange_data_provider_factory.cc | 5 +++--
+ gfx/BUILD.gn                                       | 2 +-
+ gfx/canvas_skia.cc                                 | 2 +-
+ gfx/font_names_testing.h                           | 9 ++++++---
+ gfx/font_render_params.h                           | 6 ++++--
+ gfx/font_util.cc                                   | 4 ++--
+ 7 files changed, 22 insertions(+), 15 deletions(-)
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index f4570ad..569d857 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -429,7 +429,7 @@ component("base") {
+       sources += [ "pointer/pointer_device_android.cc" ]
+     } else if (is_ios && target_platform == "iphoneos") {
+       sources += [ "pointer/pointer_device_ios.cc" ]
+-    } else if (is_linux || is_chromeos) {
++    } else if (is_linux || is_chromeos || current_os == "aix") {
+       sources += [ "pointer/pointer_device_linux.cc" ]
+     } else if (is_fuchsia && is_web_engine) {
+       sources += [ "pointer/pointer_device_web_engine.cc" ]
+@@ -557,11 +557,11 @@ component("base") {
+     deps += [ "//ui/events" ]
+   }
+ 
+-  if (use_aura && (is_linux || is_chromeos)) {
++  if (use_aura && (is_linux || is_chromeos || current_os == "aix")) {
+     sources += [ "resource/resource_bundle_auralinux.cc" ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     deps += [ "//third_party/fontconfig" ]
+   }
+ 
+@@ -569,7 +569,8 @@ component("base") {
+     public_deps += [ "//ui/base/glib" ]
+   }
+ 
+-  if (is_chromeos || (use_aura && is_linux) || is_fuchsia) {
++  if (is_chromeos || (use_aura && is_linux) || is_fuchsia ||
++      current_os == "aix") {
+     sources += [
+       "dragdrop/os_exchange_data_provider_non_backed.cc",
+       "dragdrop/os_exchange_data_provider_non_backed.h",
+diff --git a/base/dragdrop/os_exchange_data_provider_factory.cc b/base/dragdrop/os_exchange_data_provider_factory.cc
+index 4f3f3f5..703f0a8 100644
+--- a/base/dragdrop/os_exchange_data_provider_factory.cc
++++ b/base/dragdrop/os_exchange_data_provider_factory.cc
+@@ -7,7 +7,8 @@
+ #include "base/notreached.h"
+ #include "build/build_config.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
++    BUILDFLAG(IS_AIX)
+ #include "ui/base/dragdrop/os_exchange_data_provider_factory_ozone.h"
+ #include "ui/base/dragdrop/os_exchange_data_provider_non_backed.h"
+ #elif BUILDFLAG(IS_APPLE)
+@@ -21,7 +22,7 @@ namespace ui {
+ // static
+ std::unique_ptr<OSExchangeDataProvider>
+ OSExchangeDataProviderFactory::CreateProvider() {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+   // The instance can be nullptr in tests that do not instantiate the platform,
+   // or on platforms that do not implement specific drag'n'drop.  For them,
+   // falling back to the Aura provider should be fine.
+diff --git a/gfx/BUILD.gn b/gfx/BUILD.gn
+index 26cd435..26fc243 100644
+--- a/gfx/BUILD.gn
++++ b/gfx/BUILD.gn
+@@ -231,7 +231,7 @@ component("gfx") {
+     deps += [ "//ui/linux:linux_ui" ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [
+       "font_fallback_linux.cc",
+       "font_fallback_linux.h",
+diff --git a/gfx/canvas_skia.cc b/gfx/canvas_skia.cc
+index 95b5676..b006913 100644
+--- a/gfx/canvas_skia.cc
++++ b/gfx/canvas_skia.cc
+@@ -219,7 +219,7 @@ void Canvas::DrawStringRectWithFlags(std::u16string_view text,
+     Range range = StripAcceleratorChars(flags, &adjusted_text);
+     bool elide_text = ((flags & NO_ELLIPSIS) == 0);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+     // On Linux, eliding really means fading the end of the string. But only
+     // for LTR text. RTL text is still elided (on the left) with "...".
+     if (elide_text) {
+diff --git a/gfx/font_names_testing.h b/gfx/font_names_testing.h
+index 8e01460..0029f6d 100644
+--- a/gfx/font_names_testing.h
++++ b/gfx/font_names_testing.h
+@@ -23,7 +23,8 @@ Note that we have to support the full range from JellyBean to the latest
+ dessert.
+ */
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ inline constexpr char kTestFontName[] = "Arimo";
+ #elif BUILDFLAG(IS_ANDROID)
+ inline constexpr char kTestFontName[] = "sans-serif";
+@@ -31,7 +32,8 @@ inline constexpr char kTestFontName[] = "sans-serif";
+ inline constexpr char kTestFontName[] = "Arial";
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ inline constexpr char kSymbolFontName[] = "DejaVu Sans";
+ #elif BUILDFLAG(IS_ANDROID)
+ inline constexpr char kSymbolFontName[] = "monospace";
+@@ -41,7 +43,8 @@ inline constexpr char kSymbolFontName[] = "Segoe UI Symbol";
+ inline constexpr char kSymbolFontName[] = "Symbol";
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ inline constexpr char kCJKFontName[] = "Noto Sans CJK JP";
+ #elif BUILDFLAG(IS_ANDROID)
+ inline constexpr char kCJKFontName[] = "serif";
+diff --git a/gfx/font_render_params.h b/gfx/font_render_params.h
+index e05d821..bfd8b6c 100644
+--- a/gfx/font_render_params.h
++++ b/gfx/font_render_params.h
+@@ -115,7 +115,8 @@ COMPONENT_EXPORT(GFX)
+ FontRenderParams GetFontRenderParams(const FontRenderParamsQuery& query,
+                                      std::string* family_out);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
+ // Clears GetFontRenderParams()'s cache. Intended to be called by tests that are
+ // changing Fontconfig's configuration.
+ COMPONENT_EXPORT(GFX) void ClearFontRenderParamsCacheForTest();
+@@ -124,7 +125,8 @@ COMPONENT_EXPORT(GFX) void ClearFontRenderParamsCacheForTest();
+ // Gets the device scale factor to query the FontRenderParams.
+ COMPONENT_EXPORT(GFX) float GetFontRenderParamsDeviceScaleFactor();
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS) || \
+     BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_FUCHSIA)
+ // Sets the device scale factor for FontRenderParams to decide
+ // if it should enable subpixel positioning.
+diff --git a/gfx/font_util.cc b/gfx/font_util.cc
+index 5c43898..b55fcb7 100644
+--- a/gfx/font_util.cc
++++ b/gfx/font_util.cc
+@@ -7,7 +7,7 @@
+ #include "build/build_config.h"
+ #include "skia/ext/font_utils.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ #include <fontconfig/fontconfig.h>
+ #include "ui/gfx/linux/fontconfig_util.h"
+ #endif
+@@ -25,7 +25,7 @@ void InitializeFonts() {
+   // background (resources have not yet been granted to cast) since it prevents
+   // the long delay the user would have seen on first rendering.
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   // Early initialize FontConfig.
+   InitializeGlobalFontConfigAsync();
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)

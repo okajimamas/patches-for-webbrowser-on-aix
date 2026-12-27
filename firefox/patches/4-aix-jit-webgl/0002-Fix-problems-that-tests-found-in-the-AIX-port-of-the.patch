@@ -1,0 +1,83 @@
+From 5cfdf4c8ba39712f0c92c04531fa039a9b501cdf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:19:53 +0000
+Subject: [PATCH] Fix problems that tests found in the AIX port of the
+ PPC64 JIT
+
+- Check for null before 64-bit field and element loads in Ion.
+- Don't let LLVM move loads from a function descriptor before the stores that
+  initialize it.
+---
+ js/src/jit/CodeGenerator.cpp |  2 ++
+ js/src/jit/JitCommon.h       | 11 +++++++----
+ js/src/jit/JitRuntime.h      |  5 ++++-
+ 3 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/js/src/jit/CodeGenerator.cpp b/js/src/jit/CodeGenerator.cpp
+index f257595249..393ed50fd5 100644
+--- a/js/src/jit/CodeGenerator.cpp
++++ b/js/src/jit/CodeGenerator.cpp
+@@ -11217,6 +11217,7 @@ void CodeGenerator::visitWasmLoadSlotI64(LWasmLoadSlotI64* ins) {
+   // transaction will always trap before the other, so it seems safest to
+   // register both of them as potentially trapping.
+ #ifdef JS_64BIT
++  EmitNullCheckBeforeLoad(masm, ins, addr.base);
+   FaultingCodeOffset fco = masm.load64(addr, output);
+   EmitSignalNullCheckTrapSite(masm, ins, fco, wasm::TrapMachineInsn::Load64);
+ #else
+@@ -11237,6 +11238,7 @@ void CodeGenerator::visitWasmLoadElementI64(LWasmLoadElementI64* ins) {
+   // transaction will always trap before the other, so it seems safest to
+   // register both of them as potentially trapping.
+ #ifdef JS_64BIT
++  EmitNullCheckBeforeLoad(masm, ins, addr.base);
+   FaultingCodeOffset fco = masm.load64(addr, output);
+   EmitSignalNullCheckTrapSite(masm, ins, fco, wasm::TrapMachineInsn::Load64);
+ #else
+diff --git a/js/src/jit/JitCommon.h b/js/src/jit/JitCommon.h
+index dfd465958c..c8e7414537 100644
+--- a/js/src/jit/JitCommon.h
++++ b/js/src/jit/JitCommon.h
+@@ -66,9 +66,12 @@ struct ELFv1FunctionDescriptor {
+ // the compiler emits every indirect call as a descriptor dereference
+ // (ld r12,0(p); ld r2,8(p); mtctr r12; bctrl); a raw entry would be read as
+ // descriptor data. The captured TOC (r2) is libmozjs's, shared by all its
+-// functions, so the callee can reach C++ data. The trailing inline-asm memory
+-// clobber forces the descriptor stores to retire before the compiler emits the
+-// indirect call from the returned pointer. |desc| must outlive the call.
++// functions, so the callee can reach C++ data. |desc| must outlive the call.
++//
++// LLVM assumes that function descriptors never change, so it can move the loads
++// from the descriptor before our stores, even across an inline-asm memory
++// clobber. To prevent this, the returned pointer is an output of the inline asm
++// that comes after the stores.
+ template <typename Fn>
+ inline Fn MakeELFv1Call(void* entry, ELFv1FunctionDescriptor* desc) {
+   void* toc;
+@@ -76,7 +79,7 @@ inline Fn MakeELFv1Call(void* entry, ELFv1FunctionDescriptor* desc) {
+   desc->entry = entry;
+   desc->toc = toc;
+   desc->env = nullptr;
+-  asm volatile("" : : "r"(desc) : "memory");
++  asm volatile("" : "+r"(desc) : : "memory");
+   return reinterpret_cast<Fn>(desc);
+ }
+ 
+diff --git a/js/src/jit/JitRuntime.h b/js/src/jit/JitRuntime.h
+index 2988297005..3275b0c782 100644
+--- a/js/src/jit/JitRuntime.h
++++ b/js/src/jit/JitRuntime.h
+@@ -418,7 +418,10 @@ class JitRuntime {
+       enterJitDesc_.env = nullptr;
+       enterJitDesc_.entry = trampolineCode(enterJITOffset_).value;
+     }
+-    return reinterpret_cast<EnterJitCode>(&enterJitDesc_);
++    // See MakeELFv1Call for why this is needed.
++    EnterJitDescriptor* desc = &enterJitDesc_;
++    asm volatile("" : "+r"(desc) : : "memory");
++    return reinterpret_cast<EnterJitCode>(desc);
+ #else
+     return JS_DATA_TO_FUNC_PTR(EnterJitCode,
+                                trampolineCode(enterJITOffset_).value);
+-- 
+2.51.2
+

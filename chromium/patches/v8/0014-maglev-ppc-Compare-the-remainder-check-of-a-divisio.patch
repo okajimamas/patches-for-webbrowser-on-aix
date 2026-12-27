@@ -1,0 +1,29 @@
+From 12db895e99747b2ae4afac5c9c1afc9f844bd7da Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:46 -0600
+Subject: [PATCH] [maglev][ppc] Compare the remainder check of a division with
+ 32 bits
+
+The left operand may be zero extended (for example the result of
+Int32MultiplyWithOverflow); the 64-bit difference then caused needless
+deoptimizations for negative numbers.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/ppc/maglev-ir-ppc.cc | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/maglev/ppc/maglev-ir-ppc.cc b/src/maglev/ppc/maglev-ir-ppc.cc
+index cad6b19..946d872 100644
+--- a/src/maglev/ppc/maglev-ir-ppc.cc
++++ b/src/maglev/ppc/maglev-ir-ppc.cc
+@@ -503,7 +503,8 @@ void Int32DivideWithOverflow::GenerateCode(MaglevAssembler* masm,
+ 
+   // Check that the remainder is zero.
+   __ mullw(r0, out, right);
+-  __ sub(r0, left, r0, LeaveOE, SetRC);
++  // Compare 32 bits: {left} may be zero extended.
++  __ CmpS32(left, r0);
+   __ EmitEagerDeoptIf(ne, DeoptimizeReason::kNotInt32, this);
+ 
+   __ extsw(out, out);

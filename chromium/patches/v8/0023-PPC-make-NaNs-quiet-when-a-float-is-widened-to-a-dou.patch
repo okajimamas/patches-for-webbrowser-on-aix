@@ -1,0 +1,42 @@
+From 8452313a734216a96f0890cbbbed2693a1aaa1ed Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 17:40:08 -0600
+Subject: [PATCH] PPC: make NaNs quiet when a float is widened to a double
+
+WebAssembly requires that f64.promote_f32 returns a quiet NaN. The instruction only copied the register.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/compiler/backend/ppc/code-generator-ppc.cc    | 4 ++--
+ src/wasm/baseline/ppc/liftoff-assembler-ppc-inl.h | 3 ++-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/compiler/backend/ppc/code-generator-ppc.cc b/src/compiler/backend/ppc/code-generator-ppc.cc
+index 3ea5248..9a909c8 100644
+--- a/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -1908,8 +1908,8 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       ASSEMBLE_FLOAT_UNOP_RC(frsp, 0);
+       break;
+     case kPPC_Float32ToDouble:
+-      // Nothing to do.
+-      __ Move(i.OutputDoubleRegister(), i.InputDoubleRegister(0));
++      // The value is the same, but a signalling NaN must become a quiet one.
++      __ frsp(i.OutputDoubleRegister(), i.InputDoubleRegister(0));
+       DCHECK_EQ(LeaveRC, i.OutputRCBit());
+       break;
+     case kPPC_DoubleExtractLowWord32:
+diff --git a/src/wasm/baseline/ppc/liftoff-assembler-ppc-inl.h b/src/wasm/baseline/ppc/liftoff-assembler-ppc-inl.h
+index 7aaca19..ab37979 100644
+--- a/src/wasm/baseline/ppc/liftoff-assembler-ppc-inl.h
++++ b/src/wasm/baseline/ppc/liftoff-assembler-ppc-inl.h
+@@ -1781,7 +1781,8 @@ bool LiftoffAssembler::emit_type_conversion(WasmOpcode opcode,
+       frsp(dst.fp(), src.fp());
+       return true;
+     case kExprF64ConvertF32:
+-      fmr(dst.fp(), src.fp());
++      // The value is the same, but a signalling NaN must become a quiet one.
++      frsp(dst.fp(), src.fp());
+       return true;
+     case kExprF32SConvertI32: {
+       ConvertIntToFloat(src.gp(), dst.fp());

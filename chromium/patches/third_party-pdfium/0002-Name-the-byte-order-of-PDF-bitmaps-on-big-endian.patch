@@ -1,0 +1,56 @@
+From f5e5b8973d6c382d5d811f7c313c4bc8c3a15c25 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:28 -0600
+Subject: [PATCH] Name the byte order of PDF bitmaps on big-endian
+
+Bitmaps are BGRA in memory on every machine. Swapping the colour type exchanged red and blue.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ core/fxge/skia/cfx_dibbase_skia.cpp | 8 +++++++-
+ core/fxge/skia/fx_skia_device.cpp   | 4 ----
+ 2 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/core/fxge/skia/cfx_dibbase_skia.cpp b/core/fxge/skia/cfx_dibbase_skia.cpp
+index d1d3861..8301653 100644
+--- a/core/fxge/skia/cfx_dibbase_skia.cpp
++++ b/core/fxge/skia/cfx_dibbase_skia.cpp
+@@ -11,6 +11,7 @@
+ #include <type_traits>
+ #include <utility>
+ 
++#include "core/fxcrt/byteorder.h"
+ #include "core/fxcrt/check_op.h"
+ #include "core/fxcrt/compiler_specific.h"
+ #include "core/fxcrt/fx_2d_size.h"
+@@ -172,8 +173,13 @@ sk_sp<SkImage> CreateSkiaImageFromTransformedDib(
+     ValidateScanlineSize(scanline, min_row_bytes);
+ 
+     for (int column = 0; column < width; ++column) {
+-      UNSAFE_TODO(*output_cursor++) = Traits::Invoke(
++      Result pixel = Traits::Invoke(
+           std::forward<PixelTransform>(pixel_transform), scanline, column);
++      if constexpr (sizeof(Result) == 4) {
++        // ARGB values become pixels with the bytes B, G, R, A.
++        pixel = fxcrt::FromLE32(pixel);
++      }
++      UNSAFE_TODO(*output_cursor++) = pixel;
+     }
+   }
+ 
+diff --git a/core/fxge/skia/fx_skia_device.cpp b/core/fxge/skia/fx_skia_device.cpp
+index c7554bb..491c158 100644
+--- a/core/fxge/skia/fx_skia_device.cpp
++++ b/core/fxge/skia/fx_skia_device.cpp
+@@ -164,11 +164,7 @@ void DebugValidate(const RetainPtr<CFX_DIBitmap>& bitmap) {
+ }
+ 
+ SkColorType Get32BitSkColorType(bool is_rgb_byte_order) {
+-#ifdef ARCH_CPU_BIG_ENDIAN
+-  return is_rgb_byte_order ? kABGR_8888_SkColorType : kARGB_8888_SkColorType;
+-#else
+   return is_rgb_byte_order ? kRGBA_8888_SkColorType : kBGRA_8888_SkColorType;
+-#endif
+ }
+ 
+ SkPathFillType GetAlternateOrWindingFillType(

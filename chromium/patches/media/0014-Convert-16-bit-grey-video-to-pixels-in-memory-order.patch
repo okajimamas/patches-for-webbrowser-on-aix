@@ -1,0 +1,42 @@
+From 351d5a08b22f5f23c73fa4e66e85adb03973a874 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 13:31:20 -0600
+Subject: [PATCH] Convert 16-bit grey video to pixels in memory order
+
+FlipAndConvertY16 stored each pixel as a word with alpha in the highest byte, which is the first byte in memory on big-endian machines.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderers/paint_canvas_video_renderer.cc | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/renderers/paint_canvas_video_renderer.cc b/renderers/paint_canvas_video_renderer.cc
+index 7bdeccd..e4e4c08 100644
+--- a/renderers/paint_canvas_video_renderer.cc
++++ b/renderers/paint_canvas_video_renderer.cc
+@@ -13,10 +13,12 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <bit>
+ #include <limits>
+ #include <numeric>
+ 
+ #include "base/barrier_closure.h"
++#include "base/bit_cast.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/auto_spanification_helper.h"
+ #include "base/containers/span.h"
+@@ -1169,8 +1171,10 @@ void FlipAndConvertY16(const VideoFrame* video_frame,
+       DCHECK_EQ(static_cast<unsigned>(GL_RGBA), format);
+       auto out_row_uint32 = CastSpan<uint32_t>(out_row);
+       std::ranges::transform(row, out_row_uint32.begin(), [](uint16_t value) {
+-        const uint32_t gray_value = value >> 8;
+-        return SkColorSetRGB(gray_value, gray_value, gray_value);
++        // Alpha is the last byte in memory, for RGBA and for BGRA.
++        const uint8_t gray_value = value >> 8;
++        return std::bit_cast<uint32_t>(
++            std::array<uint8_t, 4>{gray_value, gray_value, gray_value, 0xFF});
+       });
+       continue;
+     }

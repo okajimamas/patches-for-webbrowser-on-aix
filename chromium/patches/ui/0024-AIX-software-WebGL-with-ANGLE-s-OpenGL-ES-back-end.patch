@@ -1,0 +1,112 @@
+From 81c6c8b5da0bd7ecc62bb04a6d48eceab7159950 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 19:10:31 -0600
+Subject: [PATCH] AIX: software WebGL with ANGLE's OpenGL ES back end
+
+Takes the place of SwiftShader, which has no code generator for POWER: --enable-unsafe-swiftshader switches it on. Pages are still drawn without OpenGL.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gl/gl_display.cc                         | 12 ++++++++++++
+ gl/gl_features.cc                        |  3 ++-
+ gl/gl_features.h                         |  2 +-
+ gl/init/gl_display_initializer.cc        |  4 ++++
+ ozone/platform/x11/gl_egl_utility_x11.cc |  3 +++
+ 5 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/gl/gl_display.cc b/gl/gl_display.cc
+index 83fd498..fbcae34 100644
+--- a/gl/gl_display.cc
++++ b/gl/gl_display.cc
+@@ -261,6 +261,17 @@ EGLDisplay GetDisplayFromType(
+           display, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE, enabled_angle_features,
+           disabled_angle_features, extra_display_attribs);
+     case ANGLE_SWIFTSHADER:
++#if BUILDFLAG(IS_AIX)
++      // SwiftShader doesn't run here. Use Mesa's llvmpipe instead, which draws
++      // into memory and has no connection to the window system.
++      extra_display_attribs.push_back(
++          EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE);
++      extra_display_attribs.push_back(EGL_PLATFORM_SURFACELESS_MESA);
++      return GetPlatformANGLEDisplay(
++          EGL_DEFAULT_DISPLAY, EGL_PLATFORM_ANGLE_TYPE_OPENGLES_ANGLE,
++          enabled_angle_features, disabled_angle_features,
++          extra_display_attribs);
++#else
+       extra_display_attribs.push_back(EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE);
+       extra_display_attribs.push_back(
+           EGL_PLATFORM_ANGLE_DEVICE_TYPE_SWIFTSHADER_ANGLE);
+@@ -273,6 +284,7 @@ EGLDisplay GetDisplayFromType(
+       return GetPlatformANGLEDisplay(
+           display, EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE, enabled_angle_features,
+           disabled_angle_features, extra_display_attribs);
++#endif  // BUILDFLAG(IS_AIX)
+     case ANGLE_METAL:
+       return GetPlatformANGLEDisplay(
+           display, EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE, enabled_angle_features,
+diff --git a/gl/gl_features.cc b/gl/gl_features.cc
+index eb8172b..40694a9 100644
+--- a/gl/gl_features.cc
++++ b/gl/gl_features.cc
+@@ -262,7 +262,8 @@ bool ShouldFallbackToSWIfGLES3NotSupported() {
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ }
+ 
+-#if BUILDFLAG(ENABLE_SWIFTSHADER)
++// On AIX, ANGLE uses Mesa's llvmpipe in place of SwiftShader.
++#if BUILDFLAG(ENABLE_SWIFTSHADER) || BUILDFLAG(IS_AIX)
+ #if BUILDFLAG(IS_FUCHSIA)
+ // SwiftShader is always used on Fuchsia, sometimes at the system level.
+ bool IsSwiftShaderAllowedByCommandLine(const base::CommandLine* command_line) {
+diff --git a/gl/gl_features.h b/gl/gl_features.h
+index deef9fc..4b10ce3 100644
+--- a/gl/gl_features.h
++++ b/gl/gl_features.h
+@@ -47,7 +47,7 @@ GL_EXPORT void GetANGLEFeaturesFromCommandLineAndFinch(
+ 
+ GL_EXPORT bool ShouldFallbackToSWIfGLES3NotSupported();
+ 
+-#if BUILDFLAG(ENABLE_SWIFTSHADER)
++#if BUILDFLAG(ENABLE_SWIFTSHADER) || BUILDFLAG(IS_AIX)
+ GL_EXPORT BASE_DECLARE_FEATURE(kAllowSwiftShaderFallback);
+ #endif
+ 
+diff --git a/gl/init/gl_display_initializer.cc b/gl/init/gl_display_initializer.cc
+index 9bfadaa..cb48696 100644
+--- a/gl/init/gl_display_initializer.cc
++++ b/gl/init/gl_display_initializer.cc
+@@ -215,8 +215,12 @@ void GetDisplayInitializationParams(bool* supports_angle,
+         gl::GLImplementationParts(gl::ANGLEImplementation::kVulkan)
+             .IsAllowed(allowed_impls);
+     supports_angle_swiftshader =
++#if BUILDFLAG(IS_AIX)
++        g_driver_egl.client_ext.b_EGL_ANGLE_platform_angle_opengl &&
++#else
+         g_driver_egl.client_ext
+             .b_EGL_ANGLE_platform_angle_device_type_swiftshader &&
++#endif
+         gl::GLImplementationParts(gl::ANGLEImplementation::kSwiftShader)
+             .IsAllowed(allowed_impls);
+     supports_angle_opengl_egl =
+diff --git a/ozone/platform/x11/gl_egl_utility_x11.cc b/ozone/platform/x11/gl_egl_utility_x11.cc
+index c020e89..94181e6 100644
+--- a/ozone/platform/x11/gl_egl_utility_x11.cc
++++ b/ozone/platform/x11/gl_egl_utility_x11.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "ui/ozone/platform/x11/gl_egl_utility_x11.h"
+ 
++#include "build/build_config.h"
+ #include "ui/base/x/x11_gl_egl_utility.h"
+ #include "ui/base/x/x11_util.h"
+ 
+@@ -15,7 +16,9 @@ GLEGLUtilityX11::~GLEGLUtilityX11() = default;
+ void GLEGLUtilityX11::GetAdditionalEGLAttributes(
+     EGLenum platform_type,
+     std::vector<EGLAttrib>* display_attributes) {
++#if !BUILDFLAG(IS_AIX)  // Mesa has no connection to the X server.
+   GetPlatformExtraDisplayAttribs(platform_type, display_attributes);
++#endif
+ }
+ 
+ void GLEGLUtilityX11::ChooseEGLAlphaAndBufferSize(EGLint* alpha_size,

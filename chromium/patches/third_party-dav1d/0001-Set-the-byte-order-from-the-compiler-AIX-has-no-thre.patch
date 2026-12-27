@@ -1,0 +1,55 @@
+From c54f88d981ee206601d3d179b074ddaa0e531f51 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:35:49 -0600
+Subject: [PATCH] Set the byte order from the compiler; AIX has no thread names
+ or affinity
+
+The generic configuration said little-endian, which would decode wrongly on big-endian machines without any error.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                            | 2 +-
+ config/linux-noasm/generic/config.h | 8 ++++++++
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index c521fe2..824964f 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -60,7 +60,7 @@ config("public_dav1d_config") {
+     defines = [ "CONFIG_LOG=1" ]
+   }
+ 
+-  if (!is_android && !is_apple && !is_win) {
++  if (!is_android && !is_apple && !is_win && current_os != "aix") {
+     defines += [
+       "HAVE_PTHREAD_GETAFFINITY_NP=1",
+       "HAVE_PTHREAD_SETAFFINITY_NP=1",
+diff --git a/config/linux-noasm/generic/config.h b/config/linux-noasm/generic/config.h
+index 306db59..4b2f5a9 100644
+--- a/config/linux-noasm/generic/config.h
++++ b/config/linux-noasm/generic/config.h
+@@ -37,7 +37,11 @@
+ 
+ #define CONFIG_MACOS_KPERF 0
+ 
++#if defined(__BIG_ENDIAN__)
++#define ENDIANNESS_BIG 1
++#else
+ #define ENDIANNESS_BIG 0
++#endif
+ 
+ #define HAVE_ALIGNED_ALLOC 1
+ 
+@@ -81,7 +85,11 @@
+ 
+ // #define HAVE_PTHREAD_SETAFFINITY_NP 1 -- Controlled by Chomium
+ 
++#if defined(_AIX)
++#define HAVE_PTHREAD_SETNAME_NP 0
++#else
+ #define HAVE_PTHREAD_SETNAME_NP 1
++#endif
+ 
+ #define HAVE_PTHREAD_SET_NAME_NP 0
+ 

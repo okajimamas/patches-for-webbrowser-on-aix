@@ -1,0 +1,31 @@
+From a7dc11d74d796321d86065995916b9cfa621af5a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:46 -0600
+Subject: [PATCH] [maglev][ppc] Clamp negative numbers to 0 for
+ Uint8ClampedArray
+
+ToUint8Clamped only tested for NaN and for values from 255 up; -1.5 was
+stored as 254.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/ppc/maglev-assembler-ppc-inl.h | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/maglev/ppc/maglev-assembler-ppc-inl.h b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 3dda4ae..3eafb52 100644
+--- a/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -759,9 +759,10 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
+                                             Label* max, Label* done) {
+   TemporaryRegisterScope temps(this);
+   DoubleRegister scratch = temps.AcquireScratchDouble();
+-  fcmpu(value, value);
+-  // Set to 0 if NaN.
++  fcmpu(value, kDoubleRegZero);
++  // Set to 0 if NaN or not above 0.
+   bunordered(min);
++  JumpIf(le, min);
+   MacroAssembler::LoadDoubleLiteral(scratch, base::Double(255.0), r0);
+   fcmpu(value, scratch);
+   JumpIf(ge, max);

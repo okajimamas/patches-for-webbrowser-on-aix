@@ -1,0 +1,63 @@
+From 909c808f6cd9fcf7bfb44a420508984d3cd0594d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] AIX: no memory that the system can discard
+
+madvise() has neither MADV_FREE nor MADV_REMOVE.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ memory/discardable_memory.cc        | 8 ++++----
+ memory/discardable_shared_memory.cc | 5 ++++-
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/memory/discardable_memory.cc b/memory/discardable_memory.cc
+index a01cd0d..6385f67 100644
+--- a/memory/discardable_memory.cc
++++ b/memory/discardable_memory.cc
+@@ -14,11 +14,11 @@
+ namespace base {
+ 
+ namespace features {
+-#if BUILDFLAG(IS_POSIX)
++#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_AIX)
+ // Feature flag allowing the use of MADV_FREE discardable memory when there are
+ // multiple supported discardable memory backings.
+ BASE_FEATURE(kMadvFreeDiscardableMemory, base::FEATURE_DISABLED_BY_DEFAULT);
+-#endif  // BUILDFLAG(IS_POSIX)
++#endif  // BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_AIX)
+ 
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ BASE_FEATURE(kDiscardableMemoryBackingTrial, base::FEATURE_DISABLED_BY_DEFAULT);
+@@ -88,13 +88,13 @@ DiscardableMemoryBacking GetDiscardableMemoryBacking() {
+ #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) ||
+         // BUILDFLAG(IS_CHROMEOS)
+ 
+-#if BUILDFLAG(IS_POSIX)
++#if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_AIX)
+   if (base::FeatureList::IsEnabled(
+           base::features::kMadvFreeDiscardableMemory) &&
+       base::GetMadvFreeSupport() == base::MadvFreeSupport::kSupported) {
+     return DiscardableMemoryBacking::kMadvFree;
+   }
+-#endif  // BUILDFLAG(IS_POSIX)
++#endif  // BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_AIX)
+ 
+   return DiscardableMemoryBacking::kSharedMemory;
+ }
+diff --git a/memory/discardable_shared_memory.cc b/memory/discardable_shared_memory.cc
+index 4adee24..a85c86a 100644
+--- a/memory/discardable_shared_memory.cc
++++ b/memory/discardable_shared_memory.cc
+@@ -426,7 +426,10 @@ bool DiscardableSharedMemory::Purge(Time current_time) {
+ // Note: this memory will not be accessed again.  The segment will be
+ // freed asynchronously at a later time, so just do the best
+ // immediately.
+-#if BUILDFLAG(IS_POSIX)
++#if BUILDFLAG(IS_AIX)
++  // AIX can't release pages of a file mapping. They stay until the client
++  // process unmaps the segment.
++#elif BUILDFLAG(IS_POSIX)
+ // Linux and Android provide MADV_REMOVE which is preferred as it has a
+ // behavior that can be verified in tests. Other POSIX flavors (MacOSX, BSDs),
+ // provide MADV_FREE which has the same result but memory is purged lazily.

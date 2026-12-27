@@ -1,0 +1,24 @@
+From 711d6190e1da0d93df1580ae46d8a770aff8c2b8 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:12:29 -0600
+Subject: [PATCH] AIX: count the last page in CountResidentBytes()
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ trace_event/process_memory_dump.cc | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/trace_event/process_memory_dump.cc b/trace_event/process_memory_dump.cc
+index 299240e..010e347 100644
+--- a/trace_event/process_memory_dump.cc
++++ b/trace_event/process_memory_dump.cc
+@@ -156,7 +156,8 @@ std::optional<size_t> ProcessMemoryDump::CountResidentBytes(
+     do {
+       result =
+ #if BUILDFLAG(IS_AIX)
+-          mincore(reinterpret_cast<char*>(chunk_start), chunk_size,
++          // Unlike elsewhere, a partial page at the end isn't counted.
++          mincore(reinterpret_cast<char*>(chunk_start), page_count * page_size,
+                   reinterpret_cast<char*>(vec.data()));
+ #else
+           mincore(reinterpret_cast<void*>(chunk_start), chunk_size, vec.data());

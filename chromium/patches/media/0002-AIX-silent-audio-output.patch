@@ -1,0 +1,25 @@
+From a1193ff5c33445957200e9681218fa5930b143aa Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:50:38 -0600
+Subject: [PATCH] AIX: silent audio output
+
+Without ALSA and PulseAudio, the audio manager for Linux falls back to the fake one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ audio/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/audio/BUILD.gn b/audio/BUILD.gn
+index 0d5c59a..b57670e 100644
+--- a/audio/BUILD.gn
++++ b/audio/BUILD.gn
+@@ -295,7 +295,7 @@ source_set("audio") {
+     deps += [ "//media/base/android:media_jni_headers" ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [ "linux/audio_manager_linux.cc" ]
+   }
+ 

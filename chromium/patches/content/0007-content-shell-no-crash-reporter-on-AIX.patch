@@ -1,0 +1,66 @@
+From c00932aec260b08bf3436fa3a5e0b7acd7e00722 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 15:51:30 -0600
+Subject: [PATCH] content_shell: no crash reporter on AIX
+
+crashpad isn't ported. As on Fuchsia.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ shell/BUILD.gn                   | 4 ++--
+ shell/app/shell_main_delegate.cc | 6 +++---
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/shell/BUILD.gn b/shell/BUILD.gn
+index 1dec60f..a10ac62 100644
+--- a/shell/BUILD.gn
++++ b/shell/BUILD.gn
+@@ -107,7 +107,7 @@ static_library("content_shell_app") {
+       "//ui/native_theme",
+     ]
+   }
+-  if (!is_fuchsia) {
++  if (!is_fuchsia && current_os != "aix") {
+     deps += [
+       "//components/crash/core/app",
+       "//components/crash/core/app:test_support",
+@@ -387,7 +387,7 @@ static_library("content_shell_lib") {
+       "browser/fuchsia_view_presenter.h",
+     ]
+     deps += [ "//third_party/fuchsia-sdk/sdk/fidl/fuchsia.element:fuchsia.element_hlcpp" ]
+-  } else {
++  } else if (current_os != "aix") {
+     deps += [
+       "//components/crash/content/browser",
+       "//components/crash/core/app",
+diff --git a/shell/app/shell_main_delegate.cc b/shell/app/shell_main_delegate.cc
+index 7d1fad8..c52af68 100644
+--- a/shell/app/shell_main_delegate.cc
++++ b/shell/app/shell_main_delegate.cc
+@@ -58,7 +58,7 @@
+ #include "content/shell/android/shell_descriptors.h"
+ #endif
+ 
+-#if !BUILDFLAG(IS_FUCHSIA)
++#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_AIX)
+ #include "components/crash/core/app/crashpad.h"  // nogncheck
+ #endif
+ 
+@@ -104,7 +104,7 @@ enum class LoggingDest {
+ #endif
+ };
+ 
+-#if !BUILDFLAG(IS_FUCHSIA)
++#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_AIX)
+ content::ShellCrashReporterClient& GetShellCrashReporterClient() {
+   static base::NoDestructor<content::ShellCrashReporterClient>
+       shell_crash_client;
+@@ -290,7 +290,7 @@ void ShellMainDelegate::PreSandboxStartup() {
+ // Disable platform crash handling and initialize the crash reporter, if
+ // requested.
+ // TODO(crbug.com/40188745): Implement crash reporter integration for Fuchsia.
+-#if !BUILDFLAG(IS_FUCHSIA)
++#if !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_AIX)
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+           switches::kEnableCrashReporter)) {
+     std::string process_type =

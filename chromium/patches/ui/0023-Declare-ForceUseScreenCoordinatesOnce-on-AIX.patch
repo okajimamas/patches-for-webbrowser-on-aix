@@ -1,0 +1,37 @@
+From 69927dda37a30e5e3379c0e8739e6fd805d0d905 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:05 -0600
+Subject: [PATCH] Declare ForceUseScreenCoordinatesOnce on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ozone/public/ozone_ui_controls_test_helper.cc | 2 +-
+ ozone/public/ozone_ui_controls_test_helper.h  | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/ozone/public/ozone_ui_controls_test_helper.cc b/ozone/public/ozone_ui_controls_test_helper.cc
+index ce27895..cb8a3e6 100644
+--- a/ozone/public/ozone_ui_controls_test_helper.cc
++++ b/ozone/public/ozone_ui_controls_test_helper.cc
+@@ -11,7 +11,7 @@
+ 
+ namespace ui {
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ void OzoneUIControlsTestHelper::ForceUseScreenCoordinatesOnce() {
+   NOTREACHED();
+ }
+diff --git a/ozone/public/ozone_ui_controls_test_helper.h b/ozone/public/ozone_ui_controls_test_helper.h
+index baf2f76..ba11d7e 100644
+--- a/ozone/public/ozone_ui_controls_test_helper.h
++++ b/ozone/public/ozone_ui_controls_test_helper.h
+@@ -62,7 +62,7 @@ class OzoneUIControlsTestHelper {
+   // aura::Window.
+   virtual bool MustUseUiControlsForMoveCursorTo() = 0;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+   virtual void ForceUseScreenCoordinatesOnce();
+ #endif
+ };

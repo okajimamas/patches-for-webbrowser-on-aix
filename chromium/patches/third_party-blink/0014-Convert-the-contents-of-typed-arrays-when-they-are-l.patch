@@ -1,0 +1,1347 @@
+From 3cea21c52bb128dacb42b9de27b6d98066437c87 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 12:31:58 -0600
+Subject: [PATCH] Convert the contents of typed arrays when they are little
+ endian
+
+V8 can store typed arrays as little endian on big-endian targets. Convert the
+elements wherever native code reads or writes them: IDL arguments, ImageData,
+DOMMatrix, Web Audio, WebCodecs, WebXR, sensors, gamepads and others. Direct
+access to elements of more than one byte doesn't compile in this configuration.
+Data passed to WebGL is not converted yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../core/v8/native_value_traits_impl.h        |   2 +-
+ renderer/bindings/core/v8/pass_as_span.h      |  24 ++++
+ renderer/core/geometry/dom_matrix.cc          |   6 +-
+ .../core/geometry/dom_matrix_read_only.cc     |   6 +-
+ renderer/core/html/canvas/image_data.cc       |  16 +++
+ renderer/core/html/canvas/image_data.h        |  22 ++++
+ renderer/core/imagebitmap/image_bitmap.cc     |   1 +
+ renderer/core/typed_arrays/build.gni          |   1 +
+ renderer/core/typed_arrays/dom_typed_array.h  |  67 +++++++++--
+ .../typed_arrays/typed_array_byte_order.h     | 109 ++++++++++++++++++
+ .../ai/language_model_prompt_builder.cc       |  13 ++-
+ .../canvas2d/base_rendering_context_2d.cc     |   2 +
+ .../canvas2d/canvas_2d_recorder_context.cc    |   7 +-
+ .../imagebitmap/image_bitmap_source_util.cc   |   1 +
+ .../modules/gamepad/gamepad_comparisons.cc    |  11 +-
+ renderer/modules/sensor/orientation_sensor.cc |   5 +-
+ renderer/modules/webaudio/audio_buffer.cc     |  42 +++----
+ .../webaudio/audio_buffer_source_handler.cc   |  15 +--
+ .../webaudio/audio_worklet_processor.cc       |  17 +--
+ .../modules/webaudio/biquad_filter_node.cc    |   9 +-
+ .../modules/webaudio/convolver_handler.cc     |  16 ++-
+ renderer/modules/webaudio/iir_filter_node.cc  |   9 +-
+ .../offline_audio_destination_handler.cc      |   6 +-
+ .../modules/webaudio/realtime_analyser.cc     |   6 +-
+ .../webaudio/script_processor_handler.cc      |  17 ++-
+ renderer/modules/webaudio/wave_shaper_node.cc |   8 +-
+ renderer/modules/webcodecs/audio_data.cc      |  20 ++++
+ renderer/modules/webcodecs/video_frame.cc     |  32 +++++
+ .../webgl/webgl_rendering_context_base.cc     |   1 +
+ .../webgl/webgl_shader_pixel_local_storage.cc |  25 ++--
+ renderer/modules/xr/xr_frame.cc               |  15 ++-
+ renderer/modules/xr/xr_light_estimate.cc      |   9 +-
+ renderer/modules/xr/xr_utils.cc               |   6 +-
+ .../xr/xr_visibility_mask_change_event.cc     |   5 +-
+ 34 files changed, 445 insertions(+), 106 deletions(-)
+ create mode 100644 renderer/core/typed_arrays/typed_array_byte_order.h
+
+diff --git a/renderer/bindings/core/v8/native_value_traits_impl.h b/renderer/bindings/core/v8/native_value_traits_impl.h
+index 0fd66657..eca4bb46 100644
+--- a/renderer/bindings/core/v8/native_value_traits_impl.h
++++ b/renderer/bindings/core/v8/native_value_traits_impl.h
+@@ -1713,7 +1713,7 @@ struct NativeValueTraits<T> : public NativeValueTraitsBase<T> {
+         }
+         result.MaybeSetArrayBuffer(view->Buffer());
+       }
+-      result.Assign(view->GetContents(result.GetInlineStorage()));
++      result.AssignTypedArray(view->GetContents(result.GetInlineStorage()));
+       return result;
+     }
+     if constexpr (T::allow_sequence) {
+diff --git a/renderer/bindings/core/v8/pass_as_span.h b/renderer/bindings/core/v8/pass_as_span.h
+index 70bd75fd..808d6294 100644
+--- a/renderer/bindings/core/v8/pass_as_span.h
++++ b/renderer/bindings/core/v8/pass_as_span.h
+@@ -9,7 +9,10 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/memory/stack_allocated.h"
++#include "base/numerics/safe_conversions.h"
+ #include "third_party/blink/renderer/core/core_export.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
++#include "third_party/blink/renderer/platform/wtf/vector.h"
+ 
+ namespace blink {
+ 
+@@ -100,12 +103,30 @@ class SpanWithInlineStorage {
+     bytes_.MaybeSetArrayBuffer(array_buffer);
+   }
+   void Assign(base::span<const uint8_t> span) { bytes_.Assign(span); }
++  // Assigns the contents of a typed array.
++  void AssignTypedArray(base::span<const uint8_t> contents) {
++    if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
++      converted_.resize(
++          base::checked_cast<wtf_size_t>(contents.size() / sizeof(T)));
++      // SAFETY: These are the bytes of `converted_`.
++      auto bytes = UNSAFE_BUFFERS(
++          base::span(reinterpret_cast<uint8_t*>(converted_.data()),
++                     converted_.size() * sizeof(T)));
++      bytes.copy_from(contents.first(bytes.size()));
++      ReverseTypedArrayElements(bytes, sizeof(T));
++      bytes_.Assign(base::span<const uint8_t>(bytes));
++    } else {
++      bytes_.Assign(contents);
++    }
++  }
+   v8::MemorySpan<uint8_t> GetInlineStorage() {
+     return bytes_.GetInlineStorage();
+   }
+ 
+  private:
+   ByteSpanWithInlineStorage<kPerformDetachCheck> bytes_;
++  // Used if the array isn't in the byte order of the machine.
++  Vector<T> converted_;
+ };
+ 
+ template <typename T, bool kPerformDetachCheck>
+@@ -124,6 +145,9 @@ class SpanOrVector {
+     span_.MaybeSetArrayBuffer(array_buffer);
+   }
+   void Assign(base::span<const uint8_t> span) { span_.Assign(span); }
++  void AssignTypedArray(base::span<const uint8_t> contents) {
++    span_.AssignTypedArray(contents);
++  }
+   void Assign(Vector<T> vec) {
+     vector_ = std::move(vec);
+     base::span<const uint8_t> byte_span;
+diff --git a/renderer/core/geometry/dom_matrix.cc b/renderer/core/geometry/dom_matrix.cc
+index d6b9bad8..db0eda28 100644
+--- a/renderer/core/geometry/dom_matrix.cc
++++ b/renderer/core/geometry/dom_matrix.cc
+@@ -74,7 +74,8 @@ DOMMatrix* DOMMatrix::fromFloat32Array(NotShared<DOMFloat32Array> float32_array,
+         "for a 3D matrix.");
+     return nullptr;
+   }
+-  return MakeGarbageCollected<DOMMatrix>(float32_array->AsSpan());
++  Vector<float> values = float32_array->ToVector();
++  return MakeGarbageCollected<DOMMatrix>(base::span(values));
+ }
+ 
+ DOMMatrix* DOMMatrix::fromFloat64Array(NotShared<DOMFloat64Array> float64_array,
+@@ -85,7 +86,8 @@ DOMMatrix* DOMMatrix::fromFloat64Array(NotShared<DOMFloat64Array> float64_array,
+         "for a 3D matrix.");
+     return nullptr;
+   }
+-  return MakeGarbageCollected<DOMMatrix>(float64_array->AsSpan());
++  Vector<double> values = float64_array->ToVector();
++  return MakeGarbageCollected<DOMMatrix>(base::span(values));
+ }
+ 
+ template <typename T>
+diff --git a/renderer/core/geometry/dom_matrix_read_only.cc b/renderer/core/geometry/dom_matrix_read_only.cc
+index ffa3ce9c..6b4ccc4c 100644
+--- a/renderer/core/geometry/dom_matrix_read_only.cc
++++ b/renderer/core/geometry/dom_matrix_read_only.cc
+@@ -159,7 +159,8 @@ DOMMatrixReadOnly* DOMMatrixReadOnly::fromFloat32Array(
+         "for 3D matrix.");
+     return nullptr;
+   }
+-  base::span<const float> sequence = float32_array->AsSpan();
++  const Vector<float> values = float32_array->ToVector();
++  base::span<const float> sequence = values;
+   return MakeGarbageCollected<DOMMatrixReadOnly>(sequence);
+ }
+ 
+@@ -172,7 +173,8 @@ DOMMatrixReadOnly* DOMMatrixReadOnly::fromFloat64Array(
+         "for a 3D matrix.");
+     return nullptr;
+   }
+-  base::span<const double> sequence = float64_array->AsSpan();
++  const Vector<double> values = float64_array->ToVector();
++  base::span<const double> sequence = values;
+   return MakeGarbageCollected<DOMMatrixReadOnly>(sequence);
+ }
+ 
+diff --git a/renderer/core/html/canvas/image_data.cc b/renderer/core/html/canvas/image_data.cc
+index efb2734e..d99b0d03 100644
+--- a/renderer/core/html/canvas/image_data.cc
++++ b/renderer/core/html/canvas/image_data.cc
+@@ -33,6 +33,7 @@
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_float16array_float32array_uint8clampedarray.h"
+ #include "third_party/blink/renderer/core/html/canvas/predefined_color_space.h"
+ #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "v8/include/v8.h"
+ 
+@@ -369,6 +370,21 @@ SkPixmap ImageData::GetSkPixmap() const {
+   return SkPixmap(info, data.data(), info.minRowBytes());
+ }
+ 
++void ImageData::ReverseByteOrder() const {
++  if constexpr (kReverseTypedArrayElements) {
++    switch (color_type_) {
++      case kRGBA_F16_SkColorType:
++        ReverseTypedArrayElements(RawByteSpan(), 2);
++        break;
++      case kRGBA_F32_SkColorType:
++        ReverseTypedArrayElements(RawByteSpan(), 4);
++        break;
++      default:
++        break;
++    }
++  }
++}
++
+ void ImageData::Trace(Visitor* visitor) const {
+   visitor->Trace(settings_);
+   visitor->Trace(data_);
+diff --git a/renderer/core/html/canvas/image_data.h b/renderer/core/html/canvas/image_data.h
+index 52ca0797..d50aae36 100644
+--- a/renderer/core/html/canvas/image_data.h
++++ b/renderer/core/html/canvas/image_data.h
+@@ -198,8 +198,28 @@ class CORE_EXPORT ImageData final : public ScriptWrappable,
+   base::span<uint8_t> RawByteSpan() const;
+ 
+   // Return an SkPixmap that references this data directly.
++  // The pixels of an array of floats are only valid inside a
++  // ScopedNativeByteOrder.
+   SkPixmap GetSkPixmap() const;
+ 
++  // Keeps the pixels in the byte order of the machine, which may not be that of
++  // typed arrays. No script may run meanwhile.
++  class CORE_EXPORT ScopedNativeByteOrder {
++    STACK_ALLOCATED();
++
++   public:
++    explicit ScopedNativeByteOrder(const ImageData* image_data)
++        : image_data_(image_data) {
++      image_data_->ReverseByteOrder();
++    }
++    ScopedNativeByteOrder(const ScopedNativeByteOrder&) = delete;
++    ScopedNativeByteOrder& operator=(const ScopedNativeByteOrder&) = delete;
++    ~ScopedNativeByteOrder() { image_data_->ReverseByteOrder(); }
++
++   private:
++    const ImageData* image_data_;
++  };
++
+   // ImageBitmapSource implementation
+   ImageBitmapSourceStatus CheckUsability() const override { return base::ok(); }
+   ScriptPromise<ImageBitmap> CreateImageBitmap(
+@@ -216,6 +236,8 @@ class CORE_EXPORT ImageData final : public ScriptWrappable,
+       v8::Local<v8::Object> wrapper) override;
+ 
+  private:
++  void ReverseByteOrder() const;
++
+   gfx::Size size_;
+   // TODO(https://crbug.com/1198606): Remove this.
+   Member<ImageDataSettings> settings_;
+diff --git a/renderer/core/imagebitmap/image_bitmap.cc b/renderer/core/imagebitmap/image_bitmap.cc
+index 4377b610..7062a647 100644
+--- a/renderer/core/imagebitmap/image_bitmap.cc
++++ b/renderer/core/imagebitmap/image_bitmap.cc
+@@ -447,6 +447,7 @@ ImageBitmap::ImageBitmap(ImageData* data,
+     return;
+ 
+   // Create a StaticBitmapImage that directly references the ImageData pixels.
++  ImageData::ScopedNativeByteOrder native_byte_order(data);
+   SkPixmap pm = data->GetSkPixmap();
+   auto sk_data = SkData::MakeWithoutCopy(pm.addr(), pm.computeByteSize());
+   auto image = StaticBitmapImage::Create(sk_data, pm.info(),
+diff --git a/renderer/core/typed_arrays/build.gni b/renderer/core/typed_arrays/build.gni
+index b4261c0d..52b031da 100644
+--- a/renderer/core/typed_arrays/build.gni
++++ b/renderer/core/typed_arrays/build.gni
+@@ -19,6 +19,7 @@ blink_core_sources_typed_arrays = [
+   "dom_shared_array_buffer.h",
+   "dom_typed_array.cc",
+   "dom_typed_array.h",
++  "typed_array_byte_order.h",
+ ]
+ 
+ blink_core_tests_typed_arrays = [
+diff --git a/renderer/core/typed_arrays/dom_typed_array.h b/renderer/core/typed_arrays/dom_typed_array.h
+index 2f4c95d9..205aa72d 100644
+--- a/renderer/core/typed_arrays/dom_typed_array.h
++++ b/renderer/core/typed_arrays/dom_typed_array.h
+@@ -5,8 +5,14 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_TYPED_ARRAYS_DOM_TYPED_ARRAY_H_
+ #define THIRD_PARTY_BLINK_RENDERER_CORE_TYPED_ARRAYS_DOM_TYPED_ARRAY_H_
+ 
++#include <type_traits>
++
++#include "base/compiler_specific.h"
++#include "base/numerics/safe_conversions.h"
+ #include "third_party/blink/renderer/core/core_export.h"
+ #include "third_party/blink/renderer/core/typed_arrays/dom_array_buffer_view.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
++#include "third_party/blink/renderer/platform/wtf/vector.h"
+ #include "v8/include/v8.h"
+ 
+ namespace blink {
+@@ -19,6 +25,8 @@ class DOMTypedArray final : public DOMArrayBufferView {
+ 
+  public:
+   using ValueType = T;
++  static constexpr bool kNativeByteOrder =
++      !kReverseTypedArrayElements || sizeof(T) == 1;
+ 
+   static ThisType* Create(DOMArrayBufferBase* buffer,
+                           size_t byte_offset,
+@@ -37,7 +45,7 @@ class DOMTypedArray final : public DOMArrayBufferView {
+     DOMArrayBuffer* buffer =
+         DOMArrayBuffer::CreateUninitialized(array.size(), sizeof(ValueType));
+     ThisType* typed_array = Create(buffer, 0, array.size());
+-    typed_array->AsSpan().copy_from(array);
++    typed_array->CopyFrom(array);
+     return typed_array;
+   }
+ 
+@@ -52,7 +60,7 @@ class DOMTypedArray final : public DOMArrayBufferView {
+   {
+     ThisType* typed_array = CreateUninitializedOrNull(array.size());
+     if (typed_array) {
+-      typed_array->AsSpan().copy_from(array);
++      typed_array->CopyFrom(array);
+     }
+     return typed_array;
+   }
+@@ -70,19 +78,61 @@ class DOMTypedArray final : public DOMArrayBufferView {
+     CHECK(VerifySubRange(dom_array_buffer, byte_offset, length));
+   }
+ 
+-  ValueType* Data() const { return static_cast<ValueType*>(BaseAddress()); }
++  // Only for arrays whose elements are in the byte order of the machine.
++  ValueType* Data() const
++    requires(kNativeByteOrder)
++  {
++    return static_cast<ValueType*>(BaseAddress());
++  }
++
++  // The elements in the byte order of typed arrays. See
++  // typed_array_byte_order.h for how to read and write them.
++  ValueType* StoredData() const {
++    return static_cast<ValueType*>(BaseAddress());
++  }
++
++  // Copies all elements to `destination`, which has the same length.
++  void CopyTo(base::span<std::remove_const_t<ValueType>> destination) const {
++    CHECK_EQ(destination.size(), length());
++    CopyFromTypedArray<ValueType>(destination.data(), StoredData(), length());
++  }
++
++  Vector<ValueType> ToVector() const {
++    Vector<ValueType> result(base::checked_cast<wtf_size_t>(length()));
++    CopyTo(base::span(result));
++    return result;
++  }
+ 
+-  ValueType* DataMaybeShared() const {
++  // Copies `source` to the elements from `offset` on.
++  void CopyFrom(base::span<const ValueType> source, size_t offset = 0) {
++    CHECK_LE(offset, length());
++    CHECK_LE(source.size(), length() - offset);
++    UNSAFE_TODO(CopyToTypedArray<ValueType>(StoredData() + offset,
++                                            source.data(), source.size()));
++  }
++
++  void SetItem(size_t index, ValueType value) {
++    CHECK_LT(index, length());
++    UNSAFE_TODO(StoreTypedArrayElement<ValueType>(StoredData() + index, value));
++  }
++
++  ValueType* DataMaybeShared() const
++    requires(kNativeByteOrder)
++  {
+     return reinterpret_cast<ValueType*>(BaseAddressMaybeShared());
+   }
+ 
+-  base::span<ValueType> AsSpan() const {
++  base::span<ValueType> AsSpan() const
++    requires(kNativeByteOrder)
++  {
+     // SAFETY: Data() and length() guarantee the span is valid
+     return UNSAFE_BUFFERS(
+         base::span(static_cast<ValueType*>(Data()), length()));
+   }
+ 
+-  base::span<ValueType> AsSpanMaybeShared() const {
++  base::span<ValueType> AsSpanMaybeShared() const
++    requires(kNativeByteOrder)
++  {
+     // SAFETY: DataMaybeShared() and length() guarantee the span is valid
+     return UNSAFE_BUFFERS(
+         base::span(static_cast<ValueType*>(DataMaybeShared()), length()));
+@@ -98,7 +148,10 @@ class DOMTypedArray final : public DOMArrayBufferView {
+ 
+   // Invoked by the indexed getter. Does not perform range checks; caller
+   // is responsible for doing so and returning undefined as necessary.
+-  ValueType Item(size_t index) const { return AsSpan()[index]; }
++  ValueType Item(size_t index) const {
++    CHECK_LT(index, length());
++    return UNSAFE_TODO(LoadTypedArrayElement<ValueType>(StoredData() + index));
++  }
+ 
+   v8::Local<v8::Value> Wrap(ScriptState*) override;
+ 
+diff --git a/renderer/core/typed_arrays/typed_array_byte_order.h b/renderer/core/typed_arrays/typed_array_byte_order.h
+new file mode 100644
+index 00000000..9dce4af2
+--- /dev/null
++++ b/renderer/core/typed_arrays/typed_array_byte_order.h
+@@ -0,0 +1,109 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_TYPED_ARRAYS_TYPED_ARRAY_BYTE_ORDER_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_TYPED_ARRAYS_TYPED_ARRAY_BYTE_ORDER_H_
++
++#include <algorithm>
++#include <bit>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <type_traits>
++
++#include "base/bit_cast.h"
++#include "base/compiler_specific.h"
++#include "base/containers/span.h"
++#include "v8/include/v8config.h"
++
++namespace blink {
++
++// V8 stores the elements of typed arrays in the byte order of the machine, or
++// as little endian on big-endian machines if V8_LITTLE_ENDIAN_TYPED_ARRAYS is
++// defined. All native code that reads or writes elements of more than one byte
++// has to use the functions below. Copies between typed arrays don't need them.
++#if defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
++inline constexpr bool kReverseTypedArrayElements = true;
++#else
++inline constexpr bool kReverseTypedArrayElements = false;
++#endif
++
++// Changes elements of `element_size` bytes in place from the byte order of
++// typed arrays to that of the machine, or back.
++inline void ReverseTypedArrayElements(base::span<uint8_t> bytes,
++                                      size_t element_size) {
++  if constexpr (kReverseTypedArrayElements) {
++    if (element_size > 1) {
++      while (bytes.size() >= element_size) {
++        std::ranges::reverse(bytes.take_first(element_size));
++      }
++    }
++  }
++}
++
++namespace internal {
++
++// Reversed elements are only handled as integers.
++template <typename T>
++using TypedArrayBits = std::conditional_t<
++    sizeof(T) == 1,
++    uint8_t,
++    std::conditional_t<
++        sizeof(T) == 2,
++        uint16_t,
++        std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>>>;
++
++template <typename Bits>
++inline Bits ReverseTypedArrayBits(Bits bits) {
++  if constexpr (!kReverseTypedArrayElements || sizeof(Bits) == 1) {
++    return bits;
++  } else {
++    return std::byteswap(bits);
++  }
++}
++
++}  // namespace internal
++
++// `source` or `destination` are the elements of a typed array.
++template <typename T>
++inline T LoadTypedArrayElement(const T* source) {
++  internal::TypedArrayBits<T> bits;
++  UNSAFE_TODO(memcpy(&bits, source, sizeof(T)));
++  return base::bit_cast<T>(internal::ReverseTypedArrayBits(bits));
++}
++
++template <typename T>
++inline void StoreTypedArrayElement(T* destination, T value) {
++  const auto bits = internal::ReverseTypedArrayBits(
++      base::bit_cast<internal::TypedArrayBits<T>>(value));
++  UNSAFE_TODO(memcpy(destination, &bits, sizeof(T)));
++}
++
++template <typename T>
++inline void CopyFromTypedArray(T* destination,
++                               const T* source,
++                               size_t length) {
++  if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
++    for (size_t i = 0; i < length; ++i) {
++      UNSAFE_TODO(destination[i] = LoadTypedArrayElement(source + i));
++    }
++  } else if (length) {
++    UNSAFE_TODO(memmove(destination, source, length * sizeof(T)));
++  }
++}
++
++template <typename T>
++inline void CopyToTypedArray(T* destination, const T* source, size_t length) {
++  if constexpr (kReverseTypedArrayElements && sizeof(T) > 1) {
++    for (size_t i = 0; i < length; ++i) {
++      UNSAFE_TODO(StoreTypedArrayElement(destination + i, source[i]));
++    }
++  } else if (length) {
++    UNSAFE_TODO(memmove(destination, source, length * sizeof(T)));
++  }
++}
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_TYPED_ARRAYS_TYPED_ARRAY_BYTE_ORDER_H_
+diff --git a/renderer/modules/ai/language_model_prompt_builder.cc b/renderer/modules/ai/language_model_prompt_builder.cc
+index a14788ad..4640c5e9 100644
+--- a/renderer/modules/ai/language_model_prompt_builder.cc
++++ b/renderer/modules/ai/language_model_prompt_builder.cc
+@@ -26,6 +26,7 @@
+ #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
+ #include "third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.h"
+ #include "third_party/blink/renderer/core/streams/readable_stream.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/modules/ai/language_model.h"
+ #include "third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_factories.h"
+ #include "third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_source_util.h"
+@@ -487,7 +488,7 @@ void LanguageModelPromptBuilder::ToMojo(AudioBuffer* audio_buffer,
+           << audio_buffer->sampleRate() << "Hz, len:" << audio_buffer->length();
+   scoped_refptr<AudioBus> bus =
+       AudioBus::Create(audio_buffer->numberOfChannels(), audio_buffer->length(),
+-                       /*allocate=*/false);
++                       /*allocate=*/kReverseTypedArrayElements);
+   bus->SetSampleRate(audio_buffer->sampleRate());
+   for (unsigned i = 0; i < audio_buffer->numberOfChannels(); ++i) {
+     if (audio_buffer->getChannelData(i)->length() != audio_buffer->length()) {
+@@ -496,8 +497,14 @@ void LanguageModelPromptBuilder::ToMojo(AudioBuffer* audio_buffer,
+           DOMException::GetErrorName(DOMExceptionCode::kNotSupportedError)));
+       return;
+     }
+-    bus->SetChannelMemory(i, audio_buffer->getChannelData(i)->Data(),
+-                          audio_buffer->getChannelData(i)->length());
++    NotShared<DOMFloat32Array> channel_data = audio_buffer->getChannelData(i);
++    if constexpr (kReverseTypedArrayElements) {
++      channel_data->CopyTo(
++          bus->Channel(i)->MutableSpan().first(channel_data->length()));
++    } else {
++      bus->SetChannelMemory(i, channel_data->StoredData(),
++                            channel_data->length());
++    }
+   }
+ 
+   auto audio_data = on_device_model::mojom::blink::AudioData::New();
+diff --git a/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index 07df84ea..c05dd3c4 100644
+--- a/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -513,6 +513,7 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+       return image_data;
+     }
+ 
++    ImageData::ScopedNativeByteOrder native_byte_order(image_data);
+     SkPixmap image_data_pixmap = image_data->GetSkPixmap();
+     const bool read_pixels_successful =
+         snapshot->PaintImageForCurrentFrame().readPixels(
+@@ -596,6 +597,7 @@ void BaseRenderingContext2D::putImageData(ImageData* data,
+   gfx::Rect source_rect = dest_rect;
+   source_rect.Offset(-dest_offset);
+ 
++  ImageData::ScopedNativeByteOrder native_byte_order(data);
+   SkPixmap data_pixmap = data->GetSkPixmap();
+ 
+   // WritePixels (called by PutByteArray) requires that the source and
+diff --git a/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+index 83d50da7..4ed39ad8 100644
+--- a/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
++++ b/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+@@ -2508,8 +2508,9 @@ scoped_refptr<cc::RefCountedBuffer<SkPoint>> MakeSkPointBuffer(
+   static_assert(sizeof(SkPoint) == sizeof(float) * 2);
+ 
+   std::vector<SkPoint> skpoints(array->length() / 2);
+-  base::as_writable_byte_span(base::allow_nonunique_obj, skpoints)
+-      .copy_from(array->ByteSpan());
++  auto bytes = base::as_writable_byte_span(base::allow_nonunique_obj, skpoints);
++  bytes.copy_from(array->ByteSpan());
++  ReverseTypedArrayElements(bytes, sizeof(float));
+ 
+   return base::MakeRefCounted<cc::RefCountedBuffer<SkPoint>>(
+       std::move(skpoints));
+@@ -2548,7 +2549,7 @@ Mesh2DIndexBuffer* Canvas2DRecorderContext::createMesh2DIndexBuffer(
+         "uints.");
+     return nullptr;
+   }
+-  auto data = array->AsSpan();
++  const Vector<uint16_t> data = array->ToVector();
+   return MakeGarbageCollected<Mesh2DIndexBuffer>(
+       base::MakeRefCounted<cc::RefCountedBuffer<uint16_t>>(
+           std::vector<uint16_t>(data.begin(), data.end())));
+diff --git a/renderer/modules/canvas/imagebitmap/image_bitmap_source_util.cc b/renderer/modules/canvas/imagebitmap/image_bitmap_source_util.cc
+index 283bd33c..e933ee23 100644
+--- a/renderer/modules/canvas/imagebitmap/image_bitmap_source_util.cc
++++ b/renderer/modules/canvas/imagebitmap/image_bitmap_source_util.cc
+@@ -41,6 +41,7 @@ std::optional<SkBitmap> GetBitmapFromImageData(
+     return std::nullopt;
+   }
+ 
++  ImageData::ScopedNativeByteOrder native_byte_order(image_data);
+   SkPixmap image_data_pixmap = image_data->GetSkPixmap();
+   SkBitmap sk_bitmap;
+   // Pass 0 for rowBytes to have SkBitmap calculate minimum valid size.
+diff --git a/renderer/modules/gamepad/gamepad_comparisons.cc b/renderer/modules/gamepad/gamepad_comparisons.cc
+index 4a94390e..efad2ad9 100644
+--- a/renderer/modules/gamepad/gamepad_comparisons.cc
++++ b/renderer/modules/gamepad/gamepad_comparisons.cc
+@@ -17,8 +17,13 @@ namespace {
+ const double kButtonActivationThreshold = 0.9;
+ 
+ template <typename T>
+-auto AsSpan(const T& collection) {
+-  return collection.AsSpan();
++auto Elements(const T& collection) {
++  // The elements of typed arrays may have another byte order.
++  if constexpr (requires { collection.ToVector(); }) {
++    return collection.ToVector();
++  } else {
++    return collection.AsSpan();
++  }
+ }
+ 
+ template <size_t N>
+@@ -39,7 +44,7 @@ bool Compare(const Collection* old_array,
+              Pred pred = Pred{}) {
+   if (old_array && new_array) {
+     // Both arrays are non-null.
+-    return !std::ranges::equal(AsSpan(*old_array), AsSpan(*new_array), pred);
++    return !std::ranges::equal(Elements(*old_array), Elements(*new_array), pred);
+   } else if (old_array != new_array) {
+     // Exactly one array is non-null.
+     return true;
+diff --git a/renderer/modules/sensor/orientation_sensor.cc b/renderer/modules/sensor/orientation_sensor.cc
+index 84085ea3..2c8979fc 100644
+--- a/renderer/modules/sensor/orientation_sensor.cc
++++ b/renderer/modules/sensor/orientation_sensor.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/modules/sensor/orientation_sensor.h"
+ 
++#include <array>
++
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_dommatrix_float32array_float64array.h"
+ #include "third_party/blink/renderer/core/geometry/dom_matrix.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+@@ -26,7 +28,7 @@ void DoPopulateMatrix(T* target_matrix,
+                       double y,
+                       double z,
+                       double w) {
+-  auto out = target_matrix->AsSpan();
++  std::array<typename T::ValueType, 16> out;
+   out[0] = 1.0 - 2 * (y * y + z * z);
+   out[1] = 2 * (x * y - z * w);
+   out[2] = 2 * (x * z + y * w);
+@@ -43,6 +45,7 @@ void DoPopulateMatrix(T* target_matrix,
+   out[13] = 0.0;
+   out[14] = 0.0;
+   out[15] = 1.0;
++  target_matrix->CopyFrom(out);
+ }
+ 
+ template <>
+diff --git a/renderer/modules/webaudio/audio_buffer.cc b/renderer/modules/webaudio/audio_buffer.cc
+index 40a355de..7ae6a52e 100644
+--- a/renderer/modules/webaudio/audio_buffer.cc
++++ b/renderer/modules/webaudio/audio_buffer.cc
+@@ -28,6 +28,7 @@
+ 
+ #include "third_party/blink/renderer/modules/webaudio/audio_buffer.h"
+ 
++#include <algorithm>
+ #include <memory>
+ 
+ #include "base/compiler_specific.h"
+@@ -193,9 +194,7 @@ AudioBuffer::AudioBuffer(AudioBus* bus)
+       return;
+     }
+ 
+-    const float* src = bus->Channel(i)->Data();
+-    float* dst = channel_data_array->Data();
+-    UNSAFE_TODO(memmove(dst, src, length_ * sizeof(*dst)));
++    channel_data_array->CopyFrom(bus->Channel(i)->Span().first(length_));
+     channels_.push_back(channel_data_array);
+   }
+ }
+@@ -250,22 +249,22 @@ void AudioBuffer::copyFromChannel(NotShared<DOMFloat32Array> destination,
+     return;
+   }
+ 
+-  base::span<const float> src = channels_[channel_number].Get()->AsSpan();
+-  base::span<float> dst = destination->AsSpan();
++  // Both are typed arrays, so this is a copy of bytes.
++  constexpr size_t kSize = sizeof(float);
++  const DOMFloat32Array* src = channels_[channel_number].Get();
+ 
+   // We don't need to copy anything if a) the buffer offset is past the end of
+   // the AudioBuffer or b) the internal `Data()` of is a zero-length
+   // `Float32Array`, which can result a nullptr.
+-  if (buffer_offset >= src.size() || dst.size() <= 0) {
++  if (buffer_offset >= src->length() || destination->length() <= 0) {
+     return;
+   }
+ 
+-  size_t count = std::min(dst.size(), src.size() - buffer_offset);
++  size_t count =
++      std::min(destination->length(), src->length() - buffer_offset);
+ 
+-  DCHECK(src.data());
+-  DCHECK(dst.data());
+-
+-  dst.first(count).copy_from(src.subspan(buffer_offset, count));
++  destination->ByteSpan().first(count * kSize).copy_from(
++      src->ByteSpan().subspan(buffer_offset * kSize, count * kSize));
+ }
+ 
+ void AudioBuffer::copyToChannel(NotShared<DOMFloat32Array> source,
+@@ -294,29 +293,26 @@ void AudioBuffer::copyToChannel(NotShared<DOMFloat32Array> source,
+     return;
+   }
+ 
+-  base::span<float> dst = channels_[channel_number].Get()->AsSpan();
++  // Both are typed arrays, so this is a copy of bytes.
++  constexpr size_t kSize = sizeof(float);
++  const DOMFloat32Array* dst = channels_[channel_number].Get();
+ 
+-  if (buffer_offset >= dst.size()) {
++  if (buffer_offset >= dst->length()) {
+     // Nothing to copy if the buffer offset is past the end of the AudioBuffer.
+     return;
+   }
+ 
+-  size_t count = dst.size() - buffer_offset;
+-
+-  base::span<const float> src = source->AsSpan();
+-  count = std::min(src.size(), count);
+-
+-  DCHECK(src.data());
+-  DCHECK(dst.data());
++  size_t count = std::min(source->length(), dst->length() - buffer_offset);
+ 
+-  dst.subspan(buffer_offset, count).copy_from(src.first(count));
++  dst->ByteSpan()
++      .subspan(buffer_offset * kSize, count * kSize)
++      .copy_from(source->ByteSpan().first(count * kSize));
+ }
+ 
+ void AudioBuffer::Zero() {
+   for (unsigned i = 0; i < channels_.size(); ++i) {
+     if (NotShared<DOMFloat32Array> array = getChannelData(i)) {
+-      float* data = array->Data();
+-      UNSAFE_TODO(memset(data, 0, length() * sizeof(*data)));
++      std::ranges::fill(array->ByteSpan(), 0);
+     }
+   }
+ }
+diff --git a/renderer/modules/webaudio/audio_buffer_source_handler.cc b/renderer/modules/webaudio/audio_buffer_source_handler.cc
+index cee01034..e82b77dd 100644
+--- a/renderer/modules/webaudio/audio_buffer_source_handler.cc
++++ b/renderer/modules/webaudio/audio_buffer_source_handler.cc
+@@ -9,6 +9,7 @@
+ #include "base/compiler_specific.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_buffer_source_options.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_graph_tracer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_output.h"
+ #include "third_party/blink/renderer/modules/webaudio/base_audio_context.h"
+@@ -290,9 +291,9 @@ bool AudioBufferSourceHandler::RenderFromBuffer(
+         // source_channels[i] is null.
+         UNSAFE_TODO({
+           if (source_channels[i]) {
+-            memcpy(destination_channels[i] + write_index,
+-                   source_channels[i] + read_index,
+-                   sizeof(float) * frames_this_time);
++            CopyFromTypedArray(destination_channels[i] + write_index,
++                               source_channels[i] + read_index,
++                               frames_this_time);
+           } else {
+             // Recall that a floating-point zero is represented by 4 bytes of 0.
+             memset(destination_channels[i] + write_index, 0,
+@@ -357,12 +358,12 @@ bool AudioBufferSourceHandler::RenderFromBuffer(
+             if (read_index == read_index2 && read_index >= 1) {
+               // We're at the end of the buffer, so just linearly extrapolate
+               // from the last two samples.
+-              double sample1 = source[read_index - 1];
+-              double sample2 = source[read_index];
++              double sample1 = LoadTypedArrayElement(source + read_index - 1);
++              double sample2 = LoadTypedArrayElement(source + read_index);
+               sample = sample2 + (sample2 - sample1) * interpolation_factor;
+             } else {
+-              double sample1 = source[read_index];
+-              double sample2 = source[read_index2];
++              double sample1 = LoadTypedArrayElement(source + read_index);
++              double sample2 = LoadTypedArrayElement(source + read_index2);
+               sample = (1.0 - interpolation_factor) * sample1 +
+                        interpolation_factor * sample2;
+             }
+diff --git a/renderer/modules/webaudio/audio_worklet_processor.cc b/renderer/modules/webaudio/audio_worklet_processor.cc
+index defc2c6b..1666d817 100644
+--- a/renderer/modules/webaudio/audio_worklet_processor.cc
++++ b/renderer/modules/webaudio/audio_worklet_processor.cc
+@@ -10,6 +10,7 @@
+ #include "third_party/blink/renderer/bindings/core/v8/worker_or_worklet_script_controller.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_blink_audio_worklet_process_callback.h"
+ #include "third_party/blink/renderer/core/messaging/message_port.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/core/workers/worker_global_scope.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_buffer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_worklet_global_scope.h"
+@@ -209,9 +210,8 @@ void CopyPortToArrayBuffers(v8::Isolate* isolate,
+       auto backing_store = array_buffers[bus_index][channel_index]
+                                .Get(isolate)
+                                ->GetBackingStore();
+-      UNSAFE_TODO(memcpy(backing_store->Data(),
+-                         audio_bus->Channel(channel_index)->Data(),
+-                         bus_length * sizeof(float)));
++      CopyToTypedArray(static_cast<float*>(backing_store->Data()),
++                       audio_bus->Channel(channel_index)->Data(), bus_length);
+     }
+   }
+ }
+@@ -235,8 +235,9 @@ void CopyArrayBuffersToPort(v8::Isolate* isolate,
+       // An ArrayBuffer might be transferred. So we need to check the byte
+       // length and silence the output buffer if needed.
+       if (backing_store->ByteLength() == bus_length) {
+-        UNSAFE_TODO(memcpy(audio_bus->Channel(channel_index)->MutableData(),
+-                           backing_store->Data(), bus_length));
++        CopyFromTypedArray(audio_bus->Channel(channel_index)->MutableData(),
++                           static_cast<const float*>(backing_store->Data()),
++                           audio_bus->length());
+       } else {
+         UNSAFE_TODO(memset(audio_bus->Channel(channel_index)->MutableData(), 0,
+                            bus_length));
+@@ -399,8 +400,10 @@ bool CopyParamValueMapToObject(
+       return false;
+     }
+ 
+-    UNSAFE_TODO(memcpy(float32_array->Buffer()->GetBackingStore()->Data(),
+-                       param_array->Data(), array_length * sizeof(float)));
++    CopyToTypedArray(
++        static_cast<float*>(
++            float32_array->Buffer()->GetBackingStore()->Data()),
++        param_array->Data(), array_length);
+   }
+ 
+   return true;
+diff --git a/renderer/modules/webaudio/biquad_filter_node.cc b/renderer/modules/webaudio/biquad_filter_node.cc
+index f640e4e9..3efcb230 100644
+--- a/renderer/modules/webaudio/biquad_filter_node.cc
++++ b/renderer/modules/webaudio/biquad_filter_node.cc
+@@ -217,9 +217,12 @@ void BiquadFilterNode::getFrequencyResponse(
+ 
+   // If the length is 0, there's nothing to do.
+   if (frequency_hz_length_as_int > 0) {
+-    GetBiquadFilterHandler().GetFrequencyResponse(frequency_hz->AsSpan(),
+-                                                  mag_response->AsSpan(),
+-                                                  phase_response->AsSpan());
++    const Vector<float> frequencies = frequency_hz->ToVector();
++    Vector<float> magnitudes(frequencies.size());
++    Vector<float> phases(frequencies.size());
++    GetBiquadFilterHandler().GetFrequencyResponse(frequencies, magnitudes, phases);
++    mag_response->CopyFrom(magnitudes);
++    phase_response->CopyFrom(phases);
+   }
+ }
+ 
+diff --git a/renderer/modules/webaudio/convolver_handler.cc b/renderer/modules/webaudio/convolver_handler.cc
+index a532b4dc..2e7fca44 100644
+--- a/renderer/modules/webaudio/convolver_handler.cc
++++ b/renderer/modules/webaudio/convolver_handler.cc
+@@ -10,6 +10,7 @@
+ #include "base/synchronization/lock.h"
+ #include "media/base/audio_bus.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_convolver_options.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_buffer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_graph_tracer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_input.h"
+@@ -136,10 +137,11 @@ void ConvolverHandler::SetBuffer(AudioBuffer* buffer,
+   }
+ 
+   // Wrap the AudioBuffer by an AudioBus. It's an efficient pointer set and not
+-  // a memcpy().  This memory is simply used in the Reverb constructor and no
++  // a memcpy(), unless the samples are in another byte order.  This memory is simply used in the Reverb constructor and no
+   // reference to it is kept for later use in that class.
+   scoped_refptr<AudioBus> buffer_bus =
+-      AudioBus::Create(number_of_channels, buffer_length, false);
++      AudioBus::Create(number_of_channels, buffer_length,
++                       /*allocate=*/kReverseTypedArrayElements);
+ 
+   // Check to see if any of the channels have been transferred.  Note that an
+   // AudioBuffer cannot be created with a length of 0, so if any channel has a
+@@ -164,8 +166,14 @@ void ConvolverHandler::SetBuffer(AudioBuffer* buffer,
+   }
+ 
+   for (unsigned i = 0; i < number_of_channels; ++i) {
+-    buffer_bus->SetChannelMemory(i, buffer->getChannelData(i)->Data(),
+-                                 buffer_length);
++    NotShared<DOMFloat32Array> channel_data = buffer->getChannelData(i);
++    if constexpr (kReverseTypedArrayElements) {
++      channel_data->CopyTo(
++          buffer_bus->Channel(i)->MutableSpan().first(channel_data->length()));
++    } else {
++      buffer_bus->SetChannelMemory(i, channel_data->StoredData(),
++                                   buffer_length);
++    }
+   }
+ 
+   buffer_bus->SetSampleRate(buffer->sampleRate());
+diff --git a/renderer/modules/webaudio/iir_filter_node.cc b/renderer/modules/webaudio/iir_filter_node.cc
+index f49a01bd..d4974619 100644
+--- a/renderer/modules/webaudio/iir_filter_node.cc
++++ b/renderer/modules/webaudio/iir_filter_node.cc
+@@ -224,9 +224,12 @@ void IIRFilterNode::getFrequencyResponse(
+ 
+   // Nothing to do if the length is 0.
+   if (frequency_hz_length_as_int > 0) {
+-    GetIIRFilterHandler().GetFrequencyResponse(frequency_hz->AsSpan(),
+-                                               mag_response->AsSpan(),
+-                                               phase_response->AsSpan());
++    const Vector<float> frequencies = frequency_hz->ToVector();
++    Vector<float> magnitudes(frequencies.size());
++    Vector<float> phases(frequencies.size());
++    GetIIRFilterHandler().GetFrequencyResponse(frequencies, magnitudes, phases);
++    mag_response->CopyFrom(magnitudes);
++    phase_response->CopyFrom(phases);
+   }
+ }
+ 
+diff --git a/renderer/modules/webaudio/offline_audio_destination_handler.cc b/renderer/modules/webaudio/offline_audio_destination_handler.cc
+index 2ee00d23..94c94fab 100644
+--- a/renderer/modules/webaudio/offline_audio_destination_handler.cc
++++ b/renderer/modules/webaudio/offline_audio_destination_handler.cc
+@@ -11,6 +11,7 @@
+ #include "media/base/audio_bus.h"
+ #include "media/base/audio_glitch_info.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_input.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_output.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_worklet.h"
+@@ -196,8 +197,9 @@ void OfflineAudioDestinationHandler::DoOfflineRendering() {
+     for (unsigned channel_index = 0; channel_index < number_of_channels;
+          ++channel_index) {
+       const float* source = render_bus_->Channel(channel_index)->Data();
+-      UNSAFE_TODO(memcpy(destinations[channel_index] + frames_processed_,
+-                         source, sizeof(float) * frames_available_to_copy));
++      UNSAFE_TODO(
++          CopyToTypedArray(destinations[channel_index] + frames_processed_,
++                           source, frames_available_to_copy));
+     }
+ 
+     frames_processed_ += frames_available_to_copy;
+diff --git a/renderer/modules/webaudio/realtime_analyser.cc b/renderer/modules/webaudio/realtime_analyser.cc
+index bd241b08..4729e4c4 100644
+--- a/renderer/modules/webaudio/realtime_analyser.cc
++++ b/renderer/modules/webaudio/realtime_analyser.cc
+@@ -113,12 +113,11 @@ void RealtimeAnalyser::GetFloatFrequencyData(DOMFloat32Array* destination_array,
+   const size_t len = std::min(source_length, destination_array->length());
+   if (len > 0) {
+     const float* source = magnitude_buffer_.Data();
+-    float* destination = destination_array->Data();
+ 
+     for (unsigned i = 0; i < len; ++i) {
+       const float linear_value = UNSAFE_TODO(source[i]);
+       const double db_mag = audio_utilities::LinearToDecibels(linear_value);
+-      UNSAFE_TODO(destination[i]) = static_cast<float>(db_mag);
++      destination_array->SetItem(i, static_cast<float>(db_mag));
+     }
+   }
+ }
+@@ -179,7 +178,6 @@ void RealtimeAnalyser::GetFloatTimeDomainData(
+     DCHECK_GT(input_buffer_.size(), fft_size);
+ 
+     const float* input_buffer = input_buffer_.Data();
+-    float* destination = destination_array->Data();
+ 
+     const unsigned write_index = GetWriteIndex();
+ 
+@@ -189,7 +187,7 @@ void RealtimeAnalyser::GetFloatTimeDomainData(
+           input_buffer[(i + write_index - fft_size + kInputBufferSize) %
+                        kInputBufferSize]);
+ 
+-      UNSAFE_TODO(destination[i]) = value;
++      destination_array->SetItem(i, value);
+     }
+   }
+ }
+diff --git a/renderer/modules/webaudio/script_processor_handler.cc b/renderer/modules/webaudio/script_processor_handler.cc
+index 33f241c8..ee91462e 100644
+--- a/renderer/modules/webaudio/script_processor_handler.cc
++++ b/renderer/modules/webaudio/script_processor_handler.cc
+@@ -15,6 +15,7 @@
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/inspector/console_message.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_buffer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_graph_tracer.h"
+ #include "third_party/blink/renderer/modules/webaudio/audio_node_input.h"
+@@ -188,15 +189,25 @@ void ScriptProcessorHandler::Process(uint32_t frames_to_process) {
+ 
+     if (number_of_input_channels) {
+       internal_input_bus_->CopyFrom(*input_bus);
++      // The bus is the memory of typed arrays.
++      for (uint32_t i = 0; i < number_of_input_channels; ++i) {
++        ReverseTypedArrayElements(
++            shared_input_buffer->channels()[i].ByteSpan().subspan(
++                buffer_read_write_index_ * sizeof(float),
++                frames_to_process * sizeof(float)),
++            sizeof(float));
++      }
+     }
+ 
+     for (uint32_t i = 0; i < number_of_output_channels_; ++i) {
+-      as_writable_bytes(
++      auto output_bytes = as_writable_bytes(
+           base::allow_nonunique_obj,
+-          output_bus->Channel(i)->MutableSpan().first(frames_to_process))
+-          .copy_from(shared_output_buffer->channels()[i].ByteSpan().subspan(
++          output_bus->Channel(i)->MutableSpan().first(frames_to_process));
++      output_bytes.copy_from(
++          shared_output_buffer->channels()[i].ByteSpan().subspan(
+               buffer_read_write_index_ * sizeof(float),
+               frames_to_process * sizeof(float)));
++      ReverseTypedArrayElements(output_bytes, sizeof(float));
+     }
+   }
+ 
+diff --git a/renderer/modules/webaudio/wave_shaper_node.cc b/renderer/modules/webaudio/wave_shaper_node.cc
+index dace09c7..24031967 100644
+--- a/renderer/modules/webaudio/wave_shaper_node.cc
++++ b/renderer/modules/webaudio/wave_shaper_node.cc
+@@ -104,7 +104,11 @@ void WaveShaperNode::setCurve(NotShared<DOMFloat32Array> curve,
+   DCHECK(IsMainThread());
+ 
+   if (curve) {
+-    SetCurveImpl(curve->Data(), curve->length(), exception_state);
++    const Vector<float> values = curve->ToVector();
++    // An empty array isn't the same as none.
++    const float empty = 0;
++    SetCurveImpl(values.empty() ? &empty : values.data(), values.size(),
++                 exception_state);
+   } else {
+     SetCurveImpl(nullptr, 0, exception_state);
+   }
+@@ -126,7 +130,7 @@ NotShared<DOMFloat32Array> WaveShaperNode::curve() const {
+   unsigned size = curve->size();
+ 
+   NotShared<DOMFloat32Array> result(DOMFloat32Array::Create(size));
+-  UNSAFE_TODO(memcpy(result->Data(), curve->data(), sizeof(float) * size));
++  result->CopyFrom(*curve);
+ 
+   return result;
+ }
+diff --git a/renderer/modules/webcodecs/audio_data.cc b/renderer/modules/webcodecs/audio_data.cc
+index deccfaaa..2ccc547d 100644
+--- a/renderer/modules/webcodecs/audio_data.cc
++++ b/renderer/modules/webcodecs/audio_data.cc
+@@ -15,8 +15,10 @@
+ #include "media/base/audio_sample_types.h"
+ #include "media/base/limits.h"
+ #include "media/base/sample_format.h"
++#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_data_copy_to_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_data_init.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
+ 
+@@ -295,6 +297,7 @@ AudioData::AudioData(ScriptState* script_state,
+   if (buffer_contents.IsValid() && sample_aligned) {
+     // The buffer is properly aligned and allowed to be transferred,
+     // wrap it as external-memory object and move without a copy.
++    ReverseTypedArrayElements(array_span.first(total_bytes), bytes_per_sample);
+     auto external_memory =
+         std::make_unique<ArrayBufferContentsAsAudioExternalMemory>(
+             std::move(buffer_contents), array_span);
+@@ -331,6 +334,16 @@ AudioData::AudioData(ScriptState* script_state,
+       init->numberOfFrames(), channel_ptrs.data(),
+       base::Microseconds(timestamp_));
+   CHECK(data_);
++  if constexpr (kReverseTypedArrayElements) {
++    const size_t plane_bytes =
++        total_bytes / (media::IsInterleaved(media_format)
++                           ? 1
++                           : init->numberOfChannels());
++    for (uint8_t* plane : data_->channel_data()) {
++      ReverseTypedArrayElements(UNSAFE_TODO(base::span(plane, plane_bytes)),
++                                bytes_per_sample);
++    }
++  }
+ }
+ 
+ AudioData::AudioData(scoped_refptr<media::AudioBuffer> buffer)
+@@ -501,6 +514,13 @@ void AudioData::copyTo(const AllowSharedBufferSource* destination,
+ 
+   const auto src_format = data_->sample_format();
+ 
++  // The code below writes samples in the byte order of the machine.
++  absl::Cleanup to_typed_array_order = [&] {
++    ReverseTypedArrayElements(
++        dest_wrapper.first(copy_size_in_bytes),
++        media::SampleFormatToBytesPerChannel(dest_format));
++  };
++
+   // Ignore (de)interleaving, and verify whether we need to convert between
+   // sample types.
+   const bool needs_conversion =
+diff --git a/renderer/modules/webcodecs/video_frame.cc b/renderer/modules/webcodecs/video_frame.cc
+index 635d65e4..b39815da 100644
+--- a/renderer/modules/webcodecs/video_frame.cc
++++ b/renderer/modules/webcodecs/video_frame.cc
+@@ -47,6 +47,7 @@
+ #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
+ #include "third_party/blink/renderer/core/inspector/console_message.h"
+ #include "third_party/blink/renderer/core/typed_arrays/dom_array_buffer.h"
++#include "third_party/blink/renderer/core/typed_arrays/typed_array_byte_order.h"
+ #include "third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_factories.h"
+ #include "third_party/blink/renderer/modules/webcodecs/array_buffer_util.h"
+ #include "third_party/blink/renderer/modules/webcodecs/background_readback.h"
+@@ -462,6 +463,24 @@ std::optional<media::VideoPixelFormat> CopyToFormat(
+   return frame.format();
+ }
+ 
++// Changes samples of more than 8 bits between the byte order of the machine and
++// that of typed arrays.
++void ReversePlaneSamples(media::VideoPixelFormat format,
++                         uint8_t* data,
++                         size_t stride,
++                         size_t row_bytes,
++                         size_t rows) {
++  if constexpr (kReverseTypedArrayElements) {
++    if (media::BitDepth(format) <= 8) {
++      return;
++    }
++    for (size_t row = 0; row < rows; ++row) {
++      ReverseTypedArrayElements(
++          UNSAFE_TODO(base::span(data + row * stride, row_bytes)), 2);
++    }
++  }
++}
++
+ void CopyMappablePlanes(const media::VideoFrame& src_frame,
+                         const gfx::Rect& src_rect,
+                         const VideoFrameLayout& dest_layout,
+@@ -482,6 +501,11 @@ void CopyMappablePlanes(const media::VideoFrame& src_frame,
+           static_cast<int>(dest_layout.Stride(i)),
+           PlaneSize(src_rect.width(), sample_size.width()) * sample_bytes,
+           PlaneSize(src_rect.height(), sample_size.height()));
++      ReversePlaneSamples(
++          dest_layout.Format(), dest_buffer.data() + dest_layout.Offset(i),
++          dest_layout.Stride(i),
++          PlaneSize(src_rect.width(), sample_size.width()) * sample_bytes,
++          PlaneSize(src_rect.height(), sample_size.height()));
+     });
+   }
+ }
+@@ -1015,6 +1039,11 @@ VideoFrame* VideoFrame::Create(ScriptState* script_state,
+   // We can directly use memory from the array buffer, no need to copy.
+   if (frame_contents.IsValid()) {
+     frame = src_frame;
++    for (wtf_size_t i = 0; i < media::VideoFrame::NumPlanes(media_fmt); i++) {
++      ReversePlaneSamples(media_fmt, frame->GetWritableVisibleData(i),
++                          frame->stride(i), frame->GetVisibleRowBytes(i),
++                          frame->GetVisibleRows(i));
++    }
+     base::OnceCallback<void()> cleanup_cb =
+         base::DoNothingWithBoundArgs(std::move(frame_contents));
+     auto runner = execution_context->GetTaskRunner(TaskType::kInternalMedia);
+@@ -1051,6 +1080,9 @@ VideoFrame* VideoFrame::Create(ScriptState* script_state,
+                         frame->GetWritableVisibleData(i), frame->stride(i),
+                         /*width=*/src_frame->GetVisibleRowBytes(i),
+                         /*height=*/src_frame->GetVisibleRows(i));
++      ReversePlaneSamples(media_fmt, frame->GetWritableVisibleData(i),
++                          frame->stride(i), src_frame->GetVisibleRowBytes(i),
++                          src_frame->GetVisibleRows(i));
+     }
+   }
+ 
+diff --git a/renderer/modules/webgl/webgl_rendering_context_base.cc b/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 469fc4dd..193104f1 100644
+--- a/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -5866,6 +5866,7 @@ void WebGLRenderingContextBase::TexImageHelperImageData(TexImageParams params,
+     return;
+   }
+ 
++  ImageData::ScopedNativeByteOrder native_byte_order(pixels);
+   auto pixmap = pixels->GetSkPixmap();
+   auto image = SkImages::RasterFromPixmap(pixmap, nullptr, nullptr);
+   TexImageSkImage(params, std::move(image));
+diff --git a/renderer/modules/webgl/webgl_shader_pixel_local_storage.cc b/renderer/modules/webgl/webgl_shader_pixel_local_storage.cc
+index b42652f5..27ca6f98 100644
+--- a/renderer/modules/webgl/webgl_shader_pixel_local_storage.cc
++++ b/renderer/modules/webgl/webgl_shader_pixel_local_storage.cc
+@@ -280,22 +280,25 @@ WebGLShaderPixelLocalStorage::getFramebufferPixelLocalStorageParameterWEBGL(
+       return WebGLAny(script_state, value);
+     }
+     case GL_PIXEL_LOCAL_CLEAR_VALUE_FLOAT_ANGLE: {
+-      DOMFloat32Array* values = DOMFloat32Array::Create(4);
+-      gl->GetFramebufferPixelLocalStorageParameterfvANGLE(plane, pname,
+-                                                          values->Data());
+-      return WebGLAny(script_state, values);
++      GLfloat values[4] = {};
++      gl->GetFramebufferPixelLocalStorageParameterfvANGLE(
++          plane, pname, values);
++      return WebGLAny(script_state,
++                      DOMFloat32Array::Create(base::span<const float>(values)));
+     }
+     case GL_PIXEL_LOCAL_CLEAR_VALUE_INT_ANGLE: {
+-      DOMInt32Array* values = DOMInt32Array::Create(4);
+-      gl->GetFramebufferPixelLocalStorageParameterivANGLE(plane, pname,
+-                                                          values->Data());
+-      return WebGLAny(script_state, values);
++      GLint values[4] = {};
++      gl->GetFramebufferPixelLocalStorageParameterivANGLE(
++          plane, pname, values);
++      return WebGLAny(script_state,
++                      DOMInt32Array::Create(base::span<const int32_t>(values)));
+     }
+     case GL_PIXEL_LOCAL_CLEAR_VALUE_UNSIGNED_INT_ANGLE: {
+-      DOMUint32Array* values = DOMUint32Array::Create(4);
++      GLuint values[4] = {};
+       gl->GetFramebufferPixelLocalStorageParameterivANGLE(
+-          plane, pname, reinterpret_cast<GLint*>(values->Data()));
+-      return WebGLAny(script_state, values);
++          plane, pname, reinterpret_cast<GLint*>(values));
++      return WebGLAny(script_state,
++                      DOMUint32Array::Create(base::span<const uint32_t>(values)));
+     }
+   }
+   return ScriptValue::CreateNull(script_state->GetIsolate());
+diff --git a/renderer/modules/xr/xr_frame.cc b/renderer/modules/xr/xr_frame.cc
+index e9558142..b91d5d79 100644
+--- a/renderer/modules/xr/xr_frame.cc
++++ b/renderer/modules/xr/xr_frame.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/modules/xr/xr_frame.h"
+ 
++#include <array>
++
+ #include "third_party/blink/renderer/bindings/core/v8/frozen_array.h"
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+ #include "third_party/blink/renderer/modules/xr/xr_hit_test_result.h"
+@@ -500,15 +502,14 @@ bool XRFrame::fillJointRadii(
+ 
+   bool all_valid = true;
+ 
+-  auto radii_data = radii->AsSpan();
+   for (unsigned offset = 0; offset < jointSpaces.size(); offset++) {
+     const XRJointSpace* joint_space = jointSpaces[offset];
+     if (!session_->CanReportInputPoses() ||
+         joint_space->handHasMissingPoses()) {
+-      radii_data[offset] = NAN;
++      radii->SetItem(offset, NAN);
+       all_valid = false;
+     } else {
+-      radii_data[offset] = joint_space->radius();
++      radii->SetItem(offset, joint_space->radius());
+     }
+   }
+ 
+@@ -554,15 +555,17 @@ bool XRFrame::fillPoses(const HeapVector<Member<XRSpace>>& spaces,
+   }
+ 
+   bool all_valid = true;
+-  auto transforms_data = transforms->AsSpan();
++  size_t offset = 0;
+   for (const auto& space : spaces) {
+-    auto current_transform = transforms_data.take_first<kFloatsPerTransform>();
++    std::array<float, kFloatsPerTransform> current_transform;
+     if (const XRPose* pose = space->getPose(base_space)) {
+-      current_transform.copy_from(pose->transform()->matrix()->AsSpan());
++      pose->transform()->matrix()->CopyTo(current_transform);
+     } else {
+       std::ranges::fill(current_transform, NAN);
+       all_valid = false;
+     }
++    transforms->CopyFrom(current_transform, offset);
++    offset += kFloatsPerTransform;
+   }
+ 
+   return all_valid;
+diff --git a/renderer/modules/xr/xr_light_estimate.cc b/renderer/modules/xr/xr_light_estimate.cc
+index 7e38dc8b..09fb40b8 100644
+--- a/renderer/modules/xr/xr_light_estimate.cc
++++ b/renderer/modules/xr/xr_light_estimate.cc
+@@ -22,12 +22,11 @@ XRLightEstimate::XRLightEstimate(
+   sh_coefficients_ = NotShared(DOMFloat32Array::Create(
+       spherical_harmonics.coefficients.size() * kSphericalHarmonicsChannels));
+ 
+-  auto sh_span = sh_coefficients_->AsSpan();
++  size_t index = 0;
+   for (const auto& coefficient : spherical_harmonics.coefficients) {
+-    sh_span[0] = coefficient.red();
+-    sh_span[1] = coefficient.green();
+-    sh_span[2] = coefficient.blue();
+-    sh_span = sh_span.subspan(kSphericalHarmonicsChannels);
++    sh_coefficients_->SetItem(index++, coefficient.red());
++    sh_coefficients_->SetItem(index++, coefficient.green());
++    sh_coefficients_->SetItem(index++, coefficient.blue());
+   }
+ 
+   primary_light_direction_ =
+diff --git a/renderer/modules/xr/xr_utils.cc b/renderer/modules/xr/xr_utils.cc
+index 81b43a1b..eb8dccf8 100644
+--- a/renderer/modules/xr/xr_utils.cc
++++ b/renderer/modules/xr/xr_utils.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/modules/xr/xr_utils.h"
+ 
++#include <array>
++
+ #include <cmath>
+ 
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_union_webgl2renderingcontext_webglrenderingcontext.h"
+@@ -27,7 +29,9 @@ NotShared<DOMFloat32Array> transformationMatrixToDOMFloat32Array(
+ 
+ gfx::Transform DOMFloat32ArrayToTransform(NotShared<DOMFloat32Array> m) {
+   CHECK_EQ(m->length(), 16u);
+-  return gfx::Transform::ColMajorF(m->AsSpan().first<16>());
++  std::array<float, 16> values;
++  m->CopyTo(values);
++  return gfx::Transform::ColMajorF(values);
+ }
+ 
+ // Normalize to have length = 1.0
+diff --git a/renderer/modules/xr/xr_visibility_mask_change_event.cc b/renderer/modules/xr/xr_visibility_mask_change_event.cc
+index 70ad1b9c..a2fea477 100644
+--- a/renderer/modules/xr/xr_visibility_mask_change_event.cc
++++ b/renderer/modules/xr/xr_visibility_mask_change_event.cc
+@@ -22,11 +22,10 @@ XRVisibilityMaskChangeEvent* XRVisibilityMaskChangeEvent::Create(
+   if (visibility_mask) {
+     // We need to flatten the vertices before sending to the page.
+     vertices = DOMFloat32Array::Create(visibility_mask->vertices.size() * 2);
+-    auto vertices_span = vertices->AsSpan();
+     auto mojom_span = visibility_mask->vertices;
+     for (size_t i = 0; i < mojom_span.size(); i++) {
+-      vertices_span[2 * i] = mojom_span[i].x();
+-      vertices_span[2 * i + 1] = mojom_span[i].y();
++      vertices->SetItem(2 * i, mojom_span[i].x());
++      vertices->SetItem(2 * i + 1, mojom_span[i].y());
+     }
+ 
+     // WebGL/WebGPU (and indeed any javascript usage), have their own failure

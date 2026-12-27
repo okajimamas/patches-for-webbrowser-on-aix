@@ -1,0 +1,23 @@
+From e80534f33131931b7ffbae8225c7e1b34f9b2761 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:22 -0600
+Subject: [PATCH] AIX: X11 parts of the compositor interface
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ viz/privileged/mojom/compositing/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/viz/privileged/mojom/compositing/BUILD.gn b/viz/privileged/mojom/compositing/BUILD.gn
+index 28b52bb..32a1da7 100644
+--- a/viz/privileged/mojom/compositing/BUILD.gn
++++ b/viz/privileged/mojom/compositing/BUILD.gn
+@@ -60,7 +60,7 @@ mojom("compositing") {
+   if (ozone_platform_x11) {
+     enabled_features += [ "ozone_platform_x11" ]
+   }
+-  if (is_linux && ozone_platform_x11) {
++  if ((is_linux || current_os == "aix") && ozone_platform_x11) {
+     enabled_features += [ "linux_x11" ]
+   }
+   if (enable_cast_overlay_strategy) {

@@ -1,0 +1,27 @@
+From c271e2d61676d72b0004704708e90b1c27fbf2ac Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 16:23:37 -0600
+Subject: [PATCH] bindings: at most 4 worker processes on AIX
+
+cpu_count() counts every hardware thread, and each worker needs more than 100 MB.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/bindings/scripts/bind_gen/task_queue.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/renderer/bindings/scripts/bind_gen/task_queue.py b/renderer/bindings/scripts/bind_gen/task_queue.py
+index 39e7f5ee..62dda6a2 100644
+--- a/renderer/bindings/scripts/bind_gen/task_queue.py
++++ b/renderer/bindings/scripts/bind_gen/task_queue.py
+@@ -39,6 +39,10 @@ class TaskQueue(object):
+         else:
+             self._single_process = False
+             self._pool_size = multiprocessing.cpu_count()
++            if sys.platform.startswith('aix'):
++                # This counts every hardware thread, and each worker needs
++                # more than 100 MB.
++                self._pool_size = min(self._pool_size, 4)
+             if sys.platform == 'win32':
+                 # TODO(crbug.com/1190269) - we can't use more than 56
+                 # cores on Windows or Python3 may hang.

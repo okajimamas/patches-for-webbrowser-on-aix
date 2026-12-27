@@ -1,0 +1,23 @@
+From 34c862627f78507c61f79ba37b4cc0bc1ac620a3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:05 -0600
+Subject: [PATCH] Accept header test: AVIF has its own setting
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/net/chrome_accept_header_browsertest.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/browser/net/chrome_accept_header_browsertest.cc b/browser/net/chrome_accept_header_browsertest.cc
+index 2458ddbbf..97131a2ec 100644
+--- a/browser/net/chrome_accept_header_browsertest.cc
++++ b/browser/net/chrome_accept_header_browsertest.cc
+@@ -24,7 +24,7 @@ std::string GetOptionalImageCodecs() {
+     result.append("image/jxl,");
+   }
+ #endif
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+   result.append("image/avif,");
+ #endif
+   return result;

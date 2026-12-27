@@ -1,0 +1,53 @@
+From f96e0e2e0d193f6a95e375fee5f6e829d5f9eed2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:18:27 -0600
+Subject: [PATCH] Do not build the Fuchsia stubs on AIX
+
+The Linux files are compiled for AIX already. The stubs beside them took over the idle time, the file dialog and the menu settings.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/idle/BUILD.gn     | 2 +-
+ shell_dialogs/BUILD.gn | 2 +-
+ views/BUILD.gn         | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/base/idle/BUILD.gn b/base/idle/BUILD.gn
+index be82897..60589f4 100644
+--- a/base/idle/BUILD.gn
++++ b/base/idle/BUILD.gn
+@@ -61,7 +61,7 @@ component("idle") {
+     deps += [ "//ui/gfx" ]
+   }
+ 
+-  if (is_fuchsia || current_os == "aix") {
++  if (is_fuchsia) {
+     sources += [ "idle_fuchsia.cc" ]
+   }
+ 
+diff --git a/shell_dialogs/BUILD.gn b/shell_dialogs/BUILD.gn
+index e9227fc..cadbc17 100644
+--- a/shell_dialogs/BUILD.gn
++++ b/shell_dialogs/BUILD.gn
+@@ -138,7 +138,7 @@ component("shell_dialogs") {
+     ]
+   }
+ 
+-  if (is_fuchsia || current_os == "aix") {
++  if (is_fuchsia) {
+     sources += [ "select_file_dialog_fuchsia.cc" ]
+   }
+ }
+diff --git a/views/BUILD.gn b/views/BUILD.gn
+index 16556f4..926e8a0 100644
+--- a/views/BUILD.gn
++++ b/views/BUILD.gn
+@@ -972,7 +972,7 @@ component("views") {
+     }
+   }
+ 
+-  if (is_fuchsia || current_os == "aix") {
++  if (is_fuchsia) {
+     sources += [ "controls/menu/menu_config_fuchsia.cc" ]
+   }
+ 

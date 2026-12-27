@@ -1,0 +1,22 @@
+From 57f9cd39ef764612afcf4380f5137a126bceb23b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:38:57 -0600
+Subject: [PATCH] AIX: int64_t is long
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ param_traits_utils.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/param_traits_utils.h b/param_traits_utils.h
+index 61fa276..2a74aab 100644
+--- a/param_traits_utils.h
++++ b/param_traits_utils.h
+@@ -174,6 +174,7 @@ struct ParamTraits<unsigned int> {
+ // these traits for 32 bit ARM then that'll catch any errors.
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
+     BUILDFLAG(IS_FUCHSIA) ||                                              \
++    BUILDFLAG(IS_AIX) ||                                                  \
+     (BUILDFLAG(IS_ANDROID) && defined(ARCH_CPU_64_BITS))
+ template <>
+ struct ParamTraits<long> {

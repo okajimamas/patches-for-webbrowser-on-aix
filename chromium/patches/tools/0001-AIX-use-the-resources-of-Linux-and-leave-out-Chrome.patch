@@ -1,0 +1,62 @@
+From c8e921f387cddb0bd2b1f685dc21e0cccb80e107 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:14:00 -0600
+Subject: [PATCH] AIX: use the resources of Linux, and leave out Chrome and
+ breakpad
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ grit/grit_args.gni                   | 9 ++++++---
+ perf/chrome_telemetry_build/BUILD.gn | 5 +++--
+ 2 files changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/grit/grit_args.gni b/grit/grit_args.gni
+index cd2b6b9..7177711 100644
+--- a/grit/grit_args.gni
++++ b/grit/grit_args.gni
+@@ -13,8 +13,10 @@ devtools_grd_path_no_ext = get_path_info(devtools_grd_path, "dir") + "/" +
+ 
+ # Prefer using this (and excluding specific platforms) when a resource applies
+ # to (most) desktop platforms.
+-assert(toolkit_views ==
+-       (is_chromeos || is_fuchsia || is_linux || is_mac || is_win))
++# AIX is also built without any UI.
++assert(current_os == "aix" ||
++       toolkit_views ==
++           (is_chromeos || is_fuchsia || is_linux || is_mac || is_win))
+ 
+ # Variables that are passed to grit with the -D flag.
+ 
+@@ -86,7 +88,8 @@ if (is_fuchsia) {
+ if (is_ios) {
+   _target_platform = "ios"
+ }
+-if (is_linux) {
++if (is_linux || current_os == "aix") {
++  # AIX uses the same resources as Linux.
+   _target_platform = "linux"
+ }
+ if (is_chromeos) {
+diff --git a/perf/chrome_telemetry_build/BUILD.gn b/perf/chrome_telemetry_build/BUILD.gn
+index 525a2a1..e779e76 100644
+--- a/perf/chrome_telemetry_build/BUILD.gn
++++ b/perf/chrome_telemetry_build/BUILD.gn
+@@ -48,7 +48,8 @@ group("telemetry_chrome_test") {
+     data_deps += [ "//third_party/perfetto/src/trace_processor:trace_processor_shell($default_toolchain)" ]
+   }
+ 
+-  if (!is_fuchsia && !is_android && !is_castos && !is_ios) {
++  if (!is_fuchsia && !is_android && !is_castos && !is_ios &&
++      current_os != "aix") {
+     data_deps += [ "//chrome" ]
+   }
+ 
+@@ -189,7 +190,7 @@ group("telemetry_chrome_test_without_chrome") {
+   ]
+ 
+   # Cr-Fuchsia doesn't support breakpad.
+-  if (!is_win && !is_fuchsia) {
++  if (!is_win && !is_fuchsia && current_os != "aix") {
+     data_deps += [
+       # This is defined for Windows, but is unused by Telemetry on
+       # Windows, and including it can have issues when cross-compiling

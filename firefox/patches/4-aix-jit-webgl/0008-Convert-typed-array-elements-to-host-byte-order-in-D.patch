@@ -1,0 +1,217 @@
+From e2fa2608d81f2092ea9ee9a9db285b8b8e941d4d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 07:01:06 +0000
+Subject: [PATCH] Convert typed array elements to host byte order in
+ DOM code
+
+Typed array elements are little-endian on all hosts now. Make the typed array
+helpers of the bindings hand out converted copies on big-endian hosts, and
+convert the elements in the places that access them without these helpers.
+
+Code that treats typed arrays as raw bytes (WebGL buffer and texture uploads,
+WebCodecs AudioData) isn't changed. It gets little-endian data.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/base/Pose.cpp                       |  1 +
+ dom/bindings/TypedArray.h               | 64 +++++++++++++++++++++----
+ dom/media/webaudio/AudioBuffer.cpp      |  8 +++-
+ dom/media/webaudio/AudioWorkletNode.cpp |  6 ++-
+ 4 files changed, 68 insertions(+), 11 deletions(-)
+
+diff --git a/dom/base/Pose.cpp b/dom/base/Pose.cpp
+index 0d01ea054f..d5c917d5ef 100644
+--- a/dom/base/Pose.cpp
++++ b/dom/base/Pose.cpp
+@@ -50,6 +50,7 @@ void Pose::SetFloat32Array(JSContext* aJSContext, nsWrapperCache* creator,
+     float* data = JS_GetFloat32ArrayData(aObj, &isShared, nogc);
+     MOZ_ASSERT(data);
+     memcpy(data, aVal, aValLength * sizeof(float));
++    JS::SwapTypedArrayElementsInPlace(data, aValLength);
+   }
+ 
+   if (!aRv.Failed()) {
+diff --git a/dom/bindings/TypedArray.h b/dom/bindings/TypedArray.h
+index fd4b00ae42..2cdf8d7561 100644
+--- a/dom/bindings/TypedArray.h
++++ b/dom/bindings/TypedArray.h
+@@ -25,6 +25,7 @@
+ #include "mozilla/dom/ScriptSettings.h"
+ #include "mozilla/dom/SpiderMonkeyInterface.h"
+ #include "nsIGlobalObject.h"
++#include "nsTArray.h"
+ #include "nsWrapperCache.h"
+ #include "nsWrapperCacheInlines.h"
+ 
+@@ -564,6 +565,52 @@ struct TypedArray_base : public SpiderMonkeyInterfaceObjectStorage,
+   }
+ 
+  private:
++  // Gives access to typed array elements in host byte order.
++  //
++  // Typed array elements are little-endian on all hosts, see
++  // JS::TypedArrayElementIsSwapped. On big-endian hosts this makes a converted
++  // copy of them, and writes it back if it was modified.
++  class MOZ_STACK_CLASS HostOrderData {
++    static constexpr bool kSwapped =
++        JS::TypedArrayElementIsSwapped<element_type>;
++
++   public:
++    explicit HostOrderData(const Span<element_type>& aData) : mData(aData) {
++      if constexpr (kSwapped) {
++        mOriginal.AppendElements(aData.Elements(), aData.Length());
++        mCopy = mOriginal.Clone();
++        JS::SwapTypedArrayElementsInPlace(mCopy.Elements(), mCopy.Length());
++      }
++    }
++
++    ~HostOrderData() {
++      if constexpr (kSwapped) {
++        JS::SwapTypedArrayElementsInPlace(mCopy.Elements(), mCopy.Length());
++        size_t bytes = mCopy.Length() * sizeof(element_type);
++        if (bytes && memcmp(mCopy.Elements(), mOriginal.Elements(), bytes)) {
++          memcpy(mData.Elements(), mCopy.Elements(), bytes);
++        }
++      }
++    }
++
++    HostOrderData(const HostOrderData&) = delete;
++    HostOrderData& operator=(const HostOrderData&) = delete;
++
++    Span<element_type> Get() {
++      if constexpr (kSwapped) {
++        return Span(mCopy);
++      } else {
++        return mData;
++      }
++    }
++
++   private:
++    Span<element_type> mData;
++    // Only used if kSwapped.
++    nsTArray<element_type> mOriginal;
++    nsTArray<element_type> mCopy;
++  };
++
+   template <typename Processor, typename R = decltype(std::declval<Processor>()(
+                                     std::declval<Span<element_type>>(),
+                                     std::declval<JS::AutoCheckCannotGC>()))>
+@@ -629,9 +676,9 @@ struct TypedArray_base : public SpiderMonkeyInterfaceObjectStorage,
+       std::tie(offset, length) = offsetAndLength.value();
+     }
+ 
+-    return CallProcessorNoGC(data.Subspan(offset, length),
+-                             std::forward<Processor>(aProcessor),
+-                             std::move(nogc));
++    HostOrderData hostData(data.Subspan(offset, length));
++    return CallProcessorNoGC(
++        hostData.Get(), std::forward<Processor>(aProcessor), std::move(nogc));
+   }
+ 
+   template <bool AllowLargeTypedArrays = false, typename Processor>
+@@ -640,9 +687,9 @@ struct TypedArray_base : public SpiderMonkeyInterfaceObjectStorage,
+     LengthPinner pinner(this);
+     // The data from GetCurrentData() is GC sensitive.
+     JS::AutoCheckCannotGC nogc;
+-    return CallProcessorNoGC(GetCurrentData<AllowLargeTypedArrays>(),
+-                             std::forward<Processor>(aProcessor),
+-                             std::move(nogc));
++    HostOrderData hostData(GetCurrentData<AllowLargeTypedArrays>());
++    return CallProcessorNoGC(
++        hostData.Get(), std::forward<Processor>(aProcessor), std::move(nogc));
+   }
+ 
+  public:
+@@ -701,8 +748,8 @@ struct TypedArray_base : public SpiderMonkeyInterfaceObjectStorage,
+     }
+     LengthPinner pinner(this);
+ 
+-    return CallProcessor(GetCurrentData<AllowLargeTypedArrays>(),
+-                         std::forward<Processor>(aProcessor));
++    HostOrderData hostData(GetCurrentData<AllowLargeTypedArrays>());
++    return CallProcessor(hostData.Get(), std::forward<Processor>(aProcessor));
+   }
+ 
+  private:
+@@ -829,6 +876,7 @@ struct TypedArray : public TypedArray_base<ArrayT> {
+     // for constructing shared data.
+     MOZ_ASSERT(!isShared);
+     memcpy(span.Elements(), data.Elements(), data.LengthBytes());
++    JS::SwapTypedArrayElementsInPlace(span.Elements(), span.Length());
+   }
+ 
+   TypedArray(const TypedArray&) = delete;
+diff --git a/dom/media/webaudio/AudioBuffer.cpp b/dom/media/webaudio/AudioBuffer.cpp
+index 74fe4e6470..673c60111c 100644
+--- a/dom/media/webaudio/AudioBuffer.cpp
++++ b/dom/media/webaudio/AudioBuffer.cpp
+@@ -300,6 +300,7 @@ bool AudioBuffer::RestoreJSChannelData(JSContext* aJSContext) {
+       float* jsData = JS_GetFloat32ArrayData(array, &isShared, nogc);
+       MOZ_ASSERT(!isShared);  // Was created as unshared above
+       CopyChannelDataToFloat(mSharedChannels, i, 0, jsData, Length());
++      JS::SwapTypedArrayElementsInPlace(jsData, Length());
+     }
+     mJSChannels[i] = array;
+   }
+@@ -341,8 +342,9 @@ void AudioBuffer::CopyFromChannel(const Float32Array& aDestination,
+     MOZ_ASSERT(!isShared);
+     aDestination.ProcessData(
+         [&](const Span<float>& aData, JS::AutoCheckCannotGC&&) {
+-          PodMove(aData.Elements(), sourceData + aBufferOffset,
+-                  calculateCount(aData.Length()));
++          size_t count = calculateCount(aData.Length());
++          PodMove(aData.Elements(), sourceData + aBufferOffset, count);
++          JS::SwapTypedArrayElementsInPlace(aData.Elements(), count);
+         });
+     return;
+   }
+@@ -398,6 +400,7 @@ void AudioBuffer::CopyToChannel(JSContext* aJSContext,
+     // RestoreJSChannelData, where they are created unshared.
+     MOZ_ASSERT(!isShared);
+     PodMove(channelData + aBufferOffset, aData.Elements(), count);
++    JS::SwapTypedArrayElementsInPlace(channelData + aBufferOffset, count);
+   });
+ }
+ 
+@@ -458,6 +461,7 @@ AudioBuffer::StealJSArrayDataIntoSharedChannels(JSContext* aJSContext) {
+                                 aJSContext, arrayBuffer))
+                           : nullptr;
+     if (stolenData) {
++      JS::SwapTypedArrayElementsInPlace(stolenData, Length());
+       result->SetData(i, stolenData, js_free, stolenData);
+     } else {
+       NS_ASSERTION(i == 0, "some channels lost when contents not acquired");
+diff --git a/dom/media/webaudio/AudioWorkletNode.cpp b/dom/media/webaudio/AudioWorkletNode.cpp
+index c762eaf2d5..07074060d3 100644
+--- a/dom/media/webaudio/AudioWorkletNode.cpp
++++ b/dom/media/webaudio/AudioWorkletNode.cpp
+@@ -544,6 +544,7 @@ void WorkletNodeEngine::ProcessBlocksOnPorts(AudioNodeTrack* aTrack,
+       float* dest = JS_GetFloat32ArrayData(float32Arrays[c], &isShared, nogc);
+       MOZ_ASSERT(!isShared);  // Was created as unshared
+       AudioBlockCopyChannelWithScale(channelData[c], volume, dest);
++      JS::SwapTypedArrayElementsInPlace(dest, WEBAUDIO_BLOCK_SIZE);
+     }
+   }
+ 
+@@ -572,6 +573,7 @@ void WorkletNodeEngine::ProcessBlocksOnPorts(AudioNodeTrack* aTrack,
+     if (frames == 1) {
+       std::fill_n(dest + 1, WEBAUDIO_BLOCK_SIZE - 1, dest[0]);
+     }
++    JS::SwapTypedArrayElementsInPlace(dest, WEBAUDIO_BLOCK_SIZE);
+   }
+ 
+   if (!CallProcess(aTrack, cx, process)) {
+@@ -602,7 +604,9 @@ void WorkletNodeEngine::ProcessBlocksOnPorts(AudioNodeTrack* aTrack,
+       const float* src =
+           JS_GetFloat32ArrayData(float32Arrays[c], &isShared, nogc);
+       MOZ_ASSERT(!isShared);  // Was created as unshared
+-      PodCopy(output->ChannelFloatsForWrite(c), src, WEBAUDIO_BLOCK_SIZE);
++      float* dest = output->ChannelFloatsForWrite(c);
++      PodCopy(dest, src, WEBAUDIO_BLOCK_SIZE);
++      JS::SwapTypedArrayElementsInPlace(dest, WEBAUDIO_BLOCK_SIZE);
+     }
+   }
+ 
+-- 
+2.51.2
+

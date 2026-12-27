@@ -1,0 +1,28 @@
+From 3926009d06fb5163481d0b2ae1de596d321b8e29 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 14:26:02 -0600
+Subject: [PATCH] AIX: provide an empty video capture device factory
+
+The missing factory ended the video capture process when a page listed the media devices.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ capture/video/create_video_capture_device_factory.cc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/capture/video/create_video_capture_device_factory.cc b/capture/video/create_video_capture_device_factory.cc
+index 65fc865..f93d286 100644
+--- a/capture/video/create_video_capture_device_factory.cc
++++ b/capture/video/create_video_capture_device_factory.cc
+@@ -79,6 +79,11 @@ CreatePlatformSpecificVideoCaptureDeviceFactory(
+   return std::make_unique<VideoCaptureDeviceFactoryFuchsia>();
+ #elif BUILDFLAG(IS_IOS)
+   return CreateFakeVideoCaptureDeviceFactory();
++#elif BUILDFLAG(IS_AIX)
++  // There are no cameras. The callers need a factory: this one has no devices.
++  auto factory = std::make_unique<FakeVideoCaptureDeviceFactory>();
++  factory->SetToCustomDevicesConfig({});
++  return factory;
+ #else
+   NOTIMPLEMENTED();
+   return nullptr;

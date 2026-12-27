@@ -1,0 +1,81 @@
+From 838a2ac5fb926e7935abc3ccf211ea2dfb053e0a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:35:49 -0600
+Subject: [PATCH] Set the byte order from the compiler; build on AIX
+
+The ppc64 configuration said little-endian. sync() is a system call declared by <unistd.h>, and the headers for detecting the CPU are only needed with run-time detection.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ source/config/linux/ppc64/vpx_config.h  | 4 ++++
+ source/libvpx/vpx_ports/ppc_cpudetect.c | 6 ++++--
+ source/libvpx/vpx_util/vpx_thread.c     | 7 ++++---
+ 3 files changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/source/config/linux/ppc64/vpx_config.h b/source/config/linux/ppc64/vpx_config.h
+index a504f1f..8881f6a 100644
+--- a/source/config/linux/ppc64/vpx_config.h
++++ b/source/config/linux/ppc64/vpx_config.h
+@@ -65,7 +65,11 @@
+ #define CONFIG_GCC 1
+ #define CONFIG_MSVS 0
+ #define CONFIG_PIC 0
++#if defined(__BIG_ENDIAN__)
++#define CONFIG_BIG_ENDIAN 1
++#else
+ #define CONFIG_BIG_ENDIAN 0
++#endif
+ #define CONFIG_CODEC_SRCS 0
+ #define CONFIG_DEBUG_LIBS 0
+ #define CONFIG_DEQUANT_TOKENS 0
+diff --git a/source/libvpx/vpx_ports/ppc_cpudetect.c b/source/libvpx/vpx_ports/ppc_cpudetect.c
+index 374a027..c2155b1 100644
+--- a/source/libvpx/vpx_ports/ppc_cpudetect.c
++++ b/source/libvpx/vpx_ports/ppc_cpudetect.c
+@@ -11,10 +11,12 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <stdint.h>
+-#include <asm/cputable.h>
+-#include <linux/auxvec.h>
+ 
+ #include "./vpx_config.h"
++#if CONFIG_RUNTIME_CPU_DETECT
++#include <asm/cputable.h>
++#include <linux/auxvec.h>
++#endif
+ #include "vpx_ports/ppc.h"
+ 
+ #if CONFIG_RUNTIME_CPU_DETECT
+diff --git a/source/libvpx/vpx_util/vpx_thread.c b/source/libvpx/vpx_util/vpx_thread.c
+index fe703c2..6175a7f 100644
+--- a/source/libvpx/vpx_util/vpx_thread.c
++++ b/source/libvpx/vpx_util/vpx_thread.c
+@@ -122,7 +122,8 @@ static void init(VPxWorker *const worker) {
+   worker->status_ = VPX_WORKER_STATUS_NOT_OK;
+ }
+ 
+-static int sync(VPxWorker *const worker) {
++// Not sync(), which <unistd.h> may declare.
++static int sync_worker(VPxWorker *const worker) {
+ #if CONFIG_MULTITHREAD
+   change_state(worker, VPX_WORKER_STATUS_OK);
+ #endif
+@@ -162,7 +163,7 @@ static int reset(VPxWorker *const worker) {
+     worker->status_ = VPX_WORKER_STATUS_OK;
+ #endif
+   } else if (worker->status_ > VPX_WORKER_STATUS_OK) {
+-    ok = sync(worker);
++    ok = sync_worker(worker);
+   }
+   assert(!ok || (worker->status_ == VPX_WORKER_STATUS_OK));
+   return ok;
+@@ -201,7 +202,7 @@ static void end(VPxWorker *const worker) {
+ 
+ //------------------------------------------------------------------------------
+ 
+-static VPxWorkerInterface g_worker_interface = { init,   reset,   sync,
++static VPxWorkerInterface g_worker_interface = { init,   reset,   sync_worker,
+                                                  launch, execute, end };
+ 
+ int vpx_set_worker_interface(const VPxWorkerInterface *const winterface) {

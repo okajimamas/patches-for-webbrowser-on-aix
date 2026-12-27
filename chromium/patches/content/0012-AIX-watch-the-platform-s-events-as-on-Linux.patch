@@ -1,0 +1,93 @@
+From 0eb388072cd5f45d4bcf1c90295d69c17b1e7cb5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 01:16:04 -0600
+Subject: [PATCH] AIX: watch the platform's events as on Linux
+
+Without it the responsiveness watcher has no event observer.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../scheduler/responsiveness/native_event_observer.cc  |  6 +++---
+ .../scheduler/responsiveness/native_event_observer.h   | 10 +++++-----
+ 2 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/browser/scheduler/responsiveness/native_event_observer.cc b/browser/scheduler/responsiveness/native_event_observer.cc
+index 6ae3643..3ff5d9a 100644
+--- a/browser/scheduler/responsiveness/native_event_observer.cc
++++ b/browser/scheduler/responsiveness/native_event_observer.cc
+@@ -15,7 +15,7 @@
+ 
+ #include "ui/events/platform/platform_event_source.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ #include "ui/events/platform/platform_event_source.h"
+ #endif
+ 
+@@ -38,7 +38,7 @@ NativeEventObserver::~NativeEventObserver() {
+   DeregisterObserver();
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ void NativeEventObserver::RegisterObserver() {
+   CHECK(ui::PlatformEventSource::GetInstance());
+   ui::PlatformEventSource::GetInstance()->AddPlatformEventObserver(this);
+@@ -67,7 +67,7 @@ void NativeEventObserver::PlatformEventSourceDestroying() {
+   DeregisterObserver();
+ }
+ 
+-#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ 
+ #if BUILDFLAG(IS_WIN)
+ void NativeEventObserver::RegisterObserver() {
+diff --git a/browser/scheduler/responsiveness/native_event_observer.h b/browser/scheduler/responsiveness/native_event_observer.h
+index 9c0226c..39656ce 100644
+--- a/browser/scheduler/responsiveness/native_event_observer.h
++++ b/browser/scheduler/responsiveness/native_event_observer.h
+@@ -16,7 +16,7 @@
+ #include "content/public/browser/native_event_processor_observer_mac.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ #include "ui/events/platform/platform_event_observer.h"
+ #endif
+ 
+@@ -41,7 +41,7 @@ namespace responsiveness {
+ class CONTENT_EXPORT NativeEventObserver
+ #if BUILDFLAG(IS_MAC)
+     : public NativeEventProcessorObserver
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+     : public ui::PlatformEventObserver
+ #elif BUILDFLAG(IS_WIN)
+     : public base::MessagePumpForUI::Observer
+@@ -58,7 +58,7 @@ class CONTENT_EXPORT NativeEventObserver
+   NativeEventObserver(WillRunEventCallback will_run_event_callback,
+                       DidRunEventCallback did_run_event_callback);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ 
+   NativeEventObserver(const NativeEventObserver&) = delete;
+   NativeEventObserver& operator=(const NativeEventObserver&) = delete;
+@@ -74,7 +74,7 @@ class CONTENT_EXPORT NativeEventObserver
+   // Exposed for tests.
+   void WillRunNativeEvent(const void* opaque_identifier) override;
+   void DidRunNativeEvent(const void* opaque_identifier) override;
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+   // ui::PlatformEventObserver overrides:
+   void WillProcessEvent(const ui::PlatformEvent& event) override;
+   void DidProcessEvent(const ui::PlatformEvent& event) override;
+@@ -89,7 +89,7 @@ class CONTENT_EXPORT NativeEventObserver
+   void RegisterObserver();
+   void DeregisterObserver();
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+   struct EventInfo {
+     raw_ptr<const void> unique_id;
+   };

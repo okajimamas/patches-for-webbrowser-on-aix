@@ -1,0 +1,27 @@
+From 03f102b82917c512b829c28068c348ab2aafd50b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:08:01 -0600
+Subject: [PATCH] AIX: no system database of MIME types
+
+The version for Fuchsia does nothing and fits.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 6ea3f02..eb57f04 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1645,6 +1645,10 @@ component("net") {
+     public_configs = [ "//build/config/linux/nss" ]
+   }
+ 
++  if (current_os == "aix") {
++    sources += [ "base/platform_mime_util_fuchsia.cc" ]
++  }
++
+   if (is_fuchsia) {
+     deps += [
+       "//net/data/ssl/chrome_root_store:gen_root_store_inc",

@@ -1,0 +1,47 @@
+From 24232258a95be7a0e1a84a89d1f2d4b54da81ca5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:46 -0600
+Subject: [PATCH] [maglev][ppc] Float64Modulus is a call
+
+It calls a C++ function, but wasn't marked as a call, so the register
+allocator kept other doubles in volatile registers, which the function
+overwrites. Same as on arm, arm64, riscv64 and loong64.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/maglev-ir.h          | 9 +++++----
+ src/maglev/ppc/maglev-ir-ppc.cc | 1 +
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/maglev/maglev-ir.h b/src/maglev/maglev-ir.h
+index d6282a0..53f0413 100644
+--- a/src/maglev/maglev-ir.h
++++ b/src/maglev/maglev-ir.h
+@@ -3475,10 +3475,11 @@ DEF_FLOAT64_BINARY_NODE(Subtract)
+ DEF_FLOAT64_BINARY_NODE(Multiply)
+ DEF_FLOAT64_BINARY_NODE(Divide)
+ #if defined(V8_TARGET_ARCH_ARM64) || defined(V8_TARGET_ARCH_ARM) || \
+-    defined(V8_TARGET_ARCH_RISCV64) || defined(V8_TARGET_ARCH_LOONG64)
+-// On Arm/Arm64/Riscv64/LoongArch64, floating point modulus is implemented with
+-// a call to a C++ function, while on x64, it's implemented natively without
+-// call.
++    defined(V8_TARGET_ARCH_RISCV64) || defined(V8_TARGET_ARCH_LOONG64) || \
++    defined(V8_TARGET_ARCH_PPC64)
++// On Arm/Arm64/Riscv64/LoongArch64/PPC64, floating point modulus is implemented
++// with a call to a C++ function, while on x64, it's implemented natively
++// without call.
+ DEF_FLOAT64_BINARY_NODE_WITH_CALL(Modulus)
+ #else
+ DEF_FLOAT64_BINARY_NODE(Modulus)
+diff --git a/src/maglev/ppc/maglev-ir-ppc.cc b/src/maglev/ppc/maglev-ir-ppc.cc
+index 946d872..ea01a51 100644
+--- a/src/maglev/ppc/maglev-ir-ppc.cc
++++ b/src/maglev/ppc/maglev-ir-ppc.cc
+@@ -731,6 +731,7 @@ void Float64Divide::GenerateCode(MaglevAssembler* masm,
+   __ DivF64(out, left, right);
+ }
+ 
++int Float64Modulus::MaxCallStackArgs() const { return 0; }
+ void Float64Modulus::SetValueLocationConstraints() {
+   UseFixed(LeftInput(), d1);
+   UseFixed(RightInput(), d2);

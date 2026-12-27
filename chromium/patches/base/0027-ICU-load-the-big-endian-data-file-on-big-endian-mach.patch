@@ -1,0 +1,28 @@
+From 6747b9840e773ca9f01d13e74ea4bc6d15190218 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:58:43 -0600
+Subject: [PATCH] ICU: load the big-endian data file on big-endian machines
+
+The icu build already installs icudtb.dat there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ i18n/icu_util.cc | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/i18n/icu_util.cc b/i18n/icu_util.cc
+index 6e6e120..78aa0cc 100644
+--- a/i18n/icu_util.cc
++++ b/i18n/icu_util.cc
+@@ -85,7 +85,11 @@ wchar_t g_debug_icu_pf_filename[_MAX_PATH];
+ // No need to change the filename in multiple places (gyp files, windows
+ // build pkg configurations, etc). 'l' stands for Little Endian.
+ // This variable is exported through the header file.
++#if defined(ARCH_CPU_BIG_ENDIAN)
++const char kIcuDataFileName[] = "icudtb.dat";
++#else
+ const char kIcuDataFileName[] = "icudtl.dat";
++#endif
+ 
+ // Time zone data loading.
+ // For now, only Fuchsia has a meaningful use case for this feature, so it is

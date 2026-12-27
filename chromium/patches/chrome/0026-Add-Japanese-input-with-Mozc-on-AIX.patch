@@ -1,0 +1,1059 @@
+From c1adf81d9edcf3c88d51f8299fdf888065d0a810 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 21:50:30 -0600
+Subject: [PATCH] Add Japanese input with Mozc on AIX
+
+The browser process starts mozc_emacs_helper when it is installed and sends it the keys of text fields, never those of password fields. Without the helper the keyboard works as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/BUILD.gn                           |   4 +
+ ...me_browser_main_extra_parts_views_linux.cc |   3 +
+ browser/ui/views/mozc_client.cc               | 407 +++++++++++++++++
+ browser/ui/views/mozc_client.h                |  89 ++++
+ browser/ui/views/mozc_input_method_context.cc | 417 ++++++++++++++++++
+ browser/ui/views/mozc_input_method_context.h  |  65 +++
+ 6 files changed, 985 insertions(+)
+ create mode 100644 browser/ui/views/mozc_client.cc
+ create mode 100644 browser/ui/views/mozc_client.h
+ create mode 100644 browser/ui/views/mozc_input_method_context.cc
+ create mode 100644 browser/ui/views/mozc_input_method_context.h
+
+diff --git a/browser/ui/BUILD.gn b/browser/ui/BUILD.gn
+index a6eaab03f..ceb1f8221 100644
+--- a/browser/ui/BUILD.gn
++++ b/browser/ui/BUILD.gn
+@@ -5012,6 +5012,10 @@ static_library("ui") {
+ 
+     if (current_os == "aix") {
+       sources += [
++        "views/mozc_client.cc",
++        "views/mozc_client.h",
++        "views/mozc_input_method_context.cc",
++        "views/mozc_input_method_context.h",
+         "views/select_file_dialog_views.cc",
+         "views/select_file_dialog_views.h",
+       ]
+diff --git a/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc b/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc
+index b0e799657..f47a6fddc 100644
+--- a/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc
++++ b/browser/ui/views/chrome_browser_main_extra_parts_views_linux.cc
+@@ -18,6 +18,7 @@
+ #include "ui/ozone/public/ozone_platform.h"
+ 
+ #if BUILDFLAG(IS_AIX)
++#include "chrome/browser/ui/views/mozc_input_method_context.h"
+ #include "chrome/browser/ui/views/select_file_dialog_views.h"
+ #endif
+ 
+@@ -70,6 +71,8 @@ void ChromeBrowserMainExtraPartsViewsLinux::ToolkitInitialized() {
+   // There is no toolkit and no portal that could show a file dialog.
+   ui::SelectFileDialog::SetFactory(
+       std::make_unique<SelectFileDialogViewsFactory>());
++  // Nor is there an input method framework.
++  MozcInputMethodContext::Install();
+ #endif
+ 
+ #if BUILDFLAG(ENABLE_PRINTING)
+diff --git a/browser/ui/views/mozc_client.cc b/browser/ui/views/mozc_client.cc
+new file mode 100644
+index 000000000..fc50fe6af
+--- /dev/null
++++ b/browser/ui/views/mozc_client.cc
+@@ -0,0 +1,407 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/mozc_client.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <utility>
++
++#include "base/containers/span.h"
++#include "base/environment.h"
++#include "base/files/file_util.h"
++#include "base/files/scoped_file.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/logging.h"
++#include "base/posix/eintr_wrapper.h"
++#include "base/process/kill.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
++
++namespace {
++
++constexpr char kHelper[] = "/opt/mozc/mozc_emacs_helper";
++
++// How long the user interface may wait for an answer.
++constexpr base::TimeDelta kKeyTimeout = base::Milliseconds(300);
++constexpr base::TimeDelta kGreetingTimeout = base::Seconds(5);
++// The helper itself gives up after about 40 seconds.
++constexpr base::TimeDelta kFirstKeyTimeout = base::Seconds(45);
++
++constexpr size_t kMaxAnswer = 1 << 20;
++constexpr int kMaxDepth = 32;
++
++// An S-expression: a list or an atom.
++struct Node {
++  bool is_list = false;
++  bool quoted = false;
++  std::string atom;
++  std::vector<Node> items;
++};
++
++class Parser {
++ public:
++  explicit Parser(std::string_view text) : text_(text) {}
++
++  bool Parse(Node& node, int depth = 0) {
++    SkipSpace();
++    if (depth > kMaxDepth || text_.empty()) {
++      return false;
++    }
++    if (text_.front() == '(') {
++      text_.remove_prefix(1);
++      node.is_list = true;
++      while (true) {
++        SkipSpace();
++        if (text_.empty()) {
++          return false;
++        }
++        if (text_.front() == ')') {
++          text_.remove_prefix(1);
++          return true;
++        }
++        if (!Parse(node.items.emplace_back(), depth + 1)) {
++          return false;
++        }
++      }
++    }
++    if (text_.front() == '"') {
++      text_.remove_prefix(1);
++      node.quoted = true;
++      while (!text_.empty() && text_.front() != '"') {
++        if (text_.front() == '\\') {
++          text_.remove_prefix(1);
++          if (text_.empty()) {
++            return false;
++          }
++        }
++        node.atom.push_back(text_.front());
++        text_.remove_prefix(1);
++      }
++      if (text_.empty()) {
++        return false;
++      }
++      text_.remove_prefix(1);
++      return true;
++    }
++    const size_t size = std::min(text_.find_first_of("() \t\""), text_.size());
++    node.atom = std::string(text_.substr(0, size));
++    text_.remove_prefix(size);
++    return size > 0;
++  }
++
++ private:
++  void SkipSpace() {
++    text_.remove_prefix(
++        std::min(text_.find_first_not_of(" \t\r\n"), text_.size()));
++  }
++
++  std::string_view text_;
++};
++
++// Returns the entry of `list` that starts with `key`.
++const Node* FindEntry(const Node* list, std::string_view key) {
++  if (!list) {
++    return nullptr;
++  }
++  for (const Node& item : list->items) {
++    if (!item.items.empty() && item.items[0].atom == key) {
++      return &item;
++    }
++  }
++  return nullptr;
++}
++
++// Returns the value of (key . value).
++const Node* FindValue(const Node* list, std::string_view key) {
++  const Node* entry = FindEntry(list, key);
++  if (!entry || entry->items.size() != 3 || entry->items[1].quoted ||
++      entry->items[1].atom != ".") {
++    return nullptr;
++  }
++  return &entry->items[2];
++}
++
++// Returns the values of (key value value ...).
++base::span<const Node> FindValues(const Node* list, std::string_view key) {
++  const Node* entry = FindEntry(list, key);
++  return entry ? base::span(entry->items).subspan<1>()
++               : base::span<const Node>();
++}
++
++std::u16string FindText(const Node* list, std::string_view key) {
++  const Node* value = FindValue(list, key);
++  return value ? base::UTF8ToUTF16(value->atom) : std::u16string();
++}
++
++std::optional<int> FindNumber(const Node* list, std::string_view key) {
++  const Node* value = FindValue(list, key);
++  int number = 0;
++  if (!value || !base::StringToInt(value->atom, &number)) {
++    return std::nullopt;
++  }
++  return number;
++}
++
++// Mozc counts characters, not UTF-16 units.
++size_t OffsetOfCharacter(std::u16string_view text, size_t characters) {
++  size_t offset = 0;
++  while (characters-- > 0 && offset < text.size()) {
++    offset += (text[offset] & 0xFC00) == 0xD800 && offset + 1 < text.size() ? 2
++                                                                            : 1;
++  }
++  return offset;
++}
++
++}  // namespace
++
++MozcOutput::MozcOutput() = default;
++MozcOutput::MozcOutput(MozcOutput&&) = default;
++MozcOutput& MozcOutput::operator=(MozcOutput&&) = default;
++MozcOutput::~MozcOutput() = default;
++
++// The functions that wait use poll() on their own, so they work on any thread.
++struct MozcClient::Connection {
++  ~Connection() {
++    // The helper ends when its input is closed.
++    input.reset();
++    output.reset();
++    if (process.IsValid()) {
++      base::EnsureProcessTerminated(std::move(process));
++    }
++  }
++
++  std::optional<std::string> ReadLine(base::TimeDelta timeout) {
++    const base::TimeTicks end = base::TimeTicks::Now() + timeout;
++    while (true) {
++      const size_t newline = buffer.find('\n');
++      if (newline != std::string::npos) {
++        std::string line = buffer.substr(0, newline);
++        buffer.erase(0, newline + 1);
++        return line;
++      }
++      const base::TimeDelta left = end - base::TimeTicks::Now();
++      if (left <= base::TimeDelta() || buffer.size() > kMaxAnswer) {
++        return std::nullopt;
++      }
++      pollfd fd = {.fd = output.get(), .events = POLLIN, .revents = 0};
++      // The conversion server holds a copy of the pipe, so the end of the
++      // helper doesn't show here. Look for it from time to time.
++      const int ready =
++          poll(&fd, 1, std::min(left.InMillisecondsRoundedUp(), int64_t{100}));
++      if (ready < 0 && errno != EINTR) {
++        return std::nullopt;
++      }
++      if (ready <= 0) {
++        if (process.WaitForExitWithTimeout(base::TimeDelta(), nullptr)) {
++          return std::nullopt;
++        }
++        continue;
++      }
++      char data[4096];
++      const ssize_t size =
++          HANDLE_EINTR(read(output.get(), data, sizeof(data)));
++      if (size <= 0) {
++        return std::nullopt;
++      }
++      buffer.append(data, static_cast<size_t>(size));
++    }
++  }
++
++  // Sends a command and returns the line with the answer to it.
++  std::optional<std::string> Execute(const std::string& command,
++                                     base::TimeDelta timeout) {
++    const std::string id = base::NumberToString(next_id++);
++    const std::string line = base::StrCat({"(", id, " ", command, ")\n"});
++    if (!base::WriteFileDescriptor(input.get(), line)) {
++      return std::nullopt;
++    }
++    std::optional<std::string> answer = ReadLine(timeout);
++    if (!answer) {
++      return std::nullopt;
++    }
++    Node node;
++    if (!Parser(*answer).Parse(node)) {
++      return std::nullopt;
++    }
++    const Node* answered = FindValue(&node, "emacs-event-id");
++    if (!answered || answered->atom != id || FindEntry(&node, "error")) {
++      return std::nullopt;
++    }
++    if (const Node* new_session = FindValue(&node, "emacs-session-id")) {
++      session = new_session->atom;
++    }
++    return answer;
++  }
++
++  base::Process process;
++  base::ScopedFD input;
++  base::ScopedFD output;
++  std::string buffer;
++  std::string session;
++  int next_id = 0;
++};
++
++MozcClient::MozcClient() = default;
++MozcClient::~MozcClient() = default;
++
++// static
++bool MozcClient::IsInstalled() {
++  return access(kHelper, X_OK) == 0;
++}
++
++// static
++std::optional<MozcOutput> MozcClient::ParseOutput(std::string_view line) {
++  Node node;
++  if (!Parser(line).Parse(node)) {
++    return std::nullopt;
++  }
++  const Node* output = FindValue(&node, "output");
++  if (!output) {
++    return std::nullopt;
++  }
++
++  MozcOutput parsed;
++  const Node* consumed = FindValue(output, "consumed");
++  parsed.consumed = consumed && consumed->atom == "t";
++  parsed.result = FindText(FindValue(output, "result"), "value");
++
++  const Node* preedit = FindValue(output, "preedit");
++  std::u16string text;
++  for (const Node& segment : FindValues(preedit, "segment")) {
++    const Node* annotation = FindValue(&segment, "annotation");
++    parsed.preedit.push_back({FindText(&segment, "value"),
++                              annotation && annotation->atom == "highlight"});
++    text += parsed.preedit.back().text;
++  }
++  parsed.cursor = OffsetOfCharacter(
++      text, static_cast<size_t>(
++                std::max(0, FindNumber(preedit, "cursor").value_or(0))));
++
++  const Node* window = FindValue(output, "candidate-window");
++  const std::optional<int> focused = FindNumber(window, "focused-index");
++  for (const Node& candidate : FindValues(window, "candidate")) {
++    const Node* annotation = FindValue(&candidate, "annotation");
++    parsed.candidates.push_back(
++        {base::StrCat({FindText(annotation, "prefix"),
++                       FindText(&candidate, "value"),
++                       FindText(annotation, "suffix")}),
++         FindText(annotation, "description"), FindText(annotation, "shortcut"),
++         focused && FindNumber(&candidate, "index") == focused});
++  }
++  parsed.footer = FindText(FindValue(window, "footer"), "label");
++  return parsed;
++}
++
++void MozcClient::Start(const base::FilePath& data_directory,
++                       base::OnceCallback<void(bool)> callback) {
++  starting_ = true;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::BindOnce(&MozcClient::Connect, data_directory),
++      base::BindOnce(&MozcClient::OnConnected, weak_factory_.GetWeakPtr(),
++                     std::move(callback)));
++}
++
++// static
++std::unique_ptr<MozcClient::Connection> MozcClient::Connect(
++    base::FilePath data_directory) {
++  base::ScopedFD child_input, child_output;
++  auto connection = std::make_unique<Connection>();
++  if (!base::CreatePipe(&child_input, &connection->input) ||
++      !base::CreatePipe(&connection->output, &child_output)) {
++    return nullptr;
++  }
++  base::ScopedFD null(HANDLE_EINTR(open("/dev/null", O_WRONLY | O_CLOEXEC)));
++
++  base::LaunchOptions options;
++  options.fds_to_remap = {{child_input.get(), STDIN_FILENO},
++                          {child_output.get(), STDOUT_FILENO},
++                          {null.get(), STDERR_FILENO}};
++  // Mozc keeps its dictionary in the home directory, where other programs of
++  // the user find it too.
++  if (!base::Environment::Create()->HasVar("XDG_CONFIG_HOME") &&
++      !base::PathIsWritable(base::GetHomeDir())) {
++    if (!base::CreateDirectory(data_directory) ||
++        !base::SetPosixFilePermissions(data_directory, 0700)) {
++      return nullptr;
++    }
++    options.environment["XDG_CONFIG_HOME"] = data_directory.value();
++  }
++  connection->process =
++      base::LaunchProcess(std::vector<std::string>{kHelper}, options);
++  child_input.reset();
++  child_output.reset();
++  if (!connection->process.IsValid()) {
++    return nullptr;
++  }
++
++  const std::optional<std::string> greeting =
++      connection->ReadLine(kGreetingTimeout);
++  if (!greeting || greeting->find("mozc-emacs-helper") == std::string::npos) {
++    LOG(ERROR) << "mozc_emacs_helper didn't answer";
++    return nullptr;
++  }
++  // The first key starts the conversion server. It is only a trial, so the
++  // session is thrown away afterwards.
++  if (!connection->Execute("CreateSession", kGreetingTimeout) ||
++      !connection->Execute(
++          base::StrCat({"SendKey ", connection->session, " 97"}),
++          kFirstKeyTimeout) ||
++      !connection->Execute(
++          base::StrCat({"DeleteSession ", connection->session}),
++          kGreetingTimeout) ||
++      !connection->Execute("CreateSession", kGreetingTimeout)) {
++    LOG(ERROR) << "Mozc didn't start";
++    return nullptr;
++  }
++  return connection;
++}
++
++void MozcClient::OnConnected(base::OnceCallback<void(bool)> callback,
++                             std::unique_ptr<Connection> connection) {
++  starting_ = false;
++  connection_ = std::move(connection);
++  std::move(callback).Run(ready());
++}
++
++std::optional<MozcOutput> MozcClient::SendKey(const std::string& key) {
++  if (!connection_) {
++    return std::nullopt;
++  }
++  const std::optional<std::string> answer = connection_->Execute(
++      base::StrCat({"SendKey ", connection_->session, " ", key}), kKeyTimeout);
++  std::optional<MozcOutput> output;
++  if (answer) {
++    output = ParseOutput(*answer);
++  }
++  if (!output) {
++    // An answer that comes later would belong to the wrong key.
++    LOG(ERROR) << "Mozc didn't answer to a key";
++    connection_.reset();
++  }
++  return output;
++}
++
++void MozcClient::ResetSession() {
++  if (connection_ &&
++      (!connection_->Execute(
++           base::StrCat({"DeleteSession ", connection_->session}),
++           kKeyTimeout) ||
++       !connection_->Execute("CreateSession", kKeyTimeout))) {
++    connection_.reset();
++  }
++}
+diff --git a/browser/ui/views/mozc_client.h b/browser/ui/views/mozc_client.h
+new file mode 100644
+index 000000000..3e0911233
+--- /dev/null
++++ b/browser/ui/views/mozc_client.h
+@@ -0,0 +1,89 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_MOZC_CLIENT_H_
++#define CHROME_BROWSER_UI_VIEWS_MOZC_CLIENT_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback_forward.h"
++#include "base/memory/weak_ptr.h"
++
++// What Mozc answers to a key.
++struct MozcOutput {
++  struct Segment {
++    std::u16string text;
++    bool highlighted = false;
++  };
++  struct Candidate {
++    std::u16string value;
++    std::u16string description;
++    std::u16string shortcut;
++    bool focused = false;
++  };
++
++  MozcOutput();
++  MozcOutput(MozcOutput&&);
++  MozcOutput& operator=(MozcOutput&&);
++  ~MozcOutput();
++
++  bool consumed = false;
++  std::u16string result;
++  std::vector<Segment> preedit;
++  // In UTF-16 units from the start of the preedit.
++  size_t cursor = 0;
++  // The candidates of the page that is shown.
++  std::vector<Candidate> candidates;
++  std::u16string footer;
++};
++
++// Talks to mozc_emacs_helper, a program without a user interface that takes
++// keys on its standard input and answers with S-expressions.
++class MozcClient {
++ public:
++  MozcClient();
++  MozcClient(const MozcClient&) = delete;
++  MozcClient& operator=(const MozcClient&) = delete;
++  ~MozcClient();
++
++  static bool IsInstalled();
++
++  // Reads one answer of the helper. Public for tests.
++  static std::optional<MozcOutput> ParseOutput(std::string_view line);
++
++  // Starts the helper on another thread. The first key also starts the
++  // conversion server, which can take long if something is wrong, so it is sent
++  // there too. `data_directory` keeps Mozc's data if the home directory can't
++  // be written to.
++  void Start(const base::FilePath& data_directory,
++             base::OnceCallback<void(bool)> callback);
++
++  bool ready() const { return !!connection_; }
++  bool starting() const { return starting_; }
++
++  // Sends a key and waits a short time for the answer, which normally takes
++  // about a millisecond. Returns nothing and drops the helper on an error.
++  std::optional<MozcOutput> SendKey(const std::string& key);
++
++  // Forgets the text that is being composed.
++  void ResetSession();
++
++ private:
++  struct Connection;
++
++  static std::unique_ptr<Connection> Connect(base::FilePath data_directory);
++  void OnConnected(base::OnceCallback<void(bool)> callback,
++                   std::unique_ptr<Connection> connection);
++
++  std::unique_ptr<Connection> connection_;
++  bool starting_ = false;
++  base::WeakPtrFactory<MozcClient> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_MOZC_CLIENT_H_
+diff --git a/browser/ui/views/mozc_input_method_context.cc b/browser/ui/views/mozc_input_method_context.cc
+new file mode 100644
+index 000000000..30658953c
+--- /dev/null
++++ b/browser/ui/views/mozc_input_method_context.cc
+@@ -0,0 +1,417 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/mozc_input_method_context.h"
++
++#include <algorithm>
++#include <optional>
++#include <utility>
++
++#include "base/base_paths.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/ui/views/mozc_client.h"
++#include "chrome/common/chrome_paths.h"
++#include "ui/aura/window.h"
++#include "ui/aura/window_tree_host.h"
++#include "ui/base/ime/composition_text.h"
++#include "ui/base/ime/linux/linux_input_method_context_factory.h"
++#include "ui/base/ime/text_input_flags.h"
++#include "ui/base/ime/text_input_type.h"
++#include "ui/color/color_id.h"
++#include "ui/display/display.h"
++#include "ui/display/screen.h"
++#include "ui/events/event.h"
++#include "ui/events/keycodes/dom/dom_key.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/layout/box_layout_view.h"
++#include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++// All windows use the same helper, and the input stays switched on when the
++// focus moves to another window.
++struct Shared {
++  MozcClient client;
++  bool on = false;
++};
++
++Shared& GetShared() {
++  static base::NoDestructor<Shared> shared;
++  return *shared;
++}
++
++bool IsSwitch(const ui::KeyEvent& event) {
++  switch (event.key_code()) {
++    case ui::VKEY_KANJI:
++    case ui::VKEY_DBE_DBCSCHAR:
++    case ui::VKEY_DBE_SBCSCHAR:
++      return true;
++    case ui::VKEY_SPACE:
++      return event.IsControlDown() && !event.IsShiftDown() &&
++             !event.IsAltDown() && !event.IsCommandDown();
++    default:
++      return false;
++  }
++}
++
++// Returns the names Mozc has for the key, or nothing if it isn't for Mozc.
++std::string GetMozcKey(const ui::KeyEvent& event, bool composing) {
++  if (event.IsAltDown() || event.IsCommandDown()) {
++    return std::string();
++  }
++  const char* name = nullptr;
++  bool only_composing = true;
++  switch (event.key_code()) {
++    case ui::VKEY_SPACE:
++      name = "space";
++      only_composing = false;
++      break;
++    case ui::VKEY_CONVERT:
++      name = "henkan";
++      only_composing = false;
++      break;
++    case ui::VKEY_NONCONVERT:
++      name = "muhenkan";
++      only_composing = false;
++      break;
++    case ui::VKEY_RETURN:
++      name = "enter";
++      break;
++    case ui::VKEY_ESCAPE:
++      name = "escape";
++      break;
++    case ui::VKEY_BACK:
++      name = "backspace";
++      break;
++    case ui::VKEY_DELETE:
++      name = "delete";
++      break;
++    case ui::VKEY_TAB:
++      name = "tab";
++      break;
++    case ui::VKEY_LEFT:
++      name = "left";
++      break;
++    case ui::VKEY_RIGHT:
++      name = "right";
++      break;
++    case ui::VKEY_UP:
++      name = "up";
++      break;
++    case ui::VKEY_DOWN:
++      name = "down";
++      break;
++    case ui::VKEY_HOME:
++      name = "home";
++      break;
++    case ui::VKEY_END:
++      name = "end";
++      break;
++    case ui::VKEY_PRIOR:
++      name = "pageup";
++      break;
++    case ui::VKEY_NEXT:
++      name = "pagedown";
++      break;
++    case ui::VKEY_F6:
++      name = "f6";
++      break;
++    case ui::VKEY_F7:
++      name = "f7";
++      break;
++    case ui::VKEY_F8:
++      name = "f8";
++      break;
++    case ui::VKEY_F9:
++      name = "f9";
++      break;
++    case ui::VKEY_F10:
++      name = "f10";
++      break;
++    default:
++      break;
++  }
++
++  std::string key;
++  if (name) {
++    if (only_composing && !composing) {
++      return std::string();
++    }
++    key = name;
++    if (event.IsShiftDown()) {
++      key += " shift";
++    }
++  } else {
++    // The character tells about the shift key already.
++    if (!event.GetDomKey().IsCharacter()) {
++      return std::string();
++    }
++    const uint32_t character = event.GetDomKey().ToCharacter();
++    if (character <= 0x20 || character >= 0x7F) {
++      return std::string();
++    }
++    key = base::NumberToString(character);
++  }
++  if (event.IsControlDown()) {
++    // Control+A and the like belong to the browser, unless text is composed.
++    if (!composing) {
++      return std::string();
++    }
++    key += " ctrl";
++  }
++  return key;
++}
++
++base::FilePath GetDataDirectory() {
++  base::FilePath directory;
++  base::PathService::Get(chrome::DIR_USER_DATA, &directory);
++  return directory.Append("Mozc");
++}
++
++std::unique_ptr<views::Label> MakeLabel(const std::u16string& text,
++                                        ui::ColorId color,
++                                        ui::ColorId background) {
++  auto label = std::make_unique<views::Label>(text);
++  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  label->SetAutoColorReadabilityEnabled(false);
++  label->SetEnabledColor(color);
++  label->SetBackgroundColor(background);
++  return label;
++}
++
++std::unique_ptr<views::View> MakeCandidateList(const MozcOutput& output) {
++  auto list = std::make_unique<views::BoxLayoutView>();
++  list->SetOrientation(views::BoxLayout::Orientation::kVertical);
++  list->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kStretch);
++  list->SetBackground(
++      views::CreateSolidBackground(ui::kColorMenuBackground));
++  list->SetBorder(views::CreateSolidBorder(1, ui::kColorMenuBorder));
++  for (const MozcOutput::Candidate& candidate : output.candidates) {
++    const ui::ColorId background = candidate.focused
++                                       ? ui::kColorMenuItemBackgroundSelected
++                                       : ui::kColorMenuBackground;
++    auto* row = list->AddChildView(std::make_unique<views::BoxLayoutView>());
++    row->SetInsideBorderInsets(gfx::Insets::VH(3, 8));
++    row->SetBetweenChildSpacing(8);
++    row->SetBackground(views::CreateSolidBackground(background));
++    if (!candidate.shortcut.empty()) {
++      row->AddChildView(MakeLabel(candidate.shortcut,
++                                  ui::kColorMenuItemForegroundSecondary,
++                                  background));
++    }
++    auto* value = row->AddChildView(MakeLabel(
++        candidate.value, ui::kColorMenuItemForeground, background));
++    row->SetFlexForView(value, 1);
++    if (!candidate.description.empty()) {
++      row->AddChildView(MakeLabel(candidate.description,
++                                  ui::kColorMenuItemForegroundSecondary,
++                                  background));
++    }
++  }
++  if (!output.footer.empty()) {
++    auto* row = list->AddChildView(std::make_unique<views::BoxLayoutView>());
++    row->SetInsideBorderInsets(gfx::Insets::VH(3, 8));
++    row->AddChildView(MakeLabel(output.footer,
++                                ui::kColorMenuItemForegroundSecondary,
++                                ui::kColorMenuBackground));
++  }
++  return list;
++}
++
++}  // namespace
++
++MozcInputMethodContext::MozcInputMethodContext(
++    ui::LinuxInputMethodContextDelegate* delegate)
++    : delegate_(delegate) {}
++
++MozcInputMethodContext::~MozcInputMethodContext() = default;
++
++// static
++void MozcInputMethodContext::Install() {
++  if (!MozcClient::IsInstalled()) {
++    return;
++  }
++  ui::GetInputMethodContextFactoryForOzone() = base::BindRepeating(
++      [](ui::LinuxInputMethodContextDelegate* delegate)
++          -> std::unique_ptr<ui::LinuxInputMethodContext> {
++        return std::make_unique<MozcInputMethodContext>(delegate);
++      });
++}
++
++bool MozcInputMethodContext::DispatchKeyEvent(const ui::KeyEvent& key_event) {
++  if (key_event.type() != ui::EventType::kKeyPressed || !usable_) {
++    return false;
++  }
++  if (IsSwitch(key_event)) {
++    Toggle();
++    return true;
++  }
++  Shared& shared = GetShared();
++  if (!shared.on || !shared.client.ready()) {
++    return false;
++  }
++  const std::string key = GetMozcKey(key_event, composing_);
++  if (key.empty()) {
++    return false;
++  }
++  const std::optional<MozcOutput> output = shared.client.SendKey(key);
++  if (!output) {
++    // The key goes to the page as it is. Switching on again starts Mozc anew.
++    shared.on = false;
++    ShowText(MozcOutput());
++    ShowCandidates(MozcOutput());
++    return false;
++  }
++  ShowText(*output);
++  ShowCandidates(*output);
++  return output->consumed;
++}
++
++bool MozcInputMethodContext::IsPeekKeyEvent(const ui::KeyEvent& key_event) {
++  return false;
++}
++
++void MozcInputMethodContext::SetCursorLocation(const gfx::Rect& rect) {
++  cursor_ = rect;
++  PlaceWindow();
++}
++
++void MozcInputMethodContext::SetSurroundingText(
++    const std::u16string& text,
++    const gfx::Range& text_range,
++    const gfx::Range& composition_range,
++    const gfx::Range& selection_range) {}
++
++void MozcInputMethodContext::Reset() {
++  window_.reset();
++  if (composing_) {
++    composing_ = false;
++    GetShared().client.ResetSession();
++  }
++}
++
++void MozcInputMethodContext::UpdateFocus(
++    bool has_client,
++    ui::TextInputType old_type,
++    const TextInputClientAttributes& new_client_attributes,
++    ui::TextInputClient::FocusReason reason) {
++  usable_ =
++      has_client &&
++      new_client_attributes.input_type != ui::TEXT_INPUT_TYPE_NONE &&
++      new_client_attributes.input_type != ui::TEXT_INPUT_TYPE_PASSWORD &&
++      !(new_client_attributes.flags & ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD);
++  if (!usable_) {
++    Reset();
++  }
++}
++
++ui::VirtualKeyboardController*
++MozcInputMethodContext::GetVirtualKeyboardController() {
++  return nullptr;
++}
++
++void MozcInputMethodContext::Toggle() {
++  Shared& shared = GetShared();
++  shared.on = !shared.on;
++  if (shared.on) {
++    if (!shared.client.ready() && !shared.client.starting()) {
++      shared.client.Start(GetDataDirectory(),
++                          base::BindOnce([](bool success) {
++                            if (!success) {
++                              GetShared().on = false;
++                            }
++                          }));
++    }
++    return;
++  }
++  if (composing_) {
++    // Keep what was entered so far.
++    delegate_->OnConfirmCompositionText(/*keep_selection=*/false);
++    Reset();
++  }
++}
++
++void MozcInputMethodContext::ShowText(const MozcOutput& output) {
++  if (!output.result.empty()) {
++    delegate_->OnCommit(output.result);
++  }
++  ui::CompositionText composition;
++  for (const MozcOutput::Segment& segment : output.preedit) {
++    const size_t start = composition.text.size();
++    composition.text += segment.text;
++    composition.ime_text_spans.emplace_back(
++        ui::ImeTextSpan::Type::kComposition, start, composition.text.size(),
++        segment.highlighted ? ui::ImeTextSpan::Thickness::kThick
++                            : ui::ImeTextSpan::Thickness::kThin,
++        ui::ImeTextSpan::UnderlineStyle::kSolid);
++  }
++  if (composition.text.empty()) {
++    if (composing_) {
++      composing_ = false;
++      delegate_->OnPreeditEnd();
++    }
++    return;
++  }
++  composition.selection =
++      gfx::Range(std::min(output.cursor, composition.text.size()));
++  if (!composing_) {
++    composing_ = true;
++    delegate_->OnPreeditStart();
++  }
++  delegate_->OnPreeditChanged(composition);
++}
++
++void MozcInputMethodContext::ShowCandidates(const MozcOutput& output) {
++  if (output.candidates.empty()) {
++    window_.reset();
++    return;
++  }
++  if (!window_) {
++    aura::WindowTreeHost* host = aura::WindowTreeHost::GetForAcceleratedWidget(
++        delegate_->GetClientWindowKey());
++    if (!host) {
++      return;
++    }
++    window_ = std::make_unique<views::Widget>();
++    // A window of its own that never takes the focus or the mouse.
++    views::Widget::InitParams params(
++        views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++        views::Widget::InitParams::TYPE_TOOLTIP);
++    params.parent = host->window();
++    params.accept_events = false;
++    params.activatable = views::Widget::InitParams::Activatable::kNo;
++    params.native_widget = new views::DesktopNativeWidgetAura(window_.get());
++    window_->Init(std::move(params));
++  }
++  window_->SetContentsView(MakeCandidateList(output));
++  PlaceWindow();
++  window_->ShowInactive();
++}
++
++void MozcInputMethodContext::PlaceWindow() {
++  if (!window_) {
++    return;
++  }
++  const gfx::Rect area = display::Screen::Get()
++                             ->GetDisplayNearestPoint(cursor_.origin())
++                             .work_area();
++  gfx::Rect bounds(cursor_.bottom_left(),
++                   window_->GetContentsView()->GetPreferredSize());
++  bounds.Offset(0, 2);
++  if (bounds.bottom() > area.bottom()) {
++    // Above the line, so the text stays visible.
++    bounds.set_y(cursor_.y() - bounds.height() - 2);
++  }
++  bounds.AdjustToFit(area);
++  window_->SetBounds(bounds);
++}
+diff --git a/browser/ui/views/mozc_input_method_context.h b/browser/ui/views/mozc_input_method_context.h
+new file mode 100644
+index 000000000..098bea61a
+--- /dev/null
++++ b/browser/ui/views/mozc_input_method_context.h
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_MOZC_INPUT_METHOD_CONTEXT_H_
++#define CHROME_BROWSER_UI_VIEWS_MOZC_INPUT_METHOD_CONTEXT_H_
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/ime/linux/linux_input_method_context.h"
++#include "ui/gfx/geometry/rect.h"
++
++struct MozcOutput;
++
++namespace views {
++class Widget;
++}
++
++// Japanese input with Mozc, without an input method framework or toolkit.
++// Control+Space and the Hankaku/Zenkaku key switch it on and off.
++class MozcInputMethodContext : public ui::LinuxInputMethodContext {
++ public:
++  explicit MozcInputMethodContext(
++      ui::LinuxInputMethodContextDelegate* delegate);
++  MozcInputMethodContext(const MozcInputMethodContext&) = delete;
++  MozcInputMethodContext& operator=(const MozcInputMethodContext&) = delete;
++  ~MozcInputMethodContext() override;
++
++  // Makes the browser windows use this class, if Mozc is installed.
++  static void Install();
++
++  // ui::LinuxInputMethodContext:
++  bool DispatchKeyEvent(const ui::KeyEvent& key_event) override;
++  bool IsPeekKeyEvent(const ui::KeyEvent& key_event) override;
++  void SetCursorLocation(const gfx::Rect& rect) override;
++  void SetSurroundingText(const std::u16string& text,
++                          const gfx::Range& text_range,
++                          const gfx::Range& composition_range,
++                          const gfx::Range& selection_range) override;
++  void Reset() override;
++  void UpdateFocus(bool has_client,
++                   ui::TextInputType old_type,
++                   const TextInputClientAttributes& new_client_attributes,
++                   ui::TextInputClient::FocusReason reason) override;
++  ui::VirtualKeyboardController* GetVirtualKeyboardController() override;
++
++ private:
++  void Toggle();
++  void ShowText(const MozcOutput& output);
++  void ShowCandidates(const MozcOutput& output);
++  void PlaceWindow();
++
++  const raw_ptr<ui::LinuxInputMethodContextDelegate> delegate_;
++  // Whether the focus is in a field that Japanese may be entered into. Never
++  // true for passwords.
++  bool usable_ = false;
++  bool composing_ = false;
++  gfx::Rect cursor_;
++  std::unique_ptr<views::Widget> window_;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_MOZC_INPUT_METHOD_CONTEXT_H_

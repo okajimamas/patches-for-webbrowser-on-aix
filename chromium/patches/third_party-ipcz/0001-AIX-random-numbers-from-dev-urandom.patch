@@ -1,0 +1,43 @@
+From 226df801266664014b0c1aa1ce02c7ffefc0811d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:46:41 -0600
+Subject: [PATCH] AIX: random numbers from /dev/urandom
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/reference_drivers/random.cc | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/reference_drivers/random.cc b/src/reference_drivers/random.cc
+index 29f8862..f5e9d4f 100644
+--- a/src/reference_drivers/random.cc
++++ b/src/reference_drivers/random.cc
+@@ -53,11 +53,18 @@ decltype(&ProcessPrng) GetProcessPrng() {
+ }
+ #endif
+ 
++#if BUILDFLAG(IS_AIX)
++// Not known to work in 64-bit programs, see //base/rand_util_posix.cc.
++constexpr int kOpenFlags = O_RDONLY;
++#elif BUILDFLAG(IS_POSIX)
++constexpr int kOpenFlags = O_RDONLY | O_CLOEXEC;
++#endif
++
+ #if defined(OS_POSIX) && !BUILDFLAG(IS_MAC)
+ void RandomBytesFromDevUrandom(absl::Span<uint8_t> destination) {
+   static int urandom_fd = [] {
+     for (;;) {
+-      int result = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
++      int result = open("/dev/urandom", kOpenFlags);
+       if (result >= 0) {
+         return result;
+       }
+@@ -100,7 +107,7 @@ void RandomBytes(absl::Span<uint8_t> destination) {
+ #elif BUILDFLAG(IS_MAC)
+   const bool ok = getentropy(destination.data(), destination.size()) == 0;
+   ABSL_ASSERT(ok);
+-#elif BUILDFLAG(IS_IOS)
++#elif BUILDFLAG(IS_IOS) || BUILDFLAG(IS_AIX)
+   RandomBytesFromDevUrandom(destination);
+ #else
+ #error "Unsupported platform"

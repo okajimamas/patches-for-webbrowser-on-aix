@@ -1,0 +1,21 @@
+From 96ce04a28a82ba8bc75ac3a25e74809857864095 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:28 -0600
+Subject: [PATCH] Keep the copyright years of the files that AIX files follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gpu_info_util/SystemInfo_aix.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gpu_info_util/SystemInfo_aix.cpp b/src/gpu_info_util/SystemInfo_aix.cpp
+index a1d8059..7493adf 100644
+--- a/src/gpu_info_util/SystemInfo_aix.cpp
++++ b/src/gpu_info_util/SystemInfo_aix.cpp
+@@ -1,5 +1,5 @@
+ //
+-// Copyright 2026 The ANGLE Project Authors. All rights reserved.
++// Copyright 2013 The ANGLE Project Authors. All rights reserved.
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ //

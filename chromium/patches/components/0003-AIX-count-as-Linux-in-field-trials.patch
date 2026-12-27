@@ -1,0 +1,24 @@
+From 40b937943ad41a9220c80c1aaaaec99e68085dda Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:15:00 -0600
+Subject: [PATCH] AIX: count as Linux in field trials
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ variations/client_filterable_state.cc | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/variations/client_filterable_state.cc b/variations/client_filterable_state.cc
+index 621634d5..109cf656 100644
+--- a/variations/client_filterable_state.cc
++++ b/variations/client_filterable_state.cc
+@@ -53,7 +53,8 @@ Study::Platform ClientFilterableState::GetCurrentPlatform() {
+   return Study::PLATFORM_ANDROID;
+ #elif BUILDFLAG(IS_FUCHSIA)
+   return Study::PLATFORM_FUCHSIA;
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_BSD) || BUILDFLAG(IS_SOLARIS) || \
++    BUILDFLAG(IS_AIX)
+   // Default BSD and SOLARIS to Linux to not break those builds, although these
+   // platforms are not officially supported by Chrome.
+   return Study::PLATFORM_LINUX;

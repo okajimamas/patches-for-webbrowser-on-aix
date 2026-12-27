@@ -1,0 +1,63 @@
+From 249d02f1685ac5e72022c6e38f2f509956aa0a08 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] AIX: match the file lists to the changes above
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index fc4c24d..7354984 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1061,6 +1061,7 @@ component("base") {
+       "process/process_handle_aix.cc",
+       "process/process_iterator_aix.cc",
+       "process/process_metrics_aix.cc",
++      "profiler/module_cache_aix.cc",
+       "system/sys_info_aix.cc",
+       "threading/platform_thread_aix.cc",
+       "threading/platform_thread_metrics_aix.cc",
+@@ -1738,6 +1739,23 @@ component("base") {
+     ]
+   }
+ 
++  if (current_os == "aix") {
++    # AIX has no madvise() that frees memory, and no sampling profiler.
++    sources -= [
++      "memory/madv_free_discardable_memory_allocator_posix.cc",
++      "memory/madv_free_discardable_memory_allocator_posix.h",
++      "memory/madv_free_discardable_memory_posix.cc",
++      "memory/madv_free_discardable_memory_posix.h",
++      "profiler/module_cache_posix.cc",
++      "profiler/stack_base_address_posix.cc",
++      "profiler/stack_base_address_posix.h",
++      "profiler/stack_copier_signal.cc",
++      "profiler/stack_copier_signal.h",
++      "profiler/thread_delegate_posix.cc",
++      "profiler/thread_delegate_posix.h",
++    ]
++  }
++
+   if (is_posix && !is_android) {
+     sources += [ "debug/stack_trace_posix.cc" ]
+   }
+@@ -4126,6 +4144,16 @@ test("base_unittests") {
+         "profiler/thread_delegate_posix_unittest.cc",
+       ]
+     }
++    if (current_os == "aix") {
++      # The code that these test isn't in the AIX build.
++      sources -= [
++        "memory/madv_free_discardable_memory_allocator_posix_unittest.cc",
++        "memory/madv_free_discardable_memory_posix_unittest.cc",
++        "profiler/stack_base_address_posix_unittest.cc",
++        "profiler/stack_copier_signal_unittest.cc",
++        "profiler/thread_delegate_posix_unittest.cc",
++      ]
++    }
+   }
+ 
+   # Allow more direct string conversions on platforms with native utf8

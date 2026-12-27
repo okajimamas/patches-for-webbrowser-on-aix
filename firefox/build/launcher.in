@@ -1,0 +1,45 @@
+#!/usr/bin/ksh
+# Starts the browser. The settings here apply only to it and the programs it starts.
+# Find the directory of this copy, also when started through a symbolic link.
+p=$0
+case $p in */*) ;; *) p=$(whence -p "$p") ;; esac
+while [ -h "$p" ]; do
+  l=$(/usr/bin/ls -ld "$p" | /usr/bin/sed 's/.* -> //')
+  case $l in /*) p=$l ;; *) p=$(/usr/bin/dirname "$p")/$l ;; esac
+done
+T=$(cd "$(/usr/bin/dirname "$p")/.." && pwd -P) || exit 1
+case $T in *[!A-Za-z0-9._/-]*)
+  echo "The path of this directory has characters that don't work here: $T" >&2; exit 1 ;;
+esac
+
+# Two settings files need the full path, so make copies of them for this user.
+E=${XDG_CACHE_HOME:-$HOME/.cache}/@APP@-aix/$(echo "$T" | /usr/bin/tr / _)
+/usr/bin/mkdir -p "$E" || exit 1
+for f in fonts.conf gdk-pixbuf.loaders; do
+  /usr/bin/sed "s#@T@#$T#g" "$T/etc/$f" > "$E/$f.$$" && /usr/bin/mv -f "$E/$f.$$" "$E/$f" || exit 1
+done
+
+unset LD_LIBRARY_PATH
+export LIBPATH=$T/lib:$T/@APP@:/usr/lib:/lib
+export FONTCONFIG_PATH=$E FONTCONFIG_FILE=$E/fonts.conf
+export GDK_PIXBUF_MODULE_FILE=$E/gdk-pixbuf.loaders
+export GTK_DATA_PREFIX=$T GTK_EXE_PREFIX=$T
+export GSETTINGS_SCHEMA_DIR=$T/share/glib-2.0/schemas GSETTINGS_BACKEND=memory
+export XLOCALEDIR=$T/share/X11/locale XERRORDB=$T/share/X11/XErrorDB
+export XDG_DATA_DIRS=$T/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
+
+# With the helper firefox-pagebox, page processes run in a small world of their own.
+# If that world isn't there, no page would open, so say why and stop.
+if [ -f "$T/@APP@/firefox-pagebox" ] && [ -z "$MOZ_NO_PAGEBOX" ]; then
+  if ! m=$("$T/bin/pageboxfs.sh" status 2>&1); then
+    { echo "Not started: the directory for the page processes is not ready."; echo "$m"
+      echo "To fix it, run this as root:  $T/bin/pageboxfs.sh start"
+      echo "To start without this protection:  MOZ_NO_PAGEBOX=1 $0"; } >&2
+    exit 1
+  fi
+fi
+
+# The browser needs large data and file limits.
+ulimit -S -d unlimited 2>/dev/null; ulimit -S -m unlimited 2>/dev/null
+ulimit -S -s 65536 2>/dev/null; ulimit -S -n 4096 2>/dev/null
+exec "$T/@APP@/@APP@" "$@"

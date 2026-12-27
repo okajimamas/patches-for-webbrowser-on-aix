@@ -1,0 +1,533 @@
+From 578c50f22ad2c96e636c6d8aa50aa54ce121a5c2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 17:41:22 -0600
+Subject: [PATCH] Run page processes without the user's permissions on
+ AIX
+
+Page processes are started through a small helper that is installed setuid
+root. It gives each one a user number of its own and a root directory with
+read-only system libraries. Without the helper nothing changes. The comment in
+ipc/glue/aix/pagebox.c has the details.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/ipc/ContentParent.cpp                     |   7 +
+ ipc/chromium/moz.build                        |   5 +
+ ipc/chromium/src/base/pagebox_aix.cc          |  90 ++++++++
+ ipc/chromium/src/base/pagebox_aix.h           |  23 ++
+ ipc/chromium/src/base/process_util_posix.cc   |   8 +
+ .../common/process_watcher_posix_sigchld.cc   |  21 +-
+ ipc/glue/GeckoChildProcessHost.cpp            |  18 ++
+ ipc/glue/aix/pagebox.c                        | 209 ++++++++++++++++++
+ 8 files changed, 377 insertions(+), 4 deletions(-)
+ create mode 100644 ipc/chromium/src/base/pagebox_aix.cc
+ create mode 100644 ipc/chromium/src/base/pagebox_aix.h
+ create mode 100644 ipc/glue/aix/pagebox.c
+
+diff --git a/dom/ipc/ContentParent.cpp b/dom/ipc/ContentParent.cpp
+index e46f84904f..df25eaec8c 100644
+--- a/dom/ipc/ContentParent.cpp
++++ b/dom/ipc/ContentParent.cpp
+@@ -2523,6 +2523,13 @@ bool ContentParent::BeginSubprocessLaunch(ProcessPriority aPriority) {
+   }
+ #endif
+ 
++#ifdef XP_AIX
++  // file: pages read the files of the user, like in the sandbox on Linux.
++  if (mRemoteType == FILE_REMOTE_TYPE) {
++    mSubprocess->SetEnv("MOZ_NO_PAGEBOX", "1");
++  }
++#endif
++
+   mLaunchYieldTS = TimeStamp::Now();
+   return mSubprocess->AsyncLaunch(std::move(extraArgs));
+ }
+diff --git a/ipc/chromium/moz.build b/ipc/chromium/moz.build
+index dabfb00d2f..b707f58aa5 100644
+--- a/ipc/chromium/moz.build
++++ b/ipc/chromium/moz.build
+@@ -125,6 +125,11 @@ if CONFIG["TARGET_KERNEL"] == "Linux":
+         DEFINES["ANDROID"] = True
+         DEFINES["_POSIX_MONOTONIC_CLOCK"] = 0
+ 
++if CONFIG["TARGET_KERNEL"] == "AIX":
++    SOURCES += [
++        "src/base/pagebox_aix.cc",
++    ]
++
+ if CONFIG["TARGET_KERNEL"] in ("SunOS", "AIX"):
+     SOURCES += [
+         "src/base/process_util_linux.cc",
+diff --git a/ipc/chromium/src/base/pagebox_aix.cc b/ipc/chromium/src/base/pagebox_aix.cc
+new file mode 100644
+index 0000000000..730f50270c
+--- /dev/null
++++ b/ipc/chromium/src/base/pagebox_aix.cc
+@@ -0,0 +1,90 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "base/pagebox_aix.h"
++
++#include <errno.h>
++#include <limits.h>
++#include <signal.h>
++#include <spawn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/param.h>
++#include <sys/stat.h>
++#include <sys/wait.h>
++
++#include "base/eintr_wrapper.h"
++#include "mozilla/BinaryPath.h"
++
++namespace base {
++
++static const char* FindPageBox() {
++  static char path[MAXPATHLEN];
++
++  const char* off = getenv("MOZ_NO_PAGEBOX");
++  if (off && *off) {
++    return nullptr;
++  }
++  if (NS_FAILED(mozilla::BinaryPath::Get(path))) {
++    return nullptr;
++  }
++  char* name = strrchr(path, '/');
++  static const char kName[] = "/firefox-pagebox";
++  if (!name || size_t(name - path) + sizeof(kName) > sizeof(path)) {
++    return nullptr;
++  }
++  memcpy(name, kName, sizeof(kName));
++
++  struct stat info;
++  if (stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != 0 ||
++      !(info.st_mode & S_ISUID) || (info.st_mode & (S_IWGRP | S_IWOTH))) {
++    fprintf(stderr,
++            "Warning: %s is not installed setuid root. Page processes run with "
++            "all permissions of the user.\n",
++            path);
++    return nullptr;
++  }
++  return path;
++}
++
++const char* PageBoxPath() {
++  static const char* const sPath = FindPageBox();
++  return sPath;
++}
++
++int KillChild(pid_t aPid, int aSignal) {
++  if (kill(aPid, aSignal) == 0) {
++    return 0;
++  }
++  const char* helper = errno == EPERM ? PageBoxPath() : nullptr;
++  if (!helper) {
++    return -1;
++  }
++
++  char pid[32];
++  char sig[32];
++  snprintf(pid, sizeof(pid), "%ld", long(aPid));
++  snprintf(sig, sizeof(sig), "%d", aSignal);
++  char* const argv[] = {const_cast<char*>(helper), const_cast<char*>("--kill"),
++                        pid, sig, nullptr};
++  pid_t child;
++  char* const envp[] = {nullptr};
++  int rv = posix_spawn(&child, helper, nullptr, nullptr, argv, envp);
++  if (rv != 0) {
++    errno = rv;
++    return -1;
++  }
++  int status;
++  if (HANDLE_EINTR(waitpid(child, &status, 0)) != child) {
++    return -1;
++  }
++  if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
++    return 0;
++  }
++  errno = WIFEXITED(status) && WEXITSTATUS(status) == 3 ? ESRCH : EPERM;
++  return -1;
++}
++
++}  // namespace base
+diff --git a/ipc/chromium/src/base/pagebox_aix.h b/ipc/chromium/src/base/pagebox_aix.h
+new file mode 100644
+index 0000000000..e2904f742c
+--- /dev/null
++++ b/ipc/chromium/src/base/pagebox_aix.h
+@@ -0,0 +1,23 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#ifndef BASE_PAGEBOX_AIX_H_
++#define BASE_PAGEBOX_AIX_H_
++
++#include <sys/types.h>
++
++namespace base {
++
++// The absolute path of the setuid helper that runs page processes without the
++// user's permissions (see ipc/glue/aix/pagebox.c), or nullptr if it isn't
++// installed properly or MOZ_NO_PAGEBOX is set.
++const char* PageBoxPath();
++
++// Like kill(), but also works for children that were started with the helper,
++// which belong to another user.
++int KillChild(pid_t aPid, int aSignal);
++
++}  // namespace base
++
++#endif  // BASE_PAGEBOX_AIX_H_
+diff --git a/ipc/chromium/src/base/process_util_posix.cc b/ipc/chromium/src/base/process_util_posix.cc
+index 9862f56120..20d47541d6 100644
+--- a/ipc/chromium/src/base/process_util_posix.cc
++++ b/ipc/chromium/src/base/process_util_posix.cc
+@@ -25,6 +25,10 @@
+ #include "base/waitable_event.h"
+ #include "base/dir_reader_posix.h"
+ 
++#ifdef XP_AIX
++#  include "base/pagebox_aix.h"
++#endif
++
+ #include "mozilla/UniquePtr.h"
+ // For PR_DuplicateEnvironment:
+ #include "prenv.h"
+@@ -90,7 +94,11 @@ bool KillProcess(ProcessHandle process_id, int exit_code) {
+     return false;
+   }
+ 
++#ifdef XP_AIX
++  bool result = KillChild(process_id, SIGTERM) == 0;
++#else
+   bool result = kill(process_id, SIGTERM) == 0;
++#endif
+ 
+   if (!result && (errno == ESRCH)) {
+     result = true;
+diff --git a/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc b/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc
+index b67b9ccad9..a29e35d0fd 100644
+--- a/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc
++++ b/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc
+@@ -25,6 +25,10 @@
+ 
+ #include "chrome/common/process_watcher.h"
+ 
++#ifdef XP_AIX
++#  include "base/pagebox_aix.h"
++#endif
++
+ #ifdef MOZ_ENABLE_FORKSERVER
+ #  include "mozilla/ipc/ForkServiceChild.h"
+ #endif
+@@ -182,6 +186,15 @@ static bool IsProcessDead(pid_t pid, BlockingWait aBlock) {
+   }
+ }
+ 
++int SignalChild(pid_t aPid, int aSignal) {
++#ifdef XP_AIX
++  // Page processes belong to another user.
++  return base::KillChild(aPid, aSignal);
++#else
++  return kill(aPid, aSignal);
++#endif
++}
++
+ // Creates a timer to kill the process after a delay, for the
+ // `force=true` case.  The timer is bound to the I/O thread, which
+ // means it needs to be cancelled there (and thus that child exit
+@@ -204,7 +217,7 @@ already_AddRefed<nsITimer> DelayedKill(pid_t aPid) {
+         // the child process to exit and have its pid reused by a new
+         // process all between these two statements, but that is
+         // *extremely* unlikely.
+-        if (kill(aPid, SIGKILL) != 0) {
++        if (SignalChild(aPid, SIGKILL) != 0) {
+           const int err = errno;
+       // Bug 1944669: suppress logging if it's a forkserver child
+       // process that already exited.  (Before bug 1658072 we
+@@ -231,7 +244,7 @@ already_AddRefed<nsITimer> DelayedKill(pid_t aPid) {
+   if (NS_FAILED(rv)) {
+     CHROMIUM_LOG(WARNING) << "failed to start kill timer for process " << aPid
+                           << "; killing immediately";
+-    kill(aPid, SIGKILL);
++    SignalChild(aPid, SIGKILL);
+     return nullptr;
+   }
+ 
+@@ -276,7 +289,7 @@ bool CrashProcessIfHanging(pid_t aPid) {
+       << "Process " << aPid
+       << " hanging at shutdown; attempting crash report (fatal error).";
+ 
+-  kill(aPid, SIGABRT);
++  SignalChild(aPid, SIGABRT);
+   return true;
+ }
+ 
+@@ -334,7 +347,7 @@ class ProcessCleaner final : public MessageLoopForIO::Watcher,
+           // FIXME (bug 1724337, approximately): This code isn't run at
+           // all in practice, because the parent process will already have
+           // exited (unless the fastShutdownStage pref is changed).
+-          if (kill(child.mPid, SIGKILL) != 0) {
++          if (SignalChild(child.mPid, SIGKILL) != 0) {
+             CHROMIUM_LOG(ERROR)
+                 << "failed to send SIGKILL to process " << child.mPid;
+             continue;
+diff --git a/ipc/glue/GeckoChildProcessHost.cpp b/ipc/glue/GeckoChildProcessHost.cpp
+index 887b4a34a8..12eab0a307 100644
+--- a/ipc/glue/GeckoChildProcessHost.cpp
++++ b/ipc/glue/GeckoChildProcessHost.cpp
+@@ -83,6 +83,10 @@
+ #  include "mozilla/SandboxLaunch.h"
+ #endif
+ 
++#ifdef XP_AIX
++#  include "base/pagebox_aix.h"
++#endif
++
+ #if defined(XP_MACOSX) && defined(MOZ_SANDBOX)
+ #  include "GMPProcessParent.h"
+ #  include "nsMacUtilsImpl.h"
+@@ -1322,6 +1326,20 @@ Result<Ok, LaunchError> PosixProcessLauncher::DoSetup() {
+ 
+   mChildArgs.mArgs.push_back(ChildProcessType());
+ 
++#  ifdef XP_AIX
++  // Run processes that handle untrusted content without the permissions of the
++  // user. ContentParent sets MOZ_NO_PAGEBOX for pages that need their files.
++  if ((mProcessType == GeckoProcessType_Content ||
++       mProcessType == GeckoProcessType_RDD) &&
++      !mLaunchOptions->env_map.count("MOZ_NO_PAGEBOX")) {
++    if (const char* helper = base::PageBoxPath()) {
++      std::string args[]{helper, "--run"};
++      mChildArgs.mArgs.insert(mChildArgs.mArgs.begin(), std::begin(args),
++                              std::end(args));
++    }
++  }
++#  endif
++
+ #  ifdef MOZ_ENABLE_FORKSERVER
+   // Any unexpected fds given to the fork server could be leaked into
+   // child processes if they aren't closed properly; this assertion is
+diff --git a/ipc/glue/aix/pagebox.c b/ipc/glue/aix/pagebox.c
+new file mode 100644
+index 0000000000..f27ae589f5
+--- /dev/null
++++ b/ipc/glue/aix/pagebox.c
+@@ -0,0 +1,209 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/* Runs a page process of Firefox without the permissions of the user.
++ *
++ * AIX has no system call filter. What it has are users and privileges. This
++ * helper is installed setuid root as firefox-pagebox next to the browser:
++ *
++ *   firefox-pagebox --run PROGRAM ARGS...   gives up everything, runs PROGRAM
++ *   firefox-pagebox --kill PID SIGNAL       signals a process that the caller
++ *                                           started with --run
++ *
++ * Every process started with --run gets a user and group number of its own,
++ * FIRST_UID plus its process number, that no account has. So it can neither
++ * touch the files and processes of the user, nor those of other page processes.
++ * It has no privileges and can't get any, can't fork, and doesn't dump core.
++ * It can still use the network.
++ *
++ * Without BOX_ROOT it can also read all files that everyone can read, and can
++ * replace itself by a setuid program. AIX starts that one with the full power of
++ * root, in spite of the empty privilege sets, so a hole in any setuid program of
++ * the machine would be a way out. With -DBOX_ROOT='"/directory"' the process is
++ * locked into that directory, which should hold only what page processes need,
++ * mounted read-only and nosuid.
++ *
++ * Any user may run any program with it, because a program started this way can
++ * do less than its caller. It isn't built with the rest of Firefox, so that it
++ * depends on nothing but the C library:
++ *
++ *   clang -m64 -O2 -Wall -fstack-protector-strong \
++ *     -Wl,-blibpath:/usr/lib:/lib pagebox.c -o firefox-pagebox
++ *   chown root:system firefox-pagebox && chmod 4755 firefox-pagebox
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <grp.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/id.h>
++#include <sys/priv.h>
++#include <sys/procfs.h>
++#include <sys/resource.h>
++#include <sys/stat.h>
++#include <sys/types.h>
++#include <unistd.h>
++
++#define FIRST_UID 0x60000000u
++#define MAX_PID 0x0fffffff
++
++extern char** environ;
++
++static void Fail(const char* aWhat) {
++  fprintf(stderr, "firefox-pagebox: %s: %s\n", aWhat, strerror(errno));
++  exit(126);
++}
++
++static uid_t BoxId(pid_t aPid) {
++  if (aPid <= 1 || aPid > MAX_PID) {
++    errno = ERANGE;
++    Fail("process number");
++  }
++  return FIRST_UID + (uid_t)aPid;
++}
++
++/* The page process has no use for these, and some of them name sockets or
++ * keys of the user. */
++static void CleanEnvironment(void) {
++  static const char* const kNames[] = {
++      "DISPLAY",       "XAUTHORITY",     "SESSION_MANAGER",
++      "SSH_AUTH_SOCK", "SSH_CLIENT",     "SSH_CONNECTION",
++      "SSH_TTY",       "SSH_AGENT_PID",  "DBUS_SESSION_BUS_ADDRESS",
++      "MAIL",          "KRB5CCNAME"};
++  for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
++    size_t len = strlen(kNames[i]);
++    char** out = environ;
++    for (char** in = environ; *in; in++) {
++      if (strncmp(*in, kNames[i], len) != 0 || (*in)[len] != '=') {
++        *out++ = *in;
++      }
++    }
++    *out = NULL;
++  }
++}
++
++/* Gives up everything but the user and group number aId, for good. */
++static void DropTo(uid_t aId) {
++  privg_t empty;
++
++  /* The login user stays, so that audit records still name who it was. */
++  if (setgroups(0, NULL)) Fail("setgroups");
++  if (setgidx(ID_EFFECTIVE | ID_REAL | ID_SAVED, aId)) Fail("setgidx");
++  if (setuidx(ID_EFFECTIVE | ID_REAL | ID_SAVED, aId)) Fail("setuidx");
++  memset(empty, 0, sizeof(empty));
++  if (setppriv(-1, empty, empty, empty, empty)) Fail("setppriv");
++
++  if (getuidx(ID_REAL) != aId || getuidx(ID_EFFECTIVE) != aId ||
++      getuidx(ID_SAVED) != aId || getgidx(ID_REAL) != aId ||
++      getgidx(ID_EFFECTIVE) != aId || getgidx(ID_SAVED) != aId ||
++      getgroups(0, NULL) != 0 || setuid(0) == 0 || seteuid(0) == 0) {
++    errno = EPERM;
++    Fail("could not give up all permissions");
++  }
++}
++
++static int Run(char** aArgs) {
++  const uid_t id = BoxId(getpid());
++  const struct rlimit none = {0, 0};
++
++  if (!aArgs[0] || aArgs[0][0] != '/') {
++    errno = EINVAL;
++    Fail("the program needs an absolute path");
++  }
++
++  /* Never keep a terminal that input could be pushed into. This fails for the
++   * leader of a process group, which the browser's children aren't. */
++  setsid();
++  umask(077);
++  if (setrlimit(RLIMIT_CORE, &none) || setrlimit(RLIMIT_NPROC, &none)) {
++    Fail("setrlimit");
++  }
++
++#ifdef BOX_ROOT
++  struct stat root;
++  if (stat(BOX_ROOT, &root)) Fail(BOX_ROOT);
++  if (!S_ISDIR(root.st_mode) || root.st_uid != 0 ||
++      (root.st_mode & (S_IWGRP | S_IWOTH))) {
++    errno = EPERM;
++    Fail(BOX_ROOT " must belong to root");
++  }
++  if (chroot(BOX_ROOT)) Fail("chroot");
++  if (chdir("/")) Fail("chdir");
++#endif
++
++  DropTo(id);
++
++  /* From here on nothing in the environment can do harm. */
++  if (chdir("/")) Fail("chdir");
++  CleanEnvironment();
++  execv(aArgs[0], aArgs);
++  Fail(aArgs[0]);
++  return 126;
++}
++
++static long Number(const char* aText) {
++  char* end;
++  errno = 0;
++  long value = strtol(aText, &end, 10);
++  if (errno || end == aText || *end) {
++    errno = EINVAL;
++    Fail("not a number");
++  }
++  return value;
++}
++
++static int Kill(const char* aPid, const char* aSignal) {
++  const long pid = Number(aPid);
++  const long sig = Number(aSignal);
++  const pid_t parent = getppid();
++  char path[64];
++  struct psinfo info;
++
++  if (pid <= 1 || pid > MAX_PID || parent <= 1 ||
++      (sig != SIGTERM && sig != SIGKILL && sig != SIGABRT)) {
++    errno = EINVAL;
++    Fail("kill");
++  }
++
++  /* Only the process that started a page process may signal it. */
++  snprintf(path, sizeof(path), "/proc/%ld/psinfo", pid);
++  int fd = open(path, O_RDONLY);
++  if (fd < 0) return errno == ENOENT ? 3 : 1;
++  ssize_t size = read(fd, &info, sizeof(info));
++  close(fd);
++  if (size != (ssize_t)sizeof(info) || (long)info.pr_pid != pid ||
++      (long)info.pr_ppid != (long)parent ||
++      (uid_t)info.pr_uid != BoxId((pid_t)pid) ||
++      (uid_t)info.pr_euid != BoxId((pid_t)pid)) {
++    errno = EPERM;
++    Fail("not a page process of the caller");
++  }
++
++  /* The caller may reap the target now, and its number may be used again for
++   * any process. So don't signal as root: as the user of this page process, the
++   * kernel lets us signal nothing else. */
++  DropTo(BoxId((pid_t)pid));
++  return kill((pid_t)pid, (int)sig) == 0 ? 0 : errno == ESRCH ? 3 : 1;
++}
++
++int main(int argc, char** argv) {
++  /* Nobody in a box needs this program. */
++  if (getuid() >= FIRST_UID) {
++    errno = EPERM;
++    Fail("not available to page processes");
++  }
++  if (argc >= 3 && !strcmp(argv[1], "--run")) {
++    return Run(argv + 2);
++  }
++  if (argc == 4 && !strcmp(argv[1], "--kill")) {
++    return Kill(argv[2], argv[3]);
++  }
++  fprintf(stderr,
++          "usage: firefox-pagebox --run PROGRAM ARGS...\n"
++          "       firefox-pagebox --kill PID SIGNAL\n");
++  return 2;
++}
+-- 
+2.51.2
+

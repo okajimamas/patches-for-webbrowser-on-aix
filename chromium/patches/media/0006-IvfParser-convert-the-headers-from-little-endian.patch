@@ -1,0 +1,56 @@
+From 75086f1cdc13096e2531a6e90fd84094654ba688 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:47 -0600
+Subject: [PATCH] IvfParser: convert the headers from little endian
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ parsers/ivf_parser.cc | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/parsers/ivf_parser.cc b/parsers/ivf_parser.cc
+index 8d0c758..04ca455 100644
+--- a/parsers/ivf_parser.cc
++++ b/parsers/ivf_parser.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "media/parsers/ivf_parser.h"
+ 
++#include <bit>
+ #include <cstring>
+ 
+ #include "base/check.h"
+@@ -37,8 +38,18 @@ bool IvfParser::Initialize(const uint8_t* stream,
+       UNSAFE_TODO(base::span(ptr_.get(), end_.get()));
+   auto [in_header, in_rem] = input.split_at<sizeof(IvfFileHeader)>();
+ 
+-  // The stream is little-endian encoded, so we can just copy it into place.
+   base::byte_span_from_ref(*file_header).copy_from(in_header);
++  // The stream is little-endian encoded.
++  if constexpr (std::endian::native == std::endian::big) {
++    file_header->version = std::byteswap(file_header->version);
++    file_header->header_size = std::byteswap(file_header->header_size);
++    file_header->fourcc = std::byteswap(file_header->fourcc);
++    file_header->width = std::byteswap(file_header->width);
++    file_header->height = std::byteswap(file_header->height);
++    file_header->timebase_denum = std::byteswap(file_header->timebase_denum);
++    file_header->timebase_num = std::byteswap(file_header->timebase_num);
++    file_header->num_frames = std::byteswap(file_header->num_frames);
++  }
+ 
+   if (base::as_byte_span(file_header->signature) != kIvfHeaderSignature) {
+     DLOG(ERROR) << "IVF signature mismatch";
+@@ -74,8 +85,12 @@ bool IvfParser::ParseNextFrame(IvfFrameHeader* frame_header,
+       UNSAFE_TODO(base::span(ptr_.get(), end_.get()));
+   auto [in_header, in_rem] = input.split_at<sizeof(IvfFrameHeader)>();
+ 
+-  // The stream is little-endian encoded, so we can just copy it into place.
+   base::byte_span_from_ref(*frame_header).copy_from(in_header);
++  // The stream is little-endian encoded.
++  if constexpr (std::endian::native == std::endian::big) {
++    frame_header->frame_size = std::byteswap(frame_header->frame_size);
++    frame_header->timestamp = std::byteswap(frame_header->timestamp);
++  }
+ 
+   // TODO(crbug.com/40284755): IvfParser should hold a span, not a pointer.
+   ptr_ = in_rem.data();

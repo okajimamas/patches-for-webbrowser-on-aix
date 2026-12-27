@@ -1,0 +1,132 @@
+From a031a4927bcc689d8aae9eefd3abe81e43e9313b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 06:53:26 -0600
+Subject: [PATCH] Support AIX
+
+Use the generic POSIX code. AIX has no timegm, CLOCK_BOOTTIME or CLOCK_MONOTONIC_RAW, and its thread ids come from thread_self.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/perfetto/base/build_config.h | 20 ++++++++++++++++++++
+ include/perfetto/base/thread_utils.h |  8 ++++++++
+ include/perfetto/base/time.h         | 17 +++++++++++++++--
+ src/base/paged_memory.cc             |  3 +++
+ 4 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/include/perfetto/base/build_config.h b/include/perfetto/base/build_config.h
+index 2c8dd67b..48e2048b 100644
+--- a/include/perfetto/base/build_config.h
++++ b/include/perfetto/base/build_config.h
+@@ -162,10 +162,30 @@
+ #define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_QNX() 0
+ #define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_APPLE_TVOS() 0
+ #define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_FREEBSD() 1
++#elif defined(_AIX)
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_ANDROID() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_LINUX() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_LINUX_BUT_NOT_QNX() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_WIN() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_APPLE() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_MAC() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_IOS() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_WASM() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_FUCHSIA() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_NACL() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_QNX() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_APPLE_TVOS() 0
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_FREEBSD() 0
+ #else
+ #error OS not supported (see build_config.h)
+ #endif
+ 
++#if defined(_AIX)
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_AIX() 1
++#else
++#define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_OS_AIX() 0
++#endif
++
+ #if defined(__clang__)
+ #define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_COMPILER_CLANG() 1
+ #define PERFETTO_BUILDFLAG_DEFINE_PERFETTO_COMPILER_GCC() 0
+diff --git a/include/perfetto/base/thread_utils.h b/include/perfetto/base/thread_utils.h
+index 0cc0803f..da6fcfbc 100644
+--- a/include/perfetto/base/thread_utils.h
++++ b/include/perfetto/base/thread_utils.h
+@@ -32,6 +32,9 @@ __declspec(dllimport) unsigned long __stdcall GetCurrentThreadId();
+ #elif PERFETTO_BUILDFLAG(PERFETTO_OS_QNX)
+ #include <sys/types.h>
+ #include <unistd.h>
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++#include <sys/thread.h>
++#include <sys/types.h>
+ #elif PERFETTO_BUILDFLAG(PERFETTO_OS_LINUX) || \
+     PERFETTO_BUILDFLAG(PERFETTO_OS_ANDROID)
+ #include <sys/syscall.h>
+@@ -84,6 +87,11 @@ using PlatformThreadId = uint64_t;
+ inline PlatformThreadId GetThreadId() {
+   return static_cast<uint64_t>(pthread_getthreadid_np());
+ }
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++using PlatformThreadId = pid_t;
++inline PlatformThreadId GetThreadId() {
++  return static_cast<pid_t>(thread_self());
++}
+ #else  // Default to pthreads in case no OS is set.
+ using PlatformThreadId = pthread_t;
+ inline PlatformThreadId GetThreadId() {
+diff --git a/include/perfetto/base/time.h b/include/perfetto/base/time.h
+index 38ed9252..740b26a3 100644
+--- a/include/perfetto/base/time.h
++++ b/include/perfetto/base/time.h
+@@ -188,7 +188,7 @@ inline TimeNanos GetBootTimeNs() {
+   return TimeNanos(0);
+ }
+ 
+-#elif PERFETTO_BUILDFLAG(PERFETTO_OS_QNX)
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_QNX) || PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
+ 
+ constexpr clockid_t kWallTimeClockSource = CLOCK_MONOTONIC;
+ 
+@@ -210,7 +210,8 @@ inline TimeNanos GetThreadCPUTimeNs() {
+   return GetTimeInternalNs(CLOCK_THREAD_CPUTIME_ID);
+ }
+ 
+-// TODO: Clock that counts time during suspend is not implemented on QNX.
++// TODO: Clock that counts time during suspend is not implemented on QNX and
++// AIX.
+ inline TimeNanos GetBootTimeNs() {
+   return GetWallTimeNs();
+ }
+@@ -291,6 +292,18 @@ inline int64_t TimeGm(struct tm* tms) {
+   if (tms)  // Kinda if (true), but avoids "mark as noreturn" errors.
+     PERFETTO_FATAL("timegm not supported");
+   return -1;
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++  // AIX has no timegm. Count the days since 1970-01-01, with years that start
++  // in March so that the leap day is the last one.
++  const int64_t months = tms->tm_year * int64_t{12} + tms->tm_mon - 2;
++  const int64_t year = 1900 + (months >= 0 ? months : months - 11) / 12;
++  const int64_t month = months - (year - 1900) * 12;
++  const int64_t era = (year >= 0 ? year : year - 399) / 400;
++  const int64_t year_of_era = year - era * 400;
++  const int64_t days = era * 146097 + year_of_era * 365 + year_of_era / 4 -
++                       year_of_era / 100 + (153 * month + 2) / 5 +
++                       tms->tm_mday - 1 - 719468;
++  return ((days * 24 + tms->tm_hour) * 60 + tms->tm_min) * 60 + tms->tm_sec;
+ #else
+   return static_cast<int64_t>(timegm(tms));
+ #endif
+diff --git a/src/base/paged_memory.cc b/src/base/paged_memory.cc
+index cfb5ddfd..9be75dc0 100644
+--- a/src/base/paged_memory.cc
++++ b/src/base/paged_memory.cc
+@@ -126,6 +126,9 @@ bool PagedMemory::AdviseDontNeed(void* p, size_t size) {
+   // Discarding pages on Windows has more CPU cost than is justified for the
+   // possible memory savings.
+   return false;
++#elif PERFETTO_BUILDFLAG(PERFETTO_OS_AIX)
++  // The advice is accepted on AIX, but not known to free the pages.
++  return false;
+ #elif PERFETTO_BUILDFLAG(PERFETTO_OS_QNX)
+   int res = posix_madvise(p, size, POSIX_MADV_DISCARD_NP);
+   PERFETTO_DCHECK(res == 0);

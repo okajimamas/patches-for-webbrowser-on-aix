@@ -1,0 +1,24 @@
+From 0cd669287984dc54f67f2b3f2c8c369923565df9 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:12:29 -0600
+Subject: [PATCH] PartitionAlloc: use 4 KB pages on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/partition_alloc/page_allocator_constants.h             | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/allocator/partition_allocator/src/partition_alloc/page_allocator_constants.h b/allocator/partition_allocator/src/partition_alloc/page_allocator_constants.h
+index 96ecd22..c47a68e 100644
+--- a/allocator/partition_allocator/src/partition_alloc/page_allocator_constants.h
++++ b/allocator/partition_allocator/src/partition_alloc/page_allocator_constants.h
+@@ -120,6 +120,9 @@ PageAllocationGranularityShift() {
+     page_characteristics.shift.store(shift, std::memory_order_relaxed);
+   }
+   return shift;
++#elif PA_BUILDFLAG(IS_AIX)
++  // mmap() returns addresses that are aligned to 4 kB.
++  return 12;  // 4kB
+ #elif PA_BUILDFLAG(IS_WIN) || PA_BUILDFLAG(PA_ARCH_CPU_PPC64)
+   // Modern ppc64 systems support 4kB (shift = 12) and 64kB (shift = 16) page
+   // sizes.  Since 64kB is the de facto standard on the platform and binaries

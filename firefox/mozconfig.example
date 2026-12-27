@@ -1,0 +1,60 @@
+# Configuration of the build; build/11-build-firefox.sh fills in the name.
+# Run it with the variables of build/env.sh set: WORK, LLVM, NODE, LIBCXX, DEPS and
+# LIBCLANG. Don't export the compiler variables below; they would reach the builds
+# inside cargo and break them.
+
+CC="$LLVM/bin/clang -m64"
+CXX="$LLVM/bin/clang++ -m64"
+HOST_CC="$CC"
+HOST_CXX="$CXX"
+AR=$LLVM/bin/llvm-ar
+CXXFLAGS="-D__LIBC_NO_CPP_MATH_OVERLOADS__ -nostdinc++ -isystem $LIBCXX/include/c++/v1"
+HOST_CXXFLAGS="$CXXFLAGS"
+RUSTC=/opt/freeware/bin/rustc
+CARGO=/opt/freeware/bin/cargo
+CBINDGEN=$WORK/cargo/bin/cbindgen
+NODEJS=$NODE/bin/node
+PYTHON3=/opt/freeware/bin/python3
+HOST_LDFLAGS="-Wl,-bbigtoc -L$LIBCXX/lib -Wl,-blibpath:$LIBCXX/lib:/usr/lib:/lib -lc++ -lc++abi -lunwind"
+
+export PKG_CONFIG_PATH=$DEPS/lib/pkgconfig:$DEPS/share/pkgconfig:/opt/freeware/lib64/pkgconfig:/opt/freeware/lib/pkgconfig:/opt/freeware/share/pkgconfig
+mk_add_options MOZ_OBJDIR=$WORK/obj-firefox
+mk_add_options MOZ_MAKE_FLAGS="-j$JOBS"
+
+ac_add_options --enable-project=browser
+ac_add_options --enable-default-toolkit=cairo-gtk3-x11-only
+ac_add_options --target=powerpc64-ibm-aix7.3.0.0
+ac_add_options --host=powerpc64-ibm-aix7.3.0.0
+ac_add_options --disable-bootstrap
+ac_add_options --enable-jit
+ac_add_options --enable-optimize=-O2
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-tests
+ac_add_options --enable-hardening
+# --enable-stl-hardening fails, because configure looks for libc++ without CXXFLAGS and
+# doesn't find it. This is what it would define.
+CXXFLAGS="$CXXFLAGS -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE"
+
+# Your own name, see section 6.
+ac_add_options --with-branding=browser/branding/custom
+ac_add_options --with-app-basename=ProductName
+ac_add_options --with-app-name=productname
+
+# Not available, or not ported, on AIX.
+ac_add_options --disable-jemalloc
+ac_add_options --disable-sandbox
+ac_add_options --without-wasm-sandboxed-libraries
+ac_add_options --disable-webrtc
+ac_add_options --disable-crashreporter
+ac_add_options --disable-updater
+ac_add_options --disable-dbus
+ac_add_options --disable-synth-speechd
+ac_add_options --disable-audio-backends
+
+ac_add_options --with-libclang-path=$LIBCLANG
+export BINDGEN_CFLAGS="-nostdinc++ -isystem $LIBCXX/include/c++/v1 -D__LIBC_NO_CPP_MATH_OVERLOADS__"
+
+# The libraries in $DEPS must come before the older ones of the AIX Toolbox, both
+# when linking and at run time.
+# malloc0.o keeps malloc(0) from returning NULL. Without it some pages stay blank.
+LDFLAGS="-Wl,-bbigtoc -L$LIBCXX/lib -L$DEPS/lib -Wl,-blibpath:$LIBCXX/lib:$DEPS/lib:/opt/freeware/lib/pthread/ppc64:/opt/freeware/lib64:/opt/freeware/lib:/usr/lib:/lib -lc++ -lc++abi -lunwind $WORK/malloc0.o"

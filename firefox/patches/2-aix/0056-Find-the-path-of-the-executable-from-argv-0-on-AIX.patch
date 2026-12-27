@@ -1,0 +1,90 @@
+From 2c8f4dbca30c3df2fd174a1423ef117888f10278 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:34:42 -0600
+Subject: [PATCH] Find the path of the executable from argv[0] on AIX
+
+loadquery() only returns the base name for the main program. Tested with an
+absolute path, a relative path and PATH lookups.
+---
+ xpcom/build/BinaryPath.h | 53 ++++++++++++++++++++++++++++++++++------
+ 1 file changed, 45 insertions(+), 8 deletions(-)
+
+diff --git a/xpcom/build/BinaryPath.h b/xpcom/build/BinaryPath.h
+index 8e3f455277..36011a0d6c 100644
+--- a/xpcom/build/BinaryPath.h
++++ b/xpcom/build/BinaryPath.h
+@@ -20,8 +20,11 @@
+ #  include <sys/sysctl.h>
+ #endif
+ #if defined(XP_AIX)
++#  include <procinfo.h>
++#  include <stdio.h>
+ #  include <stdlib.h>
+-#  include <sys/ldr.h>
++#  include <string.h>
++#  include <unistd.h>
+ #endif
+ #if defined(__OpenBSD__)
+ #  include <sys/stat.h>
+@@ -178,17 +181,51 @@ class BinaryPath {
+ 
+ #elif defined(XP_AIX)
+   static nsresult Get(char aResult[MAXPATHLEN]) {
+-    // The first entry is the main executable, with the path passed to exec().
+-    // Unlike on Linux, /proc/self/object/a.out is not a symbolic link.
+-    alignas(struct ld_info) char buffer[64 * 1024];
+-    if (loadquery(L_GETINFO, buffer, sizeof(buffer)) == -1) {
++    // The system only knows the base name of the executable, so use argv[0],
++    // and keep the result, because it may depend on the current directory.
++    static char sPath[MAXPATHLEN];
++    static const bool sFound = Find(sPath);
++    if (!sFound) {
+       return NS_ERROR_FAILURE;
+     }
+-    const char* path =
+-        reinterpret_cast<const struct ld_info*>(buffer)->ldinfo_filename;
+-    return realpath(path, aResult) ? NS_OK : NS_ERROR_FAILURE;
++    strcpy(aResult, sPath);
++    return NS_OK;
+   }
+ 
++ private:
++  static bool Find(char aResult[MAXPATHLEN]) {
++    struct procentry64 process = {};
++    process.pi_pid = getpid();
++    char arg0[MAXPATHLEN] = "";
++    if (getargs(&process, sizeof(process), arg0, sizeof(arg0)) != 0) {
++      return false;
++    }
++    arg0[sizeof(arg0) - 1] = '\0';
++    if (!*arg0) {
++      return false;
++    }
++    if (strchr(arg0, '/')) {
++      return realpath(arg0, aResult);
++    }
++    const char* dir = getenv("PATH");
++    while (dir) {
++      const char* end = strchr(dir, ':');
++      int length = end ? int(end - dir) : int(strlen(dir));
++      char path[MAXPATHLEN];
++      // An empty entry means the current directory.
++      int written = snprintf(path, sizeof(path), "%.*s/%s", length ? length : 1,
++                             length ? dir : ".", arg0);
++      if (written > 0 && size_t(written) < sizeof(path) &&
++          access(path, X_OK) == 0 && realpath(path, aResult)) {
++        return true;
++      }
++      dir = end ? end + 1 : nullptr;
++    }
++    return false;
++  }
++
++ public:
++
+ #elif defined(__FreeBSD__) || defined(__DragonFly__) || \
+     defined(__FreeBSD_kernel__) || defined(__NetBSD__)
+   static nsresult Get(char aResult[MAXPATHLEN]) {
+-- 
+2.51.2
+

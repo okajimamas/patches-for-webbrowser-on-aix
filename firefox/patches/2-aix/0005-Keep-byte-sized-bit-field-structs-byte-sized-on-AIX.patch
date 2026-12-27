@@ -1,0 +1,60 @@
+From 1f7540f56beeddea1b8d5241de7f213d723c6ca6 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:29:30 -0600
+Subject: [PATCH] Keep byte-sized bit-field structs byte-sized on AIX
+
+---
+ js/src/jit/CacheIR.h      |  2 +-
+ js/src/vm/SharedStencil.h |  2 +-
+ mfbt/Attributes.h         | 11 +++++++++++
+ 3 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/js/src/jit/CacheIR.h b/js/src/jit/CacheIR.h
+index 566378c4e8..d0fe41b1cb 100644
+--- a/js/src/jit/CacheIR.h
++++ b/js/src/jit/CacheIR.h
+@@ -218,7 +218,7 @@ enum class CacheOp : uint16_t {
+ 
+ // CacheIR opcode info that's read in performance-sensitive code. Stored as a
+ // single byte per op for better cache locality.
+-struct CacheIROpInfo {
++struct MOZ_COMPACT_BITFIELDS CacheIROpInfo {
+   uint8_t argLength : 7;
+   bool transpile : 1;
+ };
+diff --git a/js/src/vm/SharedStencil.h b/js/src/vm/SharedStencil.h
+index 08d5965e39..f0845c3a5c 100644
+--- a/js/src/vm/SharedStencil.h
++++ b/js/src/vm/SharedStencil.h
+@@ -457,7 +457,7 @@ class alignas(uint32_t) ImmutableScriptData final
+   // padding values as needed for predicatable results across compilers
+ 
+  private:
+-  struct Flags {
++  struct MOZ_COMPACT_BITFIELDS Flags {
+     uint8_t resumeOffsetsEndIndex : 2;
+     uint8_t scopeNotesEndIndex : 2;
+     uint8_t tryNotesEndIndex : 2;
+diff --git a/mfbt/Attributes.h b/mfbt/Attributes.h
+index f9ea9ae947..05ef98b26b 100644
+--- a/mfbt/Attributes.h
++++ b/mfbt/Attributes.h
+@@ -1157,4 +1157,15 @@
+ #  define MOZ_CAN_RUN_SCRIPT_BOUNDARY_LAMBDA
+ #endif
+ 
++/**
++ * MOZ_COMPACT_BITFIELDS goes after the struct keyword of a type whose size has
++ * to match the declared type of its bit-fields. The AIX ABI otherwise aligns
++ * every bit-field, whatever its type, like an unsigned int.
++ */
++#ifdef _AIX
++#  define MOZ_COMPACT_BITFIELDS __attribute__((packed))
++#else
++#  define MOZ_COMPACT_BITFIELDS
++#endif
++
+ #endif /* mozilla_Attributes_h */
+-- 
+2.51.2
+

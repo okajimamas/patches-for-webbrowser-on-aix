@@ -1,0 +1,23 @@
+From db8d5dabed8ab7967d867b11a87bfce3ba5c2b7f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:02:42 -0600
+Subject: [PATCH] AIX: no Vulkan loader
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gl/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/gl/BUILD.gn b/gl/BUILD.gn
+index 3584b69..78ea99f 100644
+--- a/gl/BUILD.gn
++++ b/gl/BUILD.gn
+@@ -210,7 +210,7 @@ component("gl") {
+           "//third_party/angle:libGLESv2",
+         ]
+       }
+-      if (angle_shared_libvulkan && !is_chromeos) {
++      if (angle_shared_libvulkan && !is_chromeos && current_os != "aix") {
+         data_deps += [ "//third_party/vulkan-loader/src:libvulkan" ]
+       }
+     }

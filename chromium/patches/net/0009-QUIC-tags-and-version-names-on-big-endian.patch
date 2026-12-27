@@ -1,0 +1,87 @@
+From f252cf1d4ce583d6b8d1f988c3192bec5e13572a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 19:54:52 -0600
+Subject: [PATCH] QUIC: tags and version names on big endian
+
+The first character of a tag comes first in a packet: Google's options in the transport parameters were sent and read in reverse order. The names of versions were printed and parsed in reverse order.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../quiche/src/quiche/common/quiche_data_reader.cc    | 11 ++++++++++-
+ .../quiche/src/quiche/common/quiche_data_writer.cc    |  6 +++++-
+ third_party/quiche/src/quiche/quic/core/quic_tag.cc   |  6 ++++--
+ .../quiche/src/quiche/quic/core/quic_versions.cc      |  5 ++++-
+ 4 files changed, 23 insertions(+), 5 deletions(-)
+
+diff --git a/third_party/quiche/src/quiche/common/quiche_data_reader.cc b/third_party/quiche/src/quiche/common/quiche_data_reader.cc
+index 8f5bf8e..f64d6b3 100644
+--- a/third_party/quiche/src/quiche/common/quiche_data_reader.cc
++++ b/third_party/quiche/src/quiche/common/quiche_data_reader.cc
+@@ -140,7 +140,16 @@ absl::string_view QuicheDataReader::ReadAtMost(size_t size) {
+ }
+ 
+ bool QuicheDataReader::ReadTag(uint32_t* tag) {
+-  return ReadBytes(tag, sizeof(*tag));
++  // The first character of a tag is its lowest byte and comes first.
++  uint8_t bytes[sizeof(*tag)];
++  if (!ReadBytes(bytes, sizeof(bytes))) {
++    return false;
++  }
++  *tag = static_cast<uint32_t>(bytes[0]) |
++         static_cast<uint32_t>(bytes[1]) << 8 |
++         static_cast<uint32_t>(bytes[2]) << 16 |
++         static_cast<uint32_t>(bytes[3]) << 24;
++  return true;
+ }
+ 
+ bool QuicheDataReader::ReadDecimal64(size_t num_digits, uint64_t* result) {
+diff --git a/third_party/quiche/src/quiche/common/quiche_data_writer.cc b/third_party/quiche/src/quiche/common/quiche_data_writer.cc
+index bf49f59..0d0bf1a 100644
+--- a/third_party/quiche/src/quiche/common/quiche_data_writer.cc
++++ b/third_party/quiche/src/quiche/common/quiche_data_writer.cc
+@@ -133,7 +133,11 @@ bool QuicheDataWriter::WritePaddingBytes(size_t count) {
+ }
+ 
+ bool QuicheDataWriter::WriteTag(uint32_t tag) {
+-  return WriteBytes(&tag, sizeof(tag));
++  // The first character of a tag is its lowest byte and comes first.
++  const uint8_t bytes[] = {
++      static_cast<uint8_t>(tag), static_cast<uint8_t>(tag >> 8),
++      static_cast<uint8_t>(tag >> 16), static_cast<uint8_t>(tag >> 24)};
++  return WriteBytes(bytes, sizeof(bytes));
+ }
+ 
+ // Converts a uint64_t into a 62-bit RFC 9000 Variable Length Integer.
+diff --git a/third_party/quiche/src/quiche/quic/core/quic_tag.cc b/third_party/quiche/src/quiche/quic/core/quic_tag.cc
+index 27a71e4..90439d8 100644
+--- a/third_party/quiche/src/quiche/quic/core/quic_tag.cc
++++ b/third_party/quiche/src/quiche/quic/core/quic_tag.cc
+@@ -64,8 +64,10 @@ std::string QuicTagToString(QuicTag tag) {
+     return std::string(chars, sizeof(chars));
+   }
+ 
+-  return absl::BytesToHexString(absl::string_view(
+-      reinterpret_cast<const char*>(&orig_tag), sizeof(orig_tag)));
++  for (size_t i = 0; i < ABSL_ARRAYSIZE(chars); i++) {
++    chars[i] = static_cast<char>(orig_tag >> (8 * i));
++  }
++  return absl::BytesToHexString(absl::string_view(chars, sizeof(chars)));
+ }
+ 
+ uint32_t MakeQuicTag(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
+diff --git a/third_party/quiche/src/quiche/quic/core/quic_versions.cc b/third_party/quiche/src/quiche/quic/core/quic_versions.cc
+index 59f5c83..702b371 100644
+--- a/third_party/quiche/src/quiche/quic/core/quic_versions.cc
++++ b/third_party/quiche/src/quiche/quic/core/quic_versions.cc
+@@ -373,7 +373,10 @@ ParsedQuicVersionVector ParsedVersionOfIndex(
+ }
+ 
+ std::string QuicVersionLabelToString(QuicVersionLabel version_label) {
+-  return QuicTagToString(quiche::QuicheEndian::HostToNet32(version_label));
++  // The first character is the highest byte of a label and the lowest of a tag.
++  return QuicTagToString(
++      MakeQuicTag(version_label >> 24, version_label >> 16, version_label >> 8,
++                  version_label));
+ }
+ 
+ ParsedQuicVersion ParseQuicVersionLabelString(

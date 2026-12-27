@@ -1,0 +1,87 @@
+From 6f3661cad88dd722801f362f5c92a9e025bb1bc9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:02:08 -0600
+Subject: [PATCH] Use the compiler's macro for the byte order in the
+ WebGL changes
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/canvas/WebGLContextDraw.cpp      | 2 +-
+ dom/canvas/WebGLTexelConversions.cpp | 6 +++---
+ gfx/gl/GLBlitHelper.cpp              | 2 +-
+ gfx/gl/GLLibraryEGL.cpp              | 2 +-
+ 4 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/dom/canvas/WebGLContextDraw.cpp b/dom/canvas/WebGLContextDraw.cpp
+index 09fdd12bea..dcbc7ee6bc 100644
+--- a/dom/canvas/WebGLContextDraw.cpp
++++ b/dom/canvas/WebGLContextDraw.cpp
+@@ -1291,7 +1291,7 @@ bool WebGLContext::DoFakeVertexAttrib0(
+     const auto uploadMutSpan = Span{uploadData.get(), vertCount};
+     for (auto& vert : uploadMutSpan) {
+       memcpy(&vert, mFakeVertexAttrib0Data, bytesPerVert);
+-#if MOZ_BIG_ENDIAN()
++#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+       // The contents of buffers are little-endian on all hosts.
+       NativeEndian::swapToLittleEndianInPlace(
+           reinterpret_cast<uint32_t*>(&vert), bytesPerVert / sizeof(uint32_t));
+diff --git a/dom/canvas/WebGLTexelConversions.cpp b/dom/canvas/WebGLTexelConversions.cpp
+index f7031961f4..ba26add6f5 100644
+--- a/dom/canvas/WebGLTexelConversions.cpp
++++ b/dom/canvas/WebGLTexelConversions.cpp
+@@ -82,7 +82,7 @@ class WebGLImageConverter {
+     }
+   }
+ 
+-#if MOZ_BIG_ENDIAN()
++#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+   template <typename T>
+   static void SwapElements(const T* aSrc, T* aDst, size_t aCount) {
+     static_assert(sizeof(T) == 2 || sizeof(T) == 4);
+@@ -245,7 +245,7 @@ class WebGLImageConverter {
+ 
+         // unpack a src texel to corresponding intermediate src format.
+         // for example, unpack RGB565 to RGBA8
+-#if MOZ_BIG_ENDIAN()
++#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+         // Typed arrays are little-endian on all hosts. As noted above, the
+         // formats are the same only for these.
+         if constexpr (SrcFormat == DstFormat && sizeof(SrcType) > 1) {
+@@ -277,7 +277,7 @@ class WebGLImageConverter {
+         // pack the destination texel.
+         // for example, pack RGBA32F to RGB32F
+         pack<DstFormat, PremultiplicationOp>(unpackedDst, dstPtr);
+-#if MOZ_BIG_ENDIAN()
++#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+         // Uploads are little-endian on all hosts.
+         if constexpr (sizeof(DstType) > 1) {
+           SwapElements(dstPtr, dstPtr, NumElementsPerDstTexel);
+diff --git a/gfx/gl/GLBlitHelper.cpp b/gfx/gl/GLBlitHelper.cpp
+index 1b00df1e2f..f6c1bef81c 100644
+--- a/gfx/gl/GLBlitHelper.cpp
++++ b/gfx/gl/GLBlitHelper.cpp
+@@ -707,7 +707,7 @@ GLBlitHelper::GLBlitHelper(GLContext* const gl)
+     const ScopedBindArrayBuffer bindVBO(mGL, mQuadVBO);
+ 
+     float quadData[] = {0, 0, 1, 0, 0, 1, 1, 1};
+-#if defined(XP_AIX) && MOZ_BIG_ENDIAN()
++#if defined(XP_AIX) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+     // The contents of buffers are little-endian. See GLLibraryEGL::Init().
+     NativeEndian::swapToLittleEndianInPlace(
+         reinterpret_cast<uint32_t*>(quadData), std::size(quadData));
+diff --git a/gfx/gl/GLLibraryEGL.cpp b/gfx/gl/GLLibraryEGL.cpp
+index 1d246e6d1c..1e6f87ae6d 100644
+--- a/gfx/gl/GLLibraryEGL.cpp
++++ b/gfx/gl/GLLibraryEGL.cpp
+@@ -496,7 +496,7 @@ bool GLLibraryEGL::Init(nsACString* const out_failureId) {
+ 
+   mozilla::ScopedGfxFeatureReporter reporter("EGL");
+ 
+-#if defined(XP_AIX) && MOZ_BIG_ENDIAN()
++#if defined(XP_AIX) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+   // Typed arrays are little-endian on all hosts, and WebGL passes them on as
+   // bytes. This makes our Mesa library swap the elements where it reads them.
+   PR_SetEnv("MESA_LITTLE_ENDIAN_DATA=1");
+-- 
+2.51.2
+

@@ -1,0 +1,60 @@
+From 6acda4c58ffa1d4d431bd8ae030df2e38ffe47d4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:03:42 -0600
+Subject: [PATCH 2/7] Build EGL without a window system on AIX
+
+Build the DRI frontend that the surfaceless and device platforms of EGL need,
+and include the compatibility header where it is missing. Tested with a program
+that clears a framebuffer object with OpenGL ES 3.2.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ meson.build               | 2 +-
+ src/egl/main/eglcurrent.c | 3 +++
+ src/loader/loader.c       | 3 +++
+ 3 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/meson.build b/meson.build
+index 3e6db74..a148f25 100644
+--- a/meson.build
++++ b/meson.build
+@@ -589,7 +589,7 @@ if with_vulkan_icd_dir == ''
+   with_vulkan_icd_dir = join_paths(get_option('datadir'), 'vulkan/icd.d')
+ endif
+ 
+-with_dri2 = (with_dri or with_any_vk) and (with_dri_platform == 'drm' or with_dri_platform == 'apple')
++with_dri2 = (with_dri or with_any_vk) and (with_dri_platform == 'drm' or with_dri_platform == 'apple' or host_machine.system() == 'aix')
+ 
+ with_x11_dri2 = with_dri2 and get_option('legacy-x11').contains('dri2')
+ 
+diff --git a/src/egl/main/eglcurrent.c b/src/egl/main/eglcurrent.c
+index 6707897..9a8cc2b 100644
+--- a/src/egl/main/eglcurrent.c
++++ b/src/egl/main/eglcurrent.c
+@@ -36,6 +36,9 @@
+ 
+ #include "eglcurrent.h"
+ #include "eglglobals.h"
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "egllog.h"
+ 
+ static __THREAD_INITIAL_EXEC _EGLThreadInfo _egl_TLS = {
+diff --git a/src/loader/loader.c b/src/loader/loader.c
+index f1ee4c0..fbe1c5f 100644
+--- a/src/loader/loader.c
++++ b/src/loader/loader.c
+@@ -47,6 +47,9 @@
+ #include <GL/gl.h>
+ #include "mesa_interface.h"
+ #include "loader.h"
++#ifdef _AIX
++#include "util/aixcompat.h"
++#endif
+ #include "util/libdrm.h"
+ #include "util/os_file.h"
+ #include "util/os_misc.h"
+-- 
+2.51.2
+

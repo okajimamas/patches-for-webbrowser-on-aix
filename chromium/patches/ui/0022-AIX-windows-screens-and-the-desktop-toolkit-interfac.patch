@@ -1,0 +1,341 @@
+From 133602655e744d8a33045cfe19eca40f2aed57de Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:25 -0600
+Subject: [PATCH] AIX: windows, screens and the desktop toolkit interface like
+ Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ aura/client/drag_drop_client.h                 |  2 +-
+ aura/screen_ozone.cc                           |  2 +-
+ aura/screen_ozone.h                            |  4 ++--
+ aura/test/aura_test_helper.cc                  |  4 ++--
+ compositor/compositor.cc                       |  2 +-
+ compositor/compositor.h                        |  2 +-
+ compositor/compositor_observer.h               |  2 +-
+ compositor/layer_unittest.cc                   |  2 +-
+ display/screen.cc                              |  2 +-
+ display/screen.h                               |  4 ++--
+ ozone/platform/x11/BUILD.gn                    | 12 ++++++++----
+ ozone/platform/x11/test/x11_window_unittest.cc |  2 +-
+ ozone/platform/x11/x11_screen_ozone.cc         |  6 +++---
+ ozone/platform/x11/x11_screen_ozone.h          |  8 ++++----
+ ozone/platform/x11/x11_window.cc               |  2 +-
+ platform_window/platform_window_delegate.cc    |  2 +-
+ platform_window/platform_window_delegate.h     |  2 +-
+ 17 files changed, 32 insertions(+), 28 deletions(-)
+
+diff --git a/aura/client/drag_drop_client.h b/aura/client/drag_drop_client.h
+index 6302268..34559a2 100644
+--- a/aura/client/drag_drop_client.h
++++ b/aura/client/drag_drop_client.h
+@@ -44,7 +44,7 @@ class AURA_EXPORT DragDropClient {
+       int allowed_operations,
+       ui::mojom::DragEventSource source) = 0;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Updates the drag image. An empty |image| may be used to hide a previously
+   // set non-empty drag image, and a non-empty |image| shows the drag image
+   // again if it was previously hidden.
+diff --git a/aura/screen_ozone.cc b/aura/screen_ozone.cc
+index ed00dc2..764e1fd 100644
+--- a/aura/screen_ozone.cc
++++ b/aura/screen_ozone.cc
+@@ -107,7 +107,7 @@ display::Display ScreenOzone::GetPrimaryDisplay() const {
+   return platform_screen_->GetPrimaryDisplay();
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ ScreenOzone::ScreenSaverSuspenderOzone::ScreenSaverSuspenderOzone(
+     std::unique_ptr<ui::PlatformScreen::PlatformScreenSaverSuspender> suspender)
+     : suspender_(std::move(suspender)) {}
+diff --git a/aura/screen_ozone.h b/aura/screen_ozone.h
+index bb167d0..6354305 100644
+--- a/aura/screen_ozone.h
++++ b/aura/screen_ozone.h
+@@ -44,7 +44,7 @@ class AURA_EXPORT ScreenOzone : public display::Screen {
+   display::Display GetDisplayMatching(
+       const gfx::Rect& match_rect) const override;
+   display::Display GetPrimaryDisplay() const override;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   std::unique_ptr<display::Screen::ScreenSaverSuspender> SuspendScreenSaver()
+       override;
+ #endif  // BUILDFLAG(IS_LINUX)
+@@ -69,7 +69,7 @@ class AURA_EXPORT ScreenOzone : public display::Screen {
+   ui::PlatformScreen* platform_screen() { return platform_screen_.get(); }
+ 
+  private:
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   class ScreenSaverSuspenderOzone
+       : public display::Screen::ScreenSaverSuspender {
+    public:
+diff --git a/aura/test/aura_test_helper.cc b/aura/test/aura_test_helper.cc
+index 3f5b0d3..34959e6 100644
+--- a/aura/test/aura_test_helper.cc
++++ b/aura/test/aura_test_helper.cc
+@@ -35,7 +35,7 @@
+ #include "ui/wm/core/default_activation_client.h"
+ #include "ui/wm/core/default_screen_position_client.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include "ui/platform_window/common/platform_window_defaults.h"  // nogncheck
+ #endif
+ 
+@@ -64,7 +64,7 @@ AuraTestHelper::AuraTestHelper(ui::ContextFactory* context_factory) {
+   DCHECK(!g_instance);
+   g_instance = this;
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   ui::test::EnableTestConfigForPlatformWindows();
+ #endif
+ 
+diff --git a/compositor/compositor.cc b/compositor/compositor.cc
+index 0baec53..3f64e3a 100644
+--- a/compositor/compositor.cc
++++ b/compositor/compositor.cc
+@@ -990,7 +990,7 @@ void Compositor::OnResume() {
+     obs.ResetIfActive();
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(SUPPORTS_OZONE_X11)
+ void Compositor::OnCompleteSwapWithNewSize(const gfx::Size& size) {
+   observer_list_.Notify(
+       &CompositorObserver::OnCompositingCompleteSwapWithNewSize, this, size);
+diff --git a/compositor/compositor.h b/compositor/compositor.h
+index 8cff876..416c147 100644
+--- a/compositor/compositor.h
++++ b/compositor/compositor.h
+@@ -462,7 +462,7 @@ class COMPOSITOR_EXPORT Compositor : public base::PowerSuspendObserver,
+   // base::PowerSuspendObserver:
+   void OnResume() override;
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(SUPPORTS_OZONE_X11)
+   void OnCompleteSwapWithNewSize(const gfx::Size& size);
+ #endif  // BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
+ 
+diff --git a/compositor/compositor_observer.h b/compositor/compositor_observer.h
+index 734dbe0..71df605 100644
+--- a/compositor/compositor_observer.h
++++ b/compositor/compositor_observer.h
+@@ -56,7 +56,7 @@ class COMPOSITOR_EXPORT CompositorObserver {
+   // Called when a child of the compositor is resizing.
+   virtual void OnCompositingChildResizing(Compositor* compositor) {}
+ 
+-#if BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && BUILDFLAG(SUPPORTS_OZONE_X11)
+   // Called when a swap with new size is completed.
+   virtual void OnCompositingCompleteSwapWithNewSize(ui::Compositor* compositor,
+                                                     const gfx::Size& size) {}
+diff --git a/compositor/layer_unittest.cc b/compositor/layer_unittest.cc
+index 04d4f24..830a321 100644
+--- a/compositor/layer_unittest.cc
++++ b/compositor/layer_unittest.cc
+@@ -1987,7 +1987,7 @@ TEST_P(LayerWithRealCompositorTest, SetRootLayer) {
+ // TODO(vollick): could be reorganized into compositor_unittest.cc
+ // Flaky on Windows. See https://crbug.com/784563.
+ // Flaky on Linux tsan. See https://crbug.com/834026.
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_WIN) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #define MAYBE_CompositorObservers DISABLED_CompositorObservers
+ #else
+ #define MAYBE_CompositorObservers CompositorObservers
+diff --git a/display/screen.cc b/display/screen.cc
+index b918c49..64a38e2 100644
+--- a/display/screen.cc
++++ b/display/screen.cc
+@@ -82,7 +82,7 @@ void Screen::SetDisplayForNewWindows(int64_t display_id) {
+   display_id_for_new_windows_ = display_id;
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ Screen::ScreenSaverSuspender::~ScreenSaverSuspender() = default;
+ 
+ std::unique_ptr<Screen::ScreenSaverSuspender> Screen::SuspendScreenSaver() {
+diff --git a/display/screen.h b/display/screen.h
+index c8bd065..525b0ac 100644
+--- a/display/screen.h
++++ b/display/screen.h
+@@ -139,7 +139,7 @@ class DISPLAY_EXPORT Screen {
+   // (both of which may or may not be `nearest_id`).
+   display::ScreenInfos GetScreenInfosNearestDisplay(int64_t nearest_id) const;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Object which suspends the platform-specific screensaver for the duration of
+   // its existence.
+   class ScreenSaverSuspender {
+@@ -245,7 +245,7 @@ class DISPLAY_EXPORT Screen {
+   int64_t display_id_for_new_windows_;
+   int64_t scoped_display_id_for_new_windows_ = display::kInvalidDisplayId;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   uint32_t screen_saver_suspension_count_ = 0;
+ #endif  // BUILDFLAG(IS_LINUX)
+ };
+diff --git a/ozone/platform/x11/BUILD.gn b/ozone/platform/x11/BUILD.gn
+index 49304de..930e842 100644
+--- a/ozone/platform/x11/BUILD.gn
++++ b/ozone/platform/x11/BUILD.gn
+@@ -105,21 +105,25 @@ source_set("x11") {
+     ]
+   }
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     sources += [
+       "linux_ui_delegate_x11.cc",
+       "linux_ui_delegate_x11.h",
+     ]
++    if (use_dbus) {
++      deps += [
++        "//components/dbus",
++        "//ui/base/clipboard:clipboard_util_linux",
++      ]
++    }
+     deps += [
+-      "//components/dbus",
+-      "//ui/base/clipboard:clipboard_util_linux",
+       "//ui/linux:linux_ui",
+     ]
+   }
+ 
+   if (is_chromeos) {
+     deps += [ "//ui/base/ime/ash" ]
+-  } else if (is_linux) {
++  } else if ((is_linux || current_os == "aix")) {
+     deps += [ "//ui/base/ime/linux" ]
+   }
+ 
+diff --git a/ozone/platform/x11/test/x11_window_unittest.cc b/ozone/platform/x11/test/x11_window_unittest.cc
+index 7e760b8..b2bcf32 100644
+--- a/ozone/platform/x11/test/x11_window_unittest.cc
++++ b/ozone/platform/x11/test/x11_window_unittest.cc
+@@ -401,7 +401,7 @@ TEST_F(X11WindowTest, DISABLED_Shape) {
+ }
+ 
+ // Flaky on Linux ASAN and ChromeOS. https://crbug.com/1291868
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #define MAYBE_WindowManagerTogglesFullscreen \
+   DISABLED_WindowManagerTogglesFullscreen
+ #else
+diff --git a/ozone/platform/x11/x11_screen_ozone.cc b/ozone/platform/x11/x11_screen_ozone.cc
+index a513550..274a055 100644
+--- a/ozone/platform/x11/x11_screen_ozone.cc
++++ b/ozone/platform/x11/x11_screen_ozone.cc
+@@ -22,7 +22,7 @@
+ #include "ui/ozone/platform/x11/x11_window.h"
+ #include "ui/ozone/platform/x11/x11_window_manager.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/linux_ui.h"
+ #endif
+ 
+@@ -97,7 +97,7 @@ X11ScreenOzone::X11ScreenOzone()
+       window_manager_(X11WindowManager::GetInstance()),
+       x11_display_manager_(std::make_unique<XDisplayManager>(this)) {
+   DCHECK(window_manager_);
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   if (auto* linux_ui = ui::LinuxUi::instance()) {
+     display_scale_factor_observer_.Observe(linux_ui);
+   }
+@@ -267,7 +267,7 @@ void X11ScreenOzone::OnEvent(const x11::Event& xev) {
+   x11_display_manager_->OnEvent(xev);
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ void X11ScreenOzone::OnDeviceScaleFactorChanged() {
+   x11_display_manager_->DispatchDelayedDisplayListUpdate();
+ }
+diff --git a/ozone/platform/x11/x11_screen_ozone.h b/ozone/platform/x11/x11_screen_ozone.h
+index 838b1fb..cfe0e9e 100644
+--- a/ozone/platform/x11/x11_screen_ozone.h
++++ b/ozone/platform/x11/x11_screen_ozone.h
+@@ -16,7 +16,7 @@
+ #include "ui/gfx/x/event.h"
+ #include "ui/ozone/public/platform_screen.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "ui/linux/device_scale_factor_observer.h"
+ #include "ui/linux/linux_ui.h"
+ #endif
+@@ -29,7 +29,7 @@ class X11WindowManager;
+ class X11ScreenOzone : public PlatformScreen,
+                        public x11::EventObserver,
+                        public XDisplayManager::Delegate
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     ,
+                        public DeviceScaleFactorObserver
+ #endif
+@@ -97,7 +97,7 @@ class X11ScreenOzone : public PlatformScreen,
+   // ui::XDisplayManager::Delegate:
+   void OnXDisplayListUpdated() override;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // DeviceScaleFactorObserver:
+   void OnDeviceScaleFactorChanged() override;
+ #endif
+@@ -109,7 +109,7 @@ class X11ScreenOzone : public PlatformScreen,
+   // Indicates that |this| is initialized.
+   bool initialized_ = false;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   base::ScopedObservation<ui::LinuxUi, DeviceScaleFactorObserver>
+       display_scale_factor_observer_{this};
+ #endif
+diff --git a/ozone/platform/x11/x11_window.cc b/ozone/platform/x11/x11_window.cc
+index 7af3482..3dfd327 100644
+--- a/ozone/platform/x11/x11_window.cc
++++ b/ozone/platform/x11/x11_window.cc
+@@ -1505,7 +1505,7 @@ void X11Window::OnXWindowStateChanged() {
+   WindowTiledEdges tiled_state = GetTiledState();
+   if (tiled_state != tiled_state_) {
+     tiled_state_ = tiled_state;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+     platform_window_delegate_->OnWindowTiledStateChanged(tiled_state);
+     UpdateDecorationInsets();
+ #endif
+diff --git a/platform_window/platform_window_delegate.cc b/platform_window/platform_window_delegate.cc
+index fc8fbf6..ff73bf2 100644
+--- a/platform_window/platform_window_delegate.cc
++++ b/platform_window/platform_window_delegate.cc
+@@ -58,7 +58,7 @@ gfx::Insets PlatformWindowDelegate::CalculateInsetsInDIP(
+   return gfx::Insets();
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ void PlatformWindowDelegate::OnWindowTiledStateChanged(
+     WindowTiledEdges new_tiled_edges) {}
+ #endif
+diff --git a/platform_window/platform_window_delegate.h b/platform_window/platform_window_delegate.h
+index 012c70d..851213f 100644
+--- a/platform_window/platform_window_delegate.h
++++ b/platform_window/platform_window_delegate.h
+@@ -146,7 +146,7 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) PlatformWindowDelegate {
+   virtual void OnWindowStateChanged(PlatformWindowState old_state,
+                                     PlatformWindowState new_state) = 0;
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // Notifies the delegate that the tiled state of the window edges has changed.
+   virtual void OnWindowTiledStateChanged(WindowTiledEdges new_tiled_edges);
+ #endif

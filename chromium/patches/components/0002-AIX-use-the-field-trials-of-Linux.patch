@@ -1,0 +1,24 @@
+From e6317be42e2aaaeff9a8464cff3478344f924467 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:40:28 -0600
+Subject: [PATCH] AIX: use the field trials of Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ variations/field_trial_config/BUILD.gn | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/variations/field_trial_config/BUILD.gn b/variations/field_trial_config/BUILD.gn
+index e1aba368..a0326154 100644
+--- a/variations/field_trial_config/BUILD.gn
++++ b/variations/field_trial_config/BUILD.gn
+@@ -17,6 +17,9 @@ action("field_trial_testing_config_action") {
+ 
+   if (current_os == "win") {
+     platform = "windows"
++  } else if (current_os == "aix") {
++    # The script and the configuration don't know AIX.
++    platform = "linux"
+   } else {
+     platform = current_os
+   }

@@ -1,0 +1,25 @@
+From 7b849dc198837908b35767131f7d2d2ee8b71b2e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: don't link xshmfence
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ viz/service/BUILD.gn | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/viz/service/BUILD.gn b/viz/service/BUILD.gn
+index 10497f25..44687774 100644
+--- a/viz/service/BUILD.gn
++++ b/viz/service/BUILD.gn
+@@ -554,7 +554,9 @@ viz_component("service") {
+         "display_embedder/skia_output_device_x11.h",
+       ]
+ 
+-      libs = [ "xshmfence" ]
++      if (current_os != "aix") {
++        libs = [ "xshmfence" ]
++      }
+ 
+       deps += [
+         "//ui/base/x",

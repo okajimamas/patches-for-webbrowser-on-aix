@@ -1,0 +1,80 @@
+From 735be7ed69b3d0341780607c8ba489d75b00d7c3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Use the desktop audio settings on AIX
+
+The buffer size for real-time audio, and the tests of the audio processing defaults.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/audio_latency.cc          | 2 +-
+ webrtc/audio_processor_test.cc | 2 +-
+ webrtc/helpers_unittest.cc     | 8 ++++----
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/base/audio_latency.cc b/base/audio_latency.cc
+index ba1d436..f63a538 100644
+--- a/base/audio_latency.cc
++++ b/base/audio_latency.cc
+@@ -109,7 +109,7 @@ int AudioLatency::GetRtcBufferSize(int sample_rate, int hardware_buffer_size) {
+     return frames_per_buffer;
+   }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_APPLE) || \
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_APPLE) || \
+     BUILDFLAG(IS_FUCHSIA)
+   // On Linux, MacOS and Fuchsia, the low level IO implementations on the
+   // browser side supports all buffer size the clients want. We use the native
+diff --git a/webrtc/audio_processor_test.cc b/webrtc/audio_processor_test.cc
+index 403053a..5747905 100644
+--- a/webrtc/audio_processor_test.cc
++++ b/webrtc/audio_processor_test.cc
+@@ -164,7 +164,7 @@ class AudioProcessorTest : public ::testing::Test {
+     EXPECT_FALSE(config.pre_amplifier.enabled);
+     EXPECT_TRUE(config.echo_canceller.enabled);
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+     EXPECT_FALSE(config.gain_controller1.enabled);
+     EXPECT_TRUE(config.gain_controller2.enabled);
+ #elif BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+diff --git a/webrtc/helpers_unittest.cc b/webrtc/helpers_unittest.cc
+index cbe4fa8..10472d2 100644
+--- a/webrtc/helpers_unittest.cc
++++ b/webrtc/helpers_unittest.cc
+@@ -36,7 +36,7 @@ TEST(CreateWebRtcAudioProcessingModuleTest, CheckDefaultAudioProcessingConfig) {
+   EXPECT_TRUE(config.pipeline.multi_channel_capture);
+   EXPECT_TRUE(config.echo_canceller.enabled);
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+   EXPECT_FALSE(config.gain_controller1.enabled);
+   EXPECT_TRUE(config.gain_controller2.enabled);
+@@ -62,7 +62,7 @@ TEST(CreateWebRtcAudioProcessingModuleTest,
+   EXPECT_EQ(config.gain_controller2, kDefaultApmConfig.gain_controller2);
+ }
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ TEST(CreateWebRtcAudioProcessingModuleTest,
+      InputVolumeAdjustmentEnabledWithAgc2) {
+@@ -79,7 +79,7 @@ TEST(CreateWebRtcAudioProcessingModuleTest,
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)
+ TEST(CreateWebRtcAudioProcessingModuleTest,
+      CanDisableInputVolumeAdjustmentWithAgc2) {
+   ::base::test::ScopedFeatureList feature_list;
+@@ -95,7 +95,7 @@ TEST(CreateWebRtcAudioProcessingModuleTest,
+ }
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA)
+ TEST(CreateWebRtcAudioProcessingModuleTest,
+      OnlyOneInputVolumeControllerEnabledOnDesktopPlatforms) {

@@ -1,0 +1,241 @@
+From 9ea3de32c1ba0ee033c6135cfb13aa6547d441f2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 13:31:21 -0600
+Subject: [PATCH] Media tests: support big-endian machines
+
+The test colors, the 16-bit samples and the values in the box test were taken in host byte order. The expected hashes of high bit depth frames are those of little-endian samples.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/test_helpers.cc                          |  6 ++++--
+ base/video_frame.cc                           | 17 ++++++++++++++-
+ base/video_frame_unittest.cc                  | 16 +++++++++++---
+ muxers/box_byte_stream_unittest.cc            | 21 +++++++++----------
+ .../paint_canvas_video_renderer_unittest.cc   |  8 +++++--
+ 5 files changed, 49 insertions(+), 19 deletions(-)
+
+diff --git a/base/test_helpers.cc b/base/test_helpers.cc
+index e9e2891..9011106 100644
+--- a/base/test_helpers.cc
++++ b/base/test_helpers.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <stdint.h>
+ 
++#include <array>
+ #include <memory>
+ #include <optional>
+ 
+@@ -15,6 +16,7 @@
+ #include "base/memory/ref_counted.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/notreached.h"
++#include "base/numerics/byte_conversions.h"
+ #include "base/pickle.h"
+ #include "base/run_loop.h"
+ #include "base/task/bind_post_task.h"
+@@ -810,8 +812,8 @@ std::tuple<uint8_t, uint8_t, uint8_t, uint8_t> RGBToYUV(uint32_t argb) {
+   // We're not trying to test the quality of Y, U, V, A conversion, just that
+   // it happened. So use the same internal method to convert ARGB to YUV values.
+   uint8_t y, u, v, a;
+-  libyuv::ARGBToI444(reinterpret_cast<const uint8_t*>(&argb), 1, &y, 1, &u, 1,
+-                     &v, 1, 1, 1);
++  const std::array<uint8_t, 4> pixel = base::U32ToLittleEndian(argb);
++  libyuv::ARGBToI444(pixel.data(), 1, &y, 1, &u, 1, &v, 1, 1, 1);
+   a = argb >> 24;
+   return std::tie(y, u, v, a);
+ }
+diff --git a/base/video_frame.cc b/base/video_frame.cc
+index 4b169b3..ec8b629 100644
+--- a/base/video_frame.cc
++++ b/base/video_frame.cc
+@@ -10,12 +10,14 @@
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
++#include <bit>
+ #include <climits>
+ #include <cstddef>
+ #include <memory>
+ #include <numeric>
+ #include <string_view>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/bits.h"
+ #include "base/debug/crash_logging.h"
+@@ -1118,7 +1120,20 @@ void VideoFrame::UpdateHashWithFrameForTesting(crypto::hash::Hasher& hasher,
+                           : frame.row_bytes(plane));
+     const auto& plane_data = frame.data_[plane];
+     for (size_t row = 0; row < rows; ++row) {
+-      hasher.Update(plane_data.subspan(frame.stride(plane) * row, row_bytes));
++      const auto row_data =
++          plane_data.subspan(frame.stride(plane) * row, row_bytes);
++      if constexpr (std::endian::native == std::endian::big) {
++        // The expected hashes are those of little-endian samples.
++        if (IsYuvPlanar(frame.format()) && frame.BitDepth() > 8) {
++          std::vector<uint8_t> swapped(row_data.begin(), row_data.end());
++          for (size_t i = 0; i + 1 < swapped.size(); i += 2) {
++            std::swap(swapped[i], swapped[i + 1]);
++          }
++          hasher.Update(swapped);
++          continue;
++        }
++      }
++      hasher.Update(row_data);
+     }
+   }
+ }
+diff --git a/base/video_frame_unittest.cc b/base/video_frame_unittest.cc
+index 92ac605..747e13e 100644
+--- a/base/video_frame_unittest.cc
++++ b/base/video_frame_unittest.cc
+@@ -17,11 +17,13 @@
+ #include <numeric>
+ #include <vector>
+ 
++#include "base/containers/span.h"
+ #include "base/format_macros.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/aligned_memory.h"
+ #include "base/memory/read_only_shared_memory_region.h"
++#include "base/numerics/byte_conversions.h"
+ #include "base/strings/stringprintf.h"
+ #include "build/build_config.h"
+ #include "gpu/command_buffer/client/test_shared_image_interface.h"
+@@ -203,7 +205,9 @@ void ExpectFrameColor(VideoFrame* yv12_frame, uint32_t expect_rgb_color) {
+         reinterpret_cast<uint32_t*>(rgb_data + (rgb_stride * row));
+     for (int col = 0; col < yv12_frame->coded_size().width(); ++col) {
+       SCOPED_TRACE(base::StringPrintf("Checking (%d, %d)", row, col));
+-      EXPECT_EQ(expect_rgb_color, rgb_row_data[col]);
++      EXPECT_EQ(expect_rgb_color,
++                base::U32FromLittleEndian(
++                    base::byte_span_from_ref(rgb_row_data[col])));
+     }
+   }
+ 
+@@ -497,7 +501,10 @@ TEST(VideoFrame, WrapExternalData) {
+   EXPECT_EQ(frame->coded_size(), coded_size);
+   EXPECT_EQ(frame->visible_rect(), visible_rect);
+   EXPECT_EQ(frame->timestamp(), timestamp);
+-  EXPECT_EQ(frame->data(VideoFrame::Plane::kY)[0], 0xff);
++  // The first sample is 0x00ff, in host byte order.
++  EXPECT_EQ(base::U16FromNativeEndian(
++                frame->data_span(VideoFrame::Plane::kY).first<2>()),
++            0x00ff);
+ }
+ 
+ // Create a frame that wraps read-only shared memory.
+@@ -520,7 +527,10 @@ TEST(VideoFrame, WrapSharedMemory) {
+   EXPECT_EQ(frame->coded_size(), coded_size);
+   EXPECT_EQ(frame->visible_rect(), visible_rect);
+   EXPECT_EQ(frame->timestamp(), timestamp);
+-  EXPECT_EQ(frame->data(VideoFrame::Plane::kY)[0], 0xff);
++  // The first sample is 0x00ff, in host byte order.
++  EXPECT_EQ(base::U16FromNativeEndian(
++                frame->data_span(VideoFrame::Plane::kY).first<2>()),
++            0x00ff);
+ }
+ 
+ TEST(VideoFrame, WrapMappableSharedImage) {
+diff --git a/muxers/box_byte_stream_unittest.cc b/muxers/box_byte_stream_unittest.cc
+index f58daff..aaa394a 100644
+--- a/muxers/box_byte_stream_unittest.cc
++++ b/muxers/box_byte_stream_unittest.cc
+@@ -9,6 +9,7 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/containers/span_reader.h"
++#include "base/numerics/byte_conversions.h"
+ #include "base/strings/string_view_util.h"
+ #include "base/test/task_environment.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+@@ -71,7 +72,8 @@ TEST(BoxByteStreamTest, Default) {
+         box_byte_stream.WriteU64(data.value);
+         break;
+       case DataType::kType_Bytes:
+-        box_byte_stream.WriteBytes(&data.value, 7);
++        box_byte_stream.WriteBytes(base::U64ToLittleEndian(data.value).data(),
++                                   7);
+         break;
+       case DataType::kType_String:
+         box_byte_stream.WriteString(reinterpret_cast<char*>(data.value));
+@@ -87,12 +89,10 @@ TEST(BoxByteStreamTest, Default) {
+       case DataType::kPlaceHolder: {
+         uint32_t val;
+         EXPECT_TRUE(reader.ReadU32BigEndian(val));
+-        base::byte_span_from_ref(ret_value).first<4>().copy_from(
+-            base::byte_span_from_ref(val));
++        ret_value = val;
+         EXPECT_EQ(data.value, ret_value);
+         EXPECT_TRUE(reader.ReadU32BigEndian(val));
+-        base::byte_span_from_ref(ret_value).first<4>().copy_from(
+-            base::byte_span_from_ref(val));
++        ret_value = val;
+         EXPECT_EQ(mp4::FOURCC_MOOV, ret_value);
+         break;
+       }
+@@ -101,24 +101,21 @@ TEST(BoxByteStreamTest, Default) {
+       case DataType::kType_8: {
+         uint8_t val;
+         EXPECT_TRUE(reader.ReadU8BigEndian(val));
+-        base::byte_span_from_ref(ret_value).first<1>().copy_from(
+-            base::byte_span_from_ref(val));
++        ret_value = val;
+         EXPECT_EQ(data.value, ret_value);
+         break;
+       }
+       case DataType::kType_16: {
+         uint16_t val;
+         EXPECT_TRUE(reader.ReadU16BigEndian(val));
+-        base::byte_span_from_ref(ret_value).first<2>().copy_from(
+-            base::byte_span_from_ref(val));
++        ret_value = val;
+         EXPECT_EQ(data.value, ret_value);
+         break;
+       }
+       case DataType::kType_32: {
+         uint32_t val;
+         EXPECT_TRUE(reader.ReadU32BigEndian(val));
+-        base::byte_span_from_ref(ret_value).first<4>().copy_from(
+-            base::byte_span_from_ref(val));
++        ret_value = val;
+         EXPECT_EQ(data.value, ret_value);
+         break;
+       }
+@@ -129,6 +126,8 @@ TEST(BoxByteStreamTest, Default) {
+       case DataType::kType_Bytes:
+         EXPECT_TRUE(
+             reader.ReadCopy(base::byte_span_from_ref(ret_value).first<7>()));
++        ret_value =
++            base::U64FromLittleEndian(base::byte_span_from_ref(ret_value));
+         EXPECT_EQ(data.value, ret_value);
+         break;
+       case DataType::kType_String:
+diff --git a/renderers/paint_canvas_video_renderer_unittest.cc b/renderers/paint_canvas_video_renderer_unittest.cc
+index da358c9..b61eedf 100644
+--- a/renderers/paint_canvas_video_renderer_unittest.cc
++++ b/renderers/paint_canvas_video_renderer_unittest.cc
+@@ -518,8 +518,7 @@ TEST_F(PaintCanvasVideoRendererTest, CroppedFrame) {
+ }
+ 
+ uint32_t MaybeConvertABGRToARGB(uint32_t abgr) {
+-#if SK_B32_SHIFT == 0 && SK_G32_SHIFT == 8 && SK_R32_SHIFT == 16 && \
+-    SK_A32_SHIFT == 24
++#if SK_PMCOLOR_BYTE_ORDER(B, G, R, A)
+   return abgr;
+ #else
+   return (std::byteswap(abgr & 0x00FFFFFF) >> 8) | (abgr & 0xFF000000);
+@@ -556,6 +555,11 @@ TEST_F(PaintCanvasVideoRendererTest, CroppedFrameToRGBParallel) {
+   PaintCanvasVideoRenderer::ConvertVideoFrameToRGBPixels(
+       test_frame.get(), base::as_writable_byte_span(memory), row_bytes);
+ 
++  // The colors below are little-endian words.
++  for (uint32_t& pixel : memory) {
++    pixel = base::U32FromLittleEndian(base::byte_span_from_ref(pixel));
++  }
++
+   // Check the corners; this is sufficient to reveal https://crbug.com/1027442.
+   EXPECT_EQ(SK_ColorBLACK, memory[0]);
+   EXPECT_EQ(MaybeConvertABGRToARGB(SK_ColorRED),

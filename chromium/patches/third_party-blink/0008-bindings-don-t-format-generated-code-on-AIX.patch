@@ -1,0 +1,27 @@
+From 32203b1eb121c96f9c3248c37a42d5b5f8c89f5d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 15:51:28 -0600
+Subject: [PATCH] bindings: don't format generated code on AIX
+
+There is no clang-format in //buildtools.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/bindings/scripts/bind_gen/style_format.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/renderer/bindings/scripts/bind_gen/style_format.py b/renderer/bindings/scripts/bind_gen/style_format.py
+index 87be96bf..4f6871da 100644
+--- a/renderer/bindings/scripts/bind_gen/style_format.py
++++ b/renderer/bindings/scripts/bind_gen/style_format.py
+@@ -42,6 +42,10 @@ def init(root_src_dir, enable_style_format=True):
+     elif sys.platform.startswith(("cygwin", "win")):
+         platform = "win"
+         exe_suffix = ".exe"
++    elif sys.platform.startswith("aix"):
++        # There is no clang-format in //buildtools. The code works without it.
++        _enable_style_format = False
++        return
+     else:
+         assert False, "Unknown platform: {}".format(sys.platform)
+     buildtools_platform_dir = os.path.join(root_src_dir, "buildtools",

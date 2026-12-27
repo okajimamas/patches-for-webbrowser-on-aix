@@ -1,0 +1,50 @@
+From 352e1fb8f1b906712190f3c74be946b94b394e0b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:49:52 -0600
+Subject: [PATCH] AIX: check read-only mappings in the shared memory test with
+ /proc/<pid>/map
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../platform_shared_memory_region_unittest.cc | 21 +++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/memory/platform_shared_memory_region_unittest.cc b/memory/platform_shared_memory_region_unittest.cc
+index c6f5329..91ebd4b 100644
+--- a/memory/platform_shared_memory_region_unittest.cc
++++ b/memory/platform_shared_memory_region_unittest.cc
+@@ -20,6 +20,14 @@
+ #if BUILDFLAG(IS_APPLE)
+ #include <mach/vm_map.h>
+ #include <sys/mman.h>
++#elif BUILDFLAG(IS_AIX)
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/procfs.h>
++#include <unistd.h>
++
++#include "base/files/scoped_file.h"
++#include "base/strings/stringprintf.h"
+ #elif BUILDFLAG(IS_POSIX)
+ #include <sys/mman.h>
+ 
+@@ -403,6 +411,19 @@ void CheckReadOnlyMapProtection(void* addr) {
+   ASSERT_EQ(kr, KERN_SUCCESS);
+   EXPECT_EQ(basic_info.protection & VM_PROT_ALL, VM_PROT_READ);
+   EXPECT_EQ(basic_info.max_protection & VM_PROT_ALL, VM_PROT_READ);
++#elif BUILDFLAG(IS_AIX)
++  ScopedFD fd(open(StringPrintf("/proc/%d/map", getpid()).c_str(), O_RDONLY));
++  ASSERT_TRUE(fd.is_valid());
++  prmap_t entry;
++  bool found = false;
++  // The list ends with an empty entry.
++  while (!found && read(fd.get(), &entry, sizeof(entry)) == sizeof(entry) &&
++         (entry.pr_vaddr || entry.pr_size)) {
++    found = entry.pr_vaddr == addr;
++  }
++  ASSERT_TRUE(found);
++  EXPECT_TRUE(entry.pr_mflags & MA_READ);
++  EXPECT_FALSE(entry.pr_mflags & MA_WRITE);
+ #elif BUILDFLAG(IS_POSIX)
+   std::string proc_maps;
+   ASSERT_TRUE(base::debug::ReadProcMaps(&proc_maps));

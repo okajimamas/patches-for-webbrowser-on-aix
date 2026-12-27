@@ -1,0 +1,25 @@
+From 0596bb6449167cbd560bd391e8ce6fc1b1630faa Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:37:53 -0600
+Subject: [PATCH] AIX: look for libraries in /opt/freeware/lib before /usr/lib
+
+/usr/lib has links to older versions of some, which the libraries needed by fontconfig can't use.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/aix/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/config/aix/BUILD.gn b/config/aix/BUILD.gn
+index a19e0d5..b1044f4 100644
+--- a/config/aix/BUILD.gn
++++ b/config/aix/BUILD.gn
+@@ -40,7 +40,7 @@ config("compiler") {
+       ]
+       ldflags += [
+         "-L$aix_libcxx_path/lib",
+-        "-Wl,-blibpath:$aix_libcxx_path/lib:/usr/lib:/lib",
++        "-Wl,-blibpath:$aix_libcxx_path/lib:/opt/freeware/lib:/usr/lib:/lib",
+         "-lc++",
+         "-lc++abi",
+         "-lunwind",

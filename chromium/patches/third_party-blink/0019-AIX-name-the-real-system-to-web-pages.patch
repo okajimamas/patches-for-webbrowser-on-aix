@@ -1,0 +1,29 @@
+From d32c1d180bb47582bc98028444dedce3e7417c76 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 20:27:30 -0600
+Subject: [PATCH] AIX: name the real system to web pages
+
+The user agent string and navigator.platform said Linux x86_64, while the client hints said AIX. Name the real system everywhere: "X11; AIX ppc64" and "AIX ppc64". To go back to Linux, revert this commit and the one of the same name in the other repository.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/core/execution_context/navigator_base.cc | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/renderer/core/execution_context/navigator_base.cc b/renderer/core/execution_context/navigator_base.cc
+index 15f7827c..78ceab95 100644
+--- a/renderer/core/execution_context/navigator_base.cc
++++ b/renderer/core/execution_context/navigator_base.cc
+@@ -32,9 +32,10 @@ String GetReducedNavigatorPlatform() {
+   return "Win32";
+ #elif BUILDFLAG(IS_FUCHSIA)
+   return "";
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
+-    BUILDFLAG(IS_AIX)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   return "Linux x86_64";
++#elif BUILDFLAG(IS_AIX)
++  return "AIX ppc64";
+ #elif BUILDFLAG(IS_IOS)
+   return "iPhone";
+ #else

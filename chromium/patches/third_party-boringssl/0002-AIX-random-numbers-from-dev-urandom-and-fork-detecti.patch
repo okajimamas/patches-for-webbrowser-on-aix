@@ -1,0 +1,59 @@
+From 3252bf747338561ab34356fc17e620aa83df6a82 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:20:19 -0600
+Subject: [PATCH] AIX: random numbers from /dev/urandom, and fork detection
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/crypto/rand/internal.h | 4 ++--
+ src/crypto/rand/urandom.cc | 6 ++++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/crypto/rand/internal.h b/src/crypto/rand/internal.h
+index 9ed080f..94ec9cb 100644
+--- a/src/crypto/rand/internal.h
++++ b/src/crypto/rand/internal.h
+@@ -23,7 +23,7 @@
+ #define OPENSSL_RAND_TRUSTY
+ #elif defined(OPENSSL_WINDOWS)
+ #define OPENSSL_RAND_WINDOWS
+-#elif defined(OPENSSL_LINUX)
++#elif defined(OPENSSL_LINUX) || defined(_AIX)
+ #define OPENSSL_RAND_URANDOM
+ #elif defined(OPENSSL_APPLE) && !defined(OPENSSL_MACOS)
+ // Unlike macOS, iOS and similar hide away getentropy().
+@@ -41,7 +41,7 @@
+ #define OPENSSL_FORK_DETECTION
+ #define OPENSSL_FORK_DETECTION_MADVISE
+ #elif defined(OPENSSL_MACOS) || defined(OPENSSL_IOS) || \
+-    defined(OPENSSL_OPENBSD) || defined(OPENSSL_FREEBSD)
++    defined(OPENSSL_OPENBSD) || defined(OPENSSL_FREEBSD) || defined(_AIX)
+ // These platforms may detect address space duplication with pthread_atfork.
+ // iOS doesn't normally allow fork in apps, but it's there.
+ #define OPENSSL_FORK_DETECTION
+diff --git a/src/crypto/rand/urandom.cc b/src/crypto/rand/urandom.cc
+index 0282926..6ea0a47 100644
+--- a/src/crypto/rand/urandom.cc
++++ b/src/crypto/rand/urandom.cc
+@@ -26,17 +26,19 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <stdio.h>
++#if !defined(_AIX)
+ #include <sys/syscall.h>
++#endif
+ #include <unistd.h>
+ 
+ #include "../internal.h"
+ #include "getrandom_fillin.h"
+ 
+ 
+-#if defined(USE_NR_getrandom)
+-
+ using namespace bssl;
+ 
++#if defined(USE_NR_getrandom)
++
+ #if defined(OPENSSL_MSAN)
+ extern "C" {
+ void __msan_unpoison(void *, size_t);

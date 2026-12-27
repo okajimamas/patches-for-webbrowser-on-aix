@@ -1,0 +1,40 @@
+From 4d80cf7e31df6f358447dfb666cfda4687dd3e70 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 05:28:27 -0600
+Subject: [PATCH] AIX: do not rely on exception flags in Modulo
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/utils/utils.h | 12 +++++-------
+ 1 file changed, 5 insertions(+), 7 deletions(-)
+
+diff --git a/src/utils/utils.h b/src/utils/utils.h
+index 9113159..aa8daee 100644
+--- a/src/utils/utils.h
++++ b/src/utils/utils.h
+@@ -27,8 +27,6 @@
+ #endif
+ 
+ #if defined(V8_OS_AIX)
+-#include <fenv.h>  // NOLINT(build/c++11)
+-
+ #include "src/base/float16.h"
+ #endif
+ 
+@@ -118,11 +116,11 @@ inline double Modulo(double x, double y) {
+   }
+   return x;
+ #elif defined(V8_OS_AIX)
+-  // AIX raises an underflow exception for (Number.MIN_VALUE % Number.MAX_VALUE)
+-  feclearexcept(FE_ALL_EXCEPT);
+-  double result = std::fmod(x, y);
+-  int exception = fetestexcept(FE_UNDERFLOW);
+-  return (exception ? x : result);
++  // AIX fmod returns 0 for (Number.MIN_VALUE % Number.MAX_VALUE). Testing the
++  // floating point exception flags is not reliable, as the compiler may move
++  // the fmod call past the tests.
++  if (std::fabs(x) < std::fabs(y)) return x;
++  return std::fmod(x, y);
+ #else
+   return std::fmod(x, y);
+ #endif

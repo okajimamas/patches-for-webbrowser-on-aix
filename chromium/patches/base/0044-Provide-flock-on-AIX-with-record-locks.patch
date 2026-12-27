@@ -1,0 +1,102 @@
+From a6a718d96c2fd69ab06b8d3182fe4b254f830070 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Provide flock on AIX with record locks
+
+The system has flock only in libbsd, which also replaces signal() and others. Also builds linux_util and the activation token helper, which other targets use.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn           |  5 +++++
+ linux_util_aix.cc  | 20 ++++++++++++++++++++
+ posix/flock_aix.cc | 36 ++++++++++++++++++++++++++++++++++++
+ 3 files changed, 61 insertions(+)
+ create mode 100644 linux_util_aix.cc
+ create mode 100644 posix/flock_aix.cc
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 95ea7e7..4831368 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1052,8 +1052,13 @@ component("base") {
+       "debug/stack_trace_aix.cc",
+       "debug/stack_trace_aix.h",
+       "files/file_path_watcher_stub.cc",
++      "linux_util.h",
++      "linux_util_aix.cc",
++      "nix/scoped_xdg_activation_token_injector.cc",
++      "nix/scoped_xdg_activation_token_injector.h",
+       "nix/xdg_util.cc",
+       "nix/xdg_util.h",
++      "posix/flock_aix.cc",
+       "process/internal_aix.cc",
+       "process/internal_aix.h",
+       "process/memory_aix.cc",
+diff --git a/linux_util_aix.cc b/linux_util_aix.cc
+new file mode 100644
+index 0000000..a7d8408
+--- /dev/null
++++ b/linux_util_aix.cc
+@@ -0,0 +1,20 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <sys/utsname.h>
++
++#include "base/linux_util.h"
++
++namespace base {
++
++std::string GetLinuxDistro() {
++  utsname name;
++  if (uname(&name) < 0) {
++    return "Unknown";
++  }
++  // For example "AIX 7.3".
++  return std::string(name.sysname) + " " + name.version + "." + name.release;
++}
++
++}  // namespace base
+diff --git a/posix/flock_aix.cc b/posix/flock_aix.cc
+new file mode 100644
+index 0000000..2005df1
+--- /dev/null
++++ b/posix/flock_aix.cc
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/file.h>
++#include <unistd.h>
++
++// flock() is only in libbsd on AIX, which also replaces signal() and other
++// functions, so it is not linked. Like the one there, this one uses record
++// locks: they belong to the process, not to the open file, and an exclusive
++// lock needs a file that is open for writing.
++extern "C" int flock(int fd, int operation) {
++  struct flock lock = {};
++  lock.l_whence = SEEK_SET;
++  switch (operation & ~LOCK_NB) {
++    case LOCK_SH:
++      lock.l_type = F_RDLCK;
++      break;
++    case LOCK_EX:
++      lock.l_type = F_WRLCK;
++      break;
++    case LOCK_UN:
++      lock.l_type = F_UNLCK;
++      break;
++    default:
++      errno = EINVAL;
++      return -1;
++  }
++  int result = fcntl(fd, (operation & LOCK_NB) ? F_SETLK : F_SETLKW, &lock);
++  if (result == -1 && (errno == EACCES || errno == EAGAIN)) {
++    errno = EWOULDBLOCK;
++  }
++  return result == -1 ? -1 : 0;
++}

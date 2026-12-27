@@ -1,0 +1,23 @@
+From 87bc564f87642733edf96cf70cc91f0d1347a262 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:08:02 -0600
+Subject: [PATCH] AIX: layout theme as on Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ renderer/core/layout/build.gni | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/renderer/core/layout/build.gni b/renderer/core/layout/build.gni
+index 10aec528..ee73cdc6 100644
+--- a/renderer/core/layout/build.gni
++++ b/renderer/core/layout/build.gni
+@@ -701,7 +701,7 @@ if (is_win) {
+   blink_core_sources_layout += [ "layout_theme_font_provider_default.cc" ]
+ }
+ 
+-if (is_linux || is_chromeos) {
++if (is_linux || is_chromeos || current_os == "aix") {
+   blink_core_sources_layout += [
+     "layout_theme_linux.cc",
+     "layout_theme_linux.h",

@@ -1,0 +1,61 @@
+From 286f5eb654fa41ac559a51fc2b696f6fa40c4747 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:26 -0600
+Subject: [PATCH] AIX: network list for media devices
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../discovery/discovery_network_list_posix.cc       | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/browser/media/router/discovery/discovery_network_list_posix.cc b/browser/media/router/discovery/discovery_network_list_posix.cc
+index 75bae8de9..c0835dab3 100644
+--- a/browser/media/router/discovery/discovery_network_list_posix.cc
++++ b/browser/media/router/discovery/discovery_network_list_posix.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/media/router/discovery/discovery_network_list.h"
+ 
++#include <sys/socket.h>
++// ifaddrs.h of AIX needs the header above.
+ #include <ifaddrs.h>
+ #include <net/if.h>
+ #include <net/if_arp.h>
+@@ -13,13 +15,16 @@
+ 
+ #include <algorithm>
+ 
++// net/radix.h of AIX defines this.
++#undef Free
++
+ #include "base/compiler_specific.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/media/router/discovery/discovery_network_list_wifi.h"
+ #include "net/base/net_errors.h"
+ 
+-#if !BUILDFLAG(IS_MAC)
++#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_AIX)
+ #include <netpacket/packet.h>
+ #else
+ #include <net/if_dl.h>
+@@ -28,7 +33,7 @@
+ namespace media_router {
+ namespace {
+ 
+-#if !BUILDFLAG(IS_MAC)
++#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_AIX)
+ using sll = struct sockaddr_ll;
+ #define SOCKET_ARP_TYPE(s) ((s)->sll_hatype)
+ #define SOCKET_ADDRESS_LEN(s) ((s)->sll_halen)
+@@ -39,6 +44,10 @@ using sll = struct sockaddr_dl;
+ #define SOCKET_ARP_TYPE(s) ((s)->sdl_type)
+ #define SOCKET_ADDRESS_LEN(s) ((s)->sdl_alen)
+ #define SOCKET_ADDRESS(s) (LLADDR(s))
++#if BUILDFLAG(IS_AIX)
++// The value of IFT_ETHER, which sdl_type has.
++#define ARPHRD_IEEE802 ARPHRD_802_3
++#endif
+ #endif
+ 
+ void GetDiscoveryNetworkInfoListImpl(

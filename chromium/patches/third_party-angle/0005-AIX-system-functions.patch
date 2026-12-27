@@ -1,0 +1,137 @@
+From ce92e4c04976c02ae76d33a6ee8315d53c6c8e28 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 12:02:42 -0600
+Subject: [PATCH] AIX: system functions
+
+There is no dladdr(), RTLD_NOLOAD or mkstemps(). The path of the program comes from its first argument.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/system_utils_linux.cpp | 23 +++++++++++++++++++++++
+ src/common/system_utils_posix.cpp | 22 +++++++++++++++++++++-
+ src/libGLESv2.gni                 |  3 ++-
+ 3 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/src/common/system_utils_linux.cpp b/src/common/system_utils_linux.cpp
+index 97da0be..60b7231 100644
+--- a/src/common/system_utils_linux.cpp
++++ b/src/common/system_utils_linux.cpp
+@@ -21,10 +21,30 @@
+ 
+ #include <array>
+ 
++#if defined(_AIX)
++#    include <procinfo.h>
++#    include <stdlib.h>
++#endif
++
+ namespace angle
+ {
+ std::string GetExecutablePath()
+ {
++#if defined(_AIX)
++    // The first argument, as long as it is a path.
++    struct procentry64 process = {};
++    process.pi_pid             = getpid();
++    char arguments[4096]       = {};
++    if (getargs(&process, sizeof(process), arguments, sizeof(arguments) - 1) != 0 ||
++        strchr(arguments, '/') == nullptr)
++    {
++        return "";
++    }
++    char *resolved   = realpath(arguments, nullptr);
++    std::string path = resolved ? resolved : "";
++    free(resolved);
++    return path;
++#else
+     // We cannot use lstat to get the size of /proc/self/exe as it always returns 0
+     // so we just use a big buffer and hope the path fits in it.
+     char path[4096];
+@@ -37,6 +57,7 @@ std::string GetExecutablePath()
+ 
+     path[result] = '\0';
+     return path;
++#endif
+ }
+ 
+ std::string GetExecutableDirectory()
+@@ -63,6 +84,8 @@ void SetCurrentThreadName(const char *name)
+     // There's a 15-character (16 including '\0') limit.  If the name is too big (and ERANGE is
+     // returned), name will be ignored.
+     ASSERT(strlen(name) < 16);
++#if !defined(_AIX)
+     pthread_setname_np(pthread_self(), name);
++#endif
+ }
+ }  // namespace angle
+diff --git a/src/common/system_utils_posix.cpp b/src/common/system_utils_posix.cpp
+index 1caeb18..afd2136 100644
+--- a/src/common/system_utils_posix.cpp
++++ b/src/common/system_utils_posix.cpp
+@@ -42,6 +42,18 @@ namespace angle
+ 
+ namespace
+ {
++#if defined(_AIX)
++// dlopen() can't be told to return only libraries that are loaded already.
++constexpr int kOpenLoadedFlags = 0;
++
++std::string GetModulePath(void *moduleOrSymbol)
++{
++    // There is no dladdr(). All libraries are next to the program.
++    return GetExecutablePath();
++}
++#else
++constexpr int kOpenLoadedFlags = RTLD_NOLOAD;
++
+ std::string GetModulePath(void *moduleOrSymbol)
+ {
+     Dl_info dlInfo;
+@@ -63,6 +75,7 @@ std::string GetModulePath(void *moduleOrSymbol)
+ 
+     return dlInfo.dli_fname;
+ }
++#endif  // defined(_AIX)
+ 
+ void *OpenPosixLibrary(const std::string &fullPath, int extraFlags, std::string *errorOut)
+ {
+@@ -216,7 +229,7 @@ void *OpenSystemLibraryWithExtensionAndGetError(const char *libraryName,
+     int extraFlags = 0;
+     if (searchType == SearchType::AlreadyLoaded)
+     {
+-        extraFlags = RTLD_NOLOAD;
++        extraFlags = kOpenLoadedFlags;
+     }
+ 
+     std::string fullPath = directory + libraryName;
+@@ -362,9 +375,16 @@ Optional<std::string> CreateTemporaryFileInDirectory(const std::string &director
+ Optional<std::string> CreateTemporaryFileInDirectoryWithExtension(const std::string &directory,
+                                                                   const std::string &extension)
+ {
++#if defined(_AIX)
++    // There is no mkstemps(), so the extension goes in front.
++    std::string tempFileTemplate = directory + "/.angle" + extension + ".XXXXXX";
++
++    int fd = mkstemp(&tempFileTemplate[0]);
++#else
+     std::string tempFileTemplate = directory + "/.angle.XXXXXX" + extension;
+ 
+     int fd = mkstemps(&tempFileTemplate[0], static_cast<int>(extension.size()));
++#endif
+     close(fd);
+ 
+     if (fd != -1)
+diff --git a/src/libGLESv2.gni b/src/libGLESv2.gni
+index ce5ab0b..5d52a39 100644
+--- a/src/libGLESv2.gni
++++ b/src/libGLESv2.gni
+@@ -116,7 +116,8 @@ if (is_android && angle_enable_unwind_backtrace_support) {
+   libangle_common_sources += [ "src/common/backtrace_utils_noop.cpp" ]
+ }
+ 
+-if (is_linux || is_chromeos || is_android || is_fuchsia) {
++if (is_linux || is_chromeos || is_android || is_fuchsia ||
++    current_os == "aix") {
+   libangle_common_sources += [
+     "src/common/system_utils_linux.cpp",
+     "src/common/system_utils_posix.cpp",

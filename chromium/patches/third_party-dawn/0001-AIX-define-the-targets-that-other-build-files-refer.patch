@@ -1,0 +1,40 @@
+From bbdd16876f33f0cbcfede26f70b50cdd0a5d0c5c Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:57:35 -0600
+Subject: [PATCH] AIX: define the targets that other build files refer to
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/dawn/common/BUILD.gn          | 2 +-
+ src/dawn/partition_alloc/BUILD.gn | 5 ++++-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/dawn/common/BUILD.gn b/src/dawn/common/BUILD.gn
+index ecaebcd..5fe68f6 100644
+--- a/src/dawn/common/BUILD.gn
++++ b/src/dawn/common/BUILD.gn
+@@ -259,7 +259,7 @@ dawn_generator("dawn_gpu_info_gen") {
+ # all of Chromium's OSes so we explicitly make the target visible only on
+ # systems we know Dawn is able to compile on.
+ if (is_win || is_linux || is_chromeos || is_mac || is_fuchsia || is_android ||
+-    is_ios || is_wasm) {
++    is_ios || is_wasm || current_os == "aix") {
+   static_library("common") {
+     sources = [
+       "AlignedAlloc.cpp",
+diff --git a/src/dawn/partition_alloc/BUILD.gn b/src/dawn/partition_alloc/BUILD.gn
+index 235b02c..191c611 100644
+--- a/src/dawn/partition_alloc/BUILD.gn
++++ b/src/dawn/partition_alloc/BUILD.gn
+@@ -21,7 +21,10 @@ if (defined(dawn_partition_alloc_dir)) {
+   assert(is_clang_or_gcc, "PartitionAlloc is not fully supported on MSVC")
+ 
+   group("partition_alloc") {
+-    public_deps = [ "${dawn_partition_alloc_dir}:partition_alloc" ]
++    # Chromium on AIX is built without PartitionAlloc.
++    if (current_os != "aix") {
++      public_deps = [ "${dawn_partition_alloc_dir}:partition_alloc" ]
++    }
+   }
+ } else {
+   source_set("raw_ptr") {

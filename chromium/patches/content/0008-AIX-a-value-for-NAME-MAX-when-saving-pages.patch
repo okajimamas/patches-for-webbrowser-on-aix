@@ -1,0 +1,26 @@
+From b5ce6eb3250dc7c6e5f5e1fcfd7e508053077af0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 23:27:12 -0600
+Subject: [PATCH] AIX: a value for NAME_MAX when saving pages
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/download/save_package.cc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/browser/download/save_package.cc b/browser/download/save_package.cc
+index 83a40d3..7f68757 100644
+--- a/browser/download/save_package.cc
++++ b/browser/download/save_package.cc
+@@ -70,6 +70,11 @@
+ #include "base/mac/mac_util.h"
+ #endif
+ 
++#if BUILDFLAG(IS_AIX) && !defined(NAME_MAX)
++// AIX only has pathconf(), because this depends on the file system.
++#define NAME_MAX 255
++#endif
++
+ namespace content {
+ namespace {
+ 

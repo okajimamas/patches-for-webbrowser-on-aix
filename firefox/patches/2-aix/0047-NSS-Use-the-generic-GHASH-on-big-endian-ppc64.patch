@@ -1,0 +1,29 @@
+From 3b697a7628ab491b6707675a06f964195c25ee1d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:58:17 -0600
+Subject: [PATCH] NSS: Use the generic GHASH on big-endian ppc64
+
+ghash-ppc.c is only compiled with USE_PPC_CRYPTO, which needs little endian. With
+HAVE_PLATFORM_GHASH defined, gcm.c leaves out the generic functions too, so
+there would be none. Taken from ppc64-specific-buildFailure-fix.patch of the
+CentOS Stream / RHEL Firefox package. Not yet verified by a link.
+---
+ security/nss/lib/freebl/gcm.gyp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/security/nss/lib/freebl/gcm.gyp b/security/nss/lib/freebl/gcm.gyp
+index f206187e4e..0144627f76 100644
+--- a/security/nss/lib/freebl/gcm.gyp
++++ b/security/nss/lib/freebl/gcm.gyp
+@@ -38,7 +38,7 @@
+           'HAVE_PLATFORM_GHASH'
+         ]
+       }],
+-      [ 'target_arch=="ppc64" or target_arch=="ppc64le"', {
++      [ 'target_arch=="ppc64le"', {
+         'dependencies': [
+           'ghash.gyp:ghash-aes-ppc_c_lib',
+         ],
+-- 
+2.51.2
+

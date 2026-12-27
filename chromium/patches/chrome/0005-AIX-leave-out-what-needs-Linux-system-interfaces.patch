@@ -1,0 +1,199 @@
+From 3666d0dd918986efc393ba92bd5b15630abaa95a Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 05:14:03 -0600
+Subject: [PATCH] AIX: leave out what needs Linux system interfaces
+
+Crashpad handler, sandbox page and services, wireless networks, removable devices.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                                          |  4 +++-
+ app/chrome_main_delegate.cc                       |  5 ++++-
+ browser/extensions/BUILD.gn                       |  5 ++++-
+ .../removable_storage_provider_aix.cc             | 15 +++++++++++++++
+ browser/media/router/discovery/BUILD.gn           |  4 +++-
+ .../discovery/discovery_network_list_wifi_aix.cc  | 14 ++++++++++++++
+ browser/resources/BUILD.gn                        |  4 ++--
+ browser/ui/BUILD.gn                               |  2 +-
+ common/BUILD.gn                                   |  4 +++-
+ test/BUILD.gn                                     |  2 +-
+ 10 files changed, 50 insertions(+), 9 deletions(-)
+ create mode 100644 browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc
+ create mode 100644 browser/media/router/discovery/discovery_network_list_wifi_aix.cc
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 693640228..4df1329f3 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -311,7 +311,9 @@ if (!is_android && !is_mac) {
+         "//chrome/common:buildflags",
+       ]
+ 
+-      data_deps += [ "//components/crash/core/app:chrome_crashpad_handler" ]
++      if (current_os != "aix") {
++        data_deps += [ "//components/crash/core/app:chrome_crashpad_handler" ]
++      }
+ 
+       ldflags = []
+ 
+diff --git a/app/chrome_main_delegate.cc b/app/chrome_main_delegate.cc
+index ea040fc4c..139c96c92 100644
+--- a/app/chrome_main_delegate.cc
++++ b/app/chrome_main_delegate.cc
+@@ -192,7 +192,7 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || \
+-    BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/policy/policy_path_parser.h"
+ #include "components/crash/core/app/crashpad.h"
+ #endif
+@@ -1460,6 +1460,9 @@ void ChromeMainDelegate::PreSandboxStartup() {
+     } else {
+       base::android::InitJavaExceptionReporterForChildProcess();
+     }
++#elif BUILDFLAG(IS_AIX)
++    // V8 has no WebAssembly trap handler on AIX.
++    crash_reporter::InitializeCrashpad(process_type.empty(), process_type);
+ #else
+     crash_reporter::InitializeCrashpad(process_type.empty(), process_type);
+     crash_reporter::SetFirstChanceExceptionHandler(
+diff --git a/browser/extensions/BUILD.gn b/browser/extensions/BUILD.gn
+index 42cf23848..78c873b3a 100644
+--- a/browser/extensions/BUILD.gn
++++ b/browser/extensions/BUILD.gn
+@@ -1464,9 +1464,12 @@ source_set("extensions") {
+       ]
+     }
+ 
+-    if ((is_linux || current_os == "aix")) {
++    if (is_linux) {
+       sources +=
+           [ "api/image_writer_private/removable_storage_provider_linux.cc" ]
++    } else if (current_os == "aix") {
++      sources +=
++          [ "api/image_writer_private/removable_storage_provider_aix.cc" ]
+     }
+ 
+     if ((is_linux || current_os == "aix") || is_chromeos) {
+diff --git a/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc b/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc
+new file mode 100644
+index 000000000..ab40dfee2
+--- /dev/null
++++ b/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/extensions/api/image_writer_private/removable_storage_provider.h"
++
++namespace extensions {
++
++// Removable devices aren't listed on AIX.
++scoped_refptr<StorageDeviceList>
++RemovableStorageProvider::PopulateDeviceList() {
++  return nullptr;
++}
++
++}  // namespace extensions
+diff --git a/browser/media/router/discovery/BUILD.gn b/browser/media/router/discovery/BUILD.gn
+index acb00512d..0b2a65cb9 100644
+--- a/browser/media/router/discovery/BUILD.gn
++++ b/browser/media/router/discovery/BUILD.gn
+@@ -81,8 +81,10 @@ static_library("discovery") {
+   ]
+   configs += [ "//build/config/compiler:wexit_time_destructors" ]
+ 
+-  if ((is_linux || current_os == "aix") || is_chromeos) {
++  if (is_linux || is_chromeos) {
+     sources += [ "discovery_network_list_wifi_linux.cc" ]
++  } else if (current_os == "aix") {
++    sources += [ "discovery_network_list_wifi_aix.cc" ]
+   }
+ 
+   if (is_chromeos) {
+diff --git a/browser/media/router/discovery/discovery_network_list_wifi_aix.cc b/browser/media/router/discovery/discovery_network_list_wifi_aix.cc
+new file mode 100644
+index 000000000..0db579681
+--- /dev/null
++++ b/browser/media/router/discovery/discovery_network_list_wifi_aix.cc
+@@ -0,0 +1,14 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/media/router/discovery/discovery_network_list_wifi.h"
++
++namespace media_router {
++
++// There are no wireless networks on AIX.
++bool MaybeGetWifiSSID(const std::string& if_name, std::string* ssid) {
++  return false;
++}
++
++}  // namespace media_router
+diff --git a/browser/resources/BUILD.gn b/browser/resources/BUILD.gn
+index 58d00c807..68f09fee2 100644
+--- a/browser/resources/BUILD.gn
++++ b/browser/resources/BUILD.gn
+@@ -347,7 +347,7 @@ group("dev_ui_resources") {
+     ]
+   }
+ 
+-  if (is_android || (is_linux || current_os == "aix") || is_chromeos || is_win) {
++  if (is_android || is_linux || is_chromeos || is_win) {
+     public_deps += [ "//chrome/browser/resources/sandbox_internals:resources" ]
+   }
+ 
+@@ -421,7 +421,7 @@ repack("dev_ui_paks") {
+     ]
+   }
+ 
+-  if (is_android || (is_linux || current_os == "aix") || is_chromeos || is_win) {
++  if (is_android || is_linux || is_chromeos || is_win) {
+     sources += [ "$root_gen_dir/chrome/sandbox_internals_resources.pak" ]
+   }
+ 
+diff --git a/browser/ui/BUILD.gn b/browser/ui/BUILD.gn
+index 78bacbbec..f0eef5289 100644
+--- a/browser/ui/BUILD.gn
++++ b/browser/ui/BUILD.gn
+@@ -777,7 +777,7 @@ static_library("ui") {
+     deps += [ "//chrome/browser/vr:vr_base" ]
+   }
+ 
+-  if (is_win || is_android || (is_linux || current_os == "aix") || is_chromeos) {
++  if (is_win || is_android || is_linux || is_chromeos) {
+     sources += [
+       "webui/sandbox/sandbox_internals_ui.cc",
+       "webui/sandbox/sandbox_internals_ui.h",
+diff --git a/common/BUILD.gn b/common/BUILD.gn
+index 8ac3dc152..b8a3dfe61 100644
+--- a/common/BUILD.gn
++++ b/common/BUILD.gn
+@@ -413,7 +413,9 @@ static_library("common_lib") {
+       "auto_start_linux.cc",
+       "auto_start_linux.h",
+     ]
+-    deps += [ "//sandbox/linux:sandbox_services" ]
++    if (current_os != "aix") {
++      deps += [ "//sandbox/linux:sandbox_services" ]
++    }
+   }
+ 
+   if (enable_cdm_host_verification) {
+diff --git a/test/BUILD.gn b/test/BUILD.gn
+index d50dd4f7b..c3ef28864 100644
+--- a/test/BUILD.gn
++++ b/test/BUILD.gn
+@@ -760,7 +760,7 @@ static_library("test_support") {
+     public_deps += [ "//printing:test_support" ]
+   }
+ 
+-  if ((is_linux || current_os == "aix")) {
++  if (is_linux) {
+     data_deps += [ "//components/crash/core/app:chrome_crashpad_handler" ]
+   }
+ 

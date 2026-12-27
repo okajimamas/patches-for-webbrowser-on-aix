@@ -1,0 +1,140 @@
+From 438aa948d91a097e078e72a49d9baef257d642b0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 19:10:31 -0600
+Subject: [PATCH] AIX: OpenGL ES back end over surfaceless EGL
+
+For WebGL with Mesa's software renderer, which is loaded from the folder mesa beside the program. It is used only for an explicit request of the surfaceless platform.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gni/angle.gni                               |  6 +++---
+ src/libANGLE/Display.cpp                    | 11 ++++++-----
+ src/libANGLE/renderer/gl/BUILD.gn           |  2 +-
+ src/libANGLE/renderer/gl/egl/DisplayEGL.cpp |  6 ++++++
+ src/libANGLE/renderer/gl/gl_backend.gni     |  2 +-
+ 5 files changed, 17 insertions(+), 10 deletions(-)
+
+diff --git a/gni/angle.gni b/gni/angle.gni
+index da18a12..d32d7a8 100644
+--- a/gni/angle.gni
++++ b/gni/angle.gni
+@@ -202,8 +202,7 @@ declare_args() {
+   angle_enable_gl =
+       (ozone_platform_drm || ozone_platform_wayland || !is_linux ||
+        ((angle_use_x11 && !is_chromeos) || angle_use_wayland || is_castos)) &&
+-      !is_fuchsia && !angle_is_winuwp && !is_win_arm64 && !is_ios &&
+-      current_os != "aix"
++      !is_fuchsia && !angle_is_winuwp && !is_win_arm64 && !is_ios
+ 
+   angle_enable_vulkan =
+       angle_has_build &&
+@@ -218,7 +217,8 @@ declare_args() {
+ 
+   # Disable null backend to save space for official build.
+   angle_enable_null = !is_official_build
+-  angle_enable_gl_desktop_backend = !is_android && !is_ios
++  angle_enable_gl_desktop_backend =
++      !is_android && !is_ios && current_os != "aix"
+ 
+   angle_enable_metal = is_apple
+ 
+diff --git a/src/libANGLE/Display.cpp b/src/libANGLE/Display.cpp
+index 72fb02c..ff438f2 100644
+--- a/src/libANGLE/Display.cpp
++++ b/src/libANGLE/Display.cpp
+@@ -64,7 +64,7 @@
+ #        include "libANGLE/renderer/gl/wgl/DisplayWGL.h"
+ #    elif ANGLE_ENABLE_CGL
+ #        include "libANGLE/renderer/gl/cgl/DisplayCGL.h"
+-#    elif defined(ANGLE_PLATFORM_LINUX)
++#    elif defined(ANGLE_PLATFORM_LINUX) || defined(_AIX)
+ #        include "libANGLE/renderer/gl/egl/DisplayEGL.h"
+ #        if defined(ANGLE_USE_X11)
+ #            include "libANGLE/renderer/gl/glx/DisplayGLX_api.h"
+@@ -341,7 +341,7 @@ EGLAttrib GetDisplayTypeFromEnvironment()
+ #elif defined(ANGLE_ENABLE_VULKAN) && defined(ANGLE_PLATFORM_ANDROID)
+     return EGL_PLATFORM_ANGLE_TYPE_VULKAN_ANGLE;
+ #elif defined(ANGLE_ENABLE_OPENGL)
+-#    if defined(ANGLE_PLATFORM_ANDROID) || defined(ANGLE_USE_GBM)
++#    if defined(ANGLE_PLATFORM_ANDROID) || defined(ANGLE_USE_GBM) || defined(_AIX)
+     return EGL_PLATFORM_ANGLE_TYPE_OPENGLES_ANGLE;
+ #    else
+     return EGL_PLATFORM_ANGLE_TYPE_OPENGL_ANGLE;
+@@ -427,7 +427,7 @@ rx::DisplayImpl *CreateDisplayFromAttribs(EGLAttrib displayType,
+             impl = new rx::DisplayCGL(state);
+             break;
+ 
+-#    elif defined(ANGLE_PLATFORM_LINUX)
++#    elif defined(ANGLE_PLATFORM_LINUX) || defined(_AIX)
+ #        if defined(ANGLE_USE_GBM) || defined(ANGLE_USE_WAYLAND)
+             if (platformType == 0)
+             {
+@@ -478,7 +478,7 @@ rx::DisplayImpl *CreateDisplayFromAttribs(EGLAttrib displayType,
+ #if defined(ANGLE_ENABLE_OPENGL)
+ #    if defined(ANGLE_PLATFORM_WINDOWS)
+             impl = new rx::DisplayWGL(state);
+-#    elif defined(ANGLE_PLATFORM_LINUX)
++#    elif defined(ANGLE_PLATFORM_LINUX) || defined(_AIX)
+ #        if defined(ANGLE_USE_GBM) || defined(ANGLE_USE_WAYLAND)
+             if (platformType == 0)
+             {
+@@ -2185,7 +2185,8 @@ static ClientExtensions GenerateClientExtensions()
+     extensions.platformWaylandEXT = true;
+ #endif
+ 
+-#if defined(ANGLE_PLATFORM_LINUX) && (defined(ANGLE_ENABLE_OPENGL) || defined(ANGLE_ENABLE_VULKAN))
++#if (defined(ANGLE_PLATFORM_LINUX) || defined(_AIX)) && \
++    (defined(ANGLE_ENABLE_OPENGL) || defined(ANGLE_ENABLE_VULKAN))
+     extensions.platformSurfacelessMESA = true;
+ #endif
+ 
+diff --git a/src/libANGLE/renderer/gl/BUILD.gn b/src/libANGLE/renderer/gl/BUILD.gn
+index 6be9490..0ac9be8 100644
+--- a/src/libANGLE/renderer/gl/BUILD.gn
++++ b/src/libANGLE/renderer/gl/BUILD.gn
+@@ -61,7 +61,7 @@ angle_source_set("angle_gl_backend") {
+       "Xext",
+     ]
+   }
+-  if (is_android || is_linux || is_chromeos) {
++  if (is_android || is_linux || is_chromeos || current_os == "aix") {
+     deps += [ "$angle_root/src/common/linux:angle_dma_buf" ]
+   }
+   if (is_apple) {
+diff --git a/src/libANGLE/renderer/gl/egl/DisplayEGL.cpp b/src/libANGLE/renderer/gl/egl/DisplayEGL.cpp
+index 646f6ca..2a7694c 100644
+--- a/src/libANGLE/renderer/gl/egl/DisplayEGL.cpp
++++ b/src/libANGLE/renderer/gl/egl/DisplayEGL.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include "libANGLE/renderer/gl/egl/DisplayEGL.h"
+ 
++#include "anglebase/no_destructor.h"
+ #include "common/debug.h"
+ #include "common/system_utils.h"
+ #include "libANGLE/Context.h"
+@@ -113,6 +114,11 @@ const char *DisplayEGL::getEGLPath() const
+ #    else
+     return "/system/lib/libEGL.so";
+ #    endif
++#elif defined(_AIX)
++    // Mesa is delivered with the program. Don't search for a library of the system.
++    static const angle::base::NoDestructor<std::string> path(
++        angle::ConcatenatePath(angle::GetExecutableDirectory(), "mesa/libEGL.so.1"));
++    return path->c_str();
+ #else
+     return "libEGL.so.1";
+ #endif
+diff --git a/src/libANGLE/renderer/gl/gl_backend.gni b/src/libANGLE/renderer/gl/gl_backend.gni
+index c4801b5..6a2dd60 100644
+--- a/src/libANGLE/renderer/gl/gl_backend.gni
++++ b/src/libANGLE/renderer/gl/gl_backend.gni
+@@ -114,7 +114,7 @@ if (angle_use_x11) {
+   ]
+ }
+ 
+-if (is_android || is_linux || is_chromeos) {
++if (is_android || is_linux || is_chromeos || current_os == "aix") {
+   gl_backend_sources += [
+     "egl/ContextEGL.cpp",
+     "egl/ContextEGL.h",

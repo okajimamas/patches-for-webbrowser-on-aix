@@ -1,0 +1,89 @@
+From a666ce6aa9f4d0593f51d9f6bb28120ae98578ad Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:47 -0600
+Subject: [PATCH] [maglev] Add a test for value widths, byte order and rounding
+
+Fails on ppc64 big endian without the preceding fixes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ test/mjsunit/maglev/ppc64-widths.js | 70 +++++++++++++++++++++++++++++
+ 1 file changed, 70 insertions(+)
+ create mode 100644 test/mjsunit/maglev/ppc64-widths.js
+
+diff --git a/test/mjsunit/maglev/ppc64-widths.js b/test/mjsunit/maglev/ppc64-widths.js
+new file mode 100644
+index 0000000..cd37942
+--- /dev/null
++++ b/test/mjsunit/maglev/ppc64-widths.js
+@@ -0,0 +1,70 @@
++// Copyright 2026 the V8 project authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// Flags: --allow-natives-syntax --maglev --expose-externalize-string
++
++// Operations whose generated code depends on the width, the byte order or the
++// rounding of a value in memory or in a register.
++
++function test(f, ...args) {
++  %PrepareFunctionForOptimization(f);
++  const expected = f(...args);
++  f(...args);
++  %OptimizeMaglevOnNextCall(f);
++  assertEquals(expected, f(...args));
++  return expected;
++}
++
++// Comparisons with null test a bit of the map as soon as an undetectable
++// object exists.
++const undetectable = %GetUndetectable();
++assertTrue(undetectable == null);
++for (const value of [undefined, null, undetectable]) {
++  assertTrue(test(x => x == null, value));
++  assertFalse(test(x => x != null, value));
++  assertEquals(1, test(x => { if (x == null) return 1; return 2; }, value));
++  assertEquals(2, test(x => { if (x != null) return 1; return 2; }, value));
++}
++for (const value of [{}, 'a', 1.5, 0, false]) {
++  assertFalse(test(x => x == null, value));
++  assertEquals(2, test(x => { if (x == null) return 1; return 2; }, value));
++}
++
++// A value that isn't representable as a float32 is rounded, not truncated.
++const float32 = new Float32Array(1);
++assertEquals(Math.fround(3.4),
++             test(x => { float32[0] = x; return float32[0]; }, 3.4));
++
++// Clamping.
++const clamped = new Uint8ClampedArray(1);
++for (const [value, expected] of
++     [[-1.5, 0], [-0.5, 0], [NaN, 0], [0.5, 0], [1.5, 2], [254.5, 254],
++      [255.5, 255], [1e12, 255], [-1e12, 0]]) {
++  assertEquals(
++      expected, test(x => { clamped[0] = x; return clamped[0]; }, value));
++}
++
++// A negative offset is out of bounds.
++const view = new DataView(new ArrayBuffer(24));
++(function() {
++  function read(offset) {
++    try { return view.getInt8(offset); } catch (e) { return e; }
++  }
++  %PrepareFunctionForOptimization(read);
++  read(0);
++  read(1);
++  %OptimizeMaglevOnNextCall(read);
++  read(0);
++  assertInstanceof(read(-1), RangeError);
++})();
++
++// A double that is live across a modulus.
++assertEquals(35.797 % 5.56 + 4.21,
++             test((x, y) => { const f = y % 5.56; return f + x; }, 4.21, 35.797));
++test((x, y) => (y % 5.56) ** x, 4.21, 35.797);
++
++// The encoding of a new cons string.
++assertTrue(isOneByteString(test(s => 'abcdefghijklm' + s, '0')));
++assertTrue(isOneByteString(test(s => s + s, 'abcdefghijklm')));
++assertFalse(isOneByteString(test(s => 'abcdefghijklm' + s, '\u3042')));

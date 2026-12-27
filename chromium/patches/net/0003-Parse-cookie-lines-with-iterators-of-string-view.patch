@@ -1,0 +1,43 @@
+From 81d93b2f421301a43507c03022ebe08879d32ddd Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:03:32 -0600
+Subject: [PATCH] Parse cookie lines with iterators of string_view
+
+string and string_view have different iterators in this libc++.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ cookies/cookie_util.cc | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/cookies/cookie_util.cc b/cookies/cookie_util.cc
+index 89835dd..dd77c9f 100644
+--- a/cookies/cookie_util.cc
++++ b/cookies/cookie_util.cc
+@@ -840,7 +840,7 @@ bool IsCookiePartitionedValid(
+ 
+ void ParseRequestCookieLine(std::string_view header_value,
+                             ParsedRequestCookies* parsed_cookies) {
+-  std::string::const_iterator i = header_value.begin();
++  std::string_view::const_iterator i = header_value.begin();
+   while (i != header_value.end()) {
+     // Here we are at the beginning of a cookie.
+ 
+@@ -849,7 +849,7 @@ void ParseRequestCookieLine(std::string_view header_value,
+     if (i == header_value.end()) return;
+ 
+     // Find cookie name.
+-    std::string::const_iterator cookie_name_beginning = i;
++    std::string_view::const_iterator cookie_name_beginning = i;
+     while (i != header_value.end() && *i != '=') ++i;
+     auto cookie_name = std::string_view(cookie_name_beginning, i);
+ 
+@@ -858,7 +858,7 @@ void ParseRequestCookieLine(std::string_view header_value,
+     // Cookies may have no value, in this case '=' may or may not be there.
+     if (i != header_value.end() && i + 1 != header_value.end()) {
+       ++i;  // Skip '='.
+-      std::string::const_iterator cookie_value_beginning = i;
++      std::string_view::const_iterator cookie_value_beginning = i;
+       if (*i == '"') {
+         ++i;  // Skip '"'.
+         while (i != header_value.end() && *i != '"') ++i;

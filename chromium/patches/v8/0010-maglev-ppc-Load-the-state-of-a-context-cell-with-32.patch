@@ -1,0 +1,26 @@
+From 912e86118d278e526e9f3c6b9f9329e1a4fc3eb5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:45 -0600
+Subject: [PATCH] [maglev][ppc] Load the state of a context cell with 32 bits
+
+The state is an int32 followed by padding; a 64-bit load has it in the upper
+half on big endian.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/ppc/maglev-assembler-ppc-inl.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/maglev/ppc/maglev-assembler-ppc-inl.h b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 6db1181..7accc5b 100644
+--- a/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -1436,7 +1436,7 @@ inline void MaglevAssembler::LoadHeapNumberValue(DoubleRegister result,
+ 
+ inline void MaglevAssembler::LoadContextCellState(Register state,
+                                                   Register cell) {
+-  LoadU64(state, FieldMemOperand(cell, offsetof(ContextCell, state_)), r0);
++  LoadU32(state, FieldMemOperand(cell, offsetof(ContextCell, state_)), r0);
+ }
+ 
+ inline void MaglevAssembler::LoadContextCellInt32Value(Register value,

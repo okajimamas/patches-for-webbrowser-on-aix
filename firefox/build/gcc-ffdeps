@@ -1,0 +1,5 @@
+#!/usr/bin/ksh
+# gcc for the libraries in $DEPS. On AIX meson adds its own -blibpath after LDFLAGS, and the
+# last one wins, so put ours at the end of every link.
+for a in "$@"; do case "$a" in -c|-E|-S|-M|-MM|--version|-v|-dumpversion|-dumpmachine|-print-*|--print-*|-dM) exec /opt/freeware/bin/gcc -maix64 "$@";; esac; done
+exec /opt/freeware/bin/gcc -maix64 "$@" -Wl,-blibpath:$DEPS/lib:/opt/freeware/lib/pthread/ppc64:/opt/freeware/lib64:/opt/freeware/lib:/usr/lib:/lib

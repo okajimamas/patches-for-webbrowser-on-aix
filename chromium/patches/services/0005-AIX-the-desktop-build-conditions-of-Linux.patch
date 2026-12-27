@@ -1,0 +1,54 @@
+From 2345bdeebc1375803facea9ff49cd5f06b6ef6b6 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:16:21 -0600
+Subject: [PATCH] AIX: the desktop build conditions of Linux
+
+Made with aixify.py: is_linux becomes (is_linux || current_os == "aix"). GN accepts the chrome target now; it isn't compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ screen_ai/BUILD.gn                | 4 ++--
+ screen_ai/buildflags/features.gni | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/screen_ai/BUILD.gn b/screen_ai/BUILD.gn
+index 5235382..642d559 100644
+--- a/screen_ai/BUILD.gn
++++ b/screen_ai/BUILD.gn
+@@ -43,7 +43,7 @@ source_set("screen_ai") {
+     "//ui/accessibility",
+   ]
+ 
+-  if (is_linux) {
++  if ((is_linux || current_os == "aix")) {
+     deps += [
+       "//base/allocator/partition_allocator:buildflags",
+       "//base/allocator/partition_allocator/src/partition_alloc:allocator_shim",
+@@ -76,7 +76,7 @@ if (is_chromeos) {
+   }
+ }
+ 
+-if (is_linux || is_chromeos) {
++if ((is_linux || current_os == "aix") || is_chromeos) {
+   source_set("screen_ai_sandbox_hook") {
+     sources = [
+       "sandbox/screen_ai_sandbox_hook_linux.cc",
+diff --git a/screen_ai/buildflags/features.gni b/screen_ai/buildflags/features.gni
+index d60a958..df366d6 100644
+--- a/screen_ai/buildflags/features.gni
++++ b/screen_ai/buildflags/features.gni
+@@ -6,12 +6,12 @@ import("//build/config/sanitizers/sanitizers.gni")
+ 
+ declare_args() {
+   # Screen AI service is only supported on desktop platforms.
+-  enable_screen_ai_service = is_linux || is_mac || is_chromeos || is_win
++  enable_screen_ai_service = (is_linux || current_os == "aix") || is_mac || is_chromeos || is_win
+ 
+   # Screen AI library is not available for browser tests on ChromeOS. Tast tests
+   # cover library's OCR functionality on ChromeOS.
+   enable_screen_ai_browsertests =
+-      is_linux || (is_mac && (target_cpu == "arm64" || target_cpu == "x64")) ||
++      (is_linux || current_os == "aix") || (is_mac && (target_cpu == "arm64" || target_cpu == "x64")) ||
+       (is_win && (target_cpu == "x64" || target_cpu == "x86"))
+ 
+   # Screen AI library is not available for MSAN and UBSAN.

@@ -1,0 +1,25 @@
+From ca0d83018f45f368a2cf40aa85d54f94d36e271e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 09:59:34 -0600
+Subject: [PATCH] AIX: no LLVM reactor
+
+Only so that the build files can be loaded; SwiftShader is not built.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/Reactor/BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/Reactor/BUILD.gn b/src/Reactor/BUILD.gn
+index 67dfeb0..eebaa04 100644
+--- a/src/Reactor/BUILD.gn
++++ b/src/Reactor/BUILD.gn
+@@ -348,7 +348,7 @@ swiftshader_source_set("swiftshader_reactor") {
+     deps = [
+       ":swiftshader_subzero_reactor",
+     ]
+-  } else {
++  } else if (current_os != "aix") {
+     deps = [
+       ":swiftshader_llvm_reactor",
+     ]

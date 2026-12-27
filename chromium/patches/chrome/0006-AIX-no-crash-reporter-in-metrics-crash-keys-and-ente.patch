@@ -1,0 +1,188 @@
+From ac3c51d9043e81f1e78dcc323f5084d114316517 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:25 -0600
+Subject: [PATCH] AIX: no crash reporter in metrics, crash keys and enterprise
+ reports
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/BUILD.gn                                     |  4 +++-
+ .../reporting/browser_crash_event_router.cc          |  4 ++--
+ .../connectors/reporting/crash_reporting_context.cc  |  2 +-
+ .../connectors/reporting/crash_reporting_context.h   |  6 +++---
+ .../metrics/chrome_metrics_service_crash_reporter.cc | 12 ++++++++++++
+ .../metrics/chrome_metrics_service_crash_reporter.h  |  6 ++++++
+ common/crash_keys.cc                                 | 10 ++++++++++
+ 7 files changed, 37 insertions(+), 7 deletions(-)
+
+diff --git a/browser/BUILD.gn b/browser/BUILD.gn
+index 79d39086a..8e1da5a78 100644
+--- a/browser/BUILD.gn
++++ b/browser/BUILD.gn
+@@ -4460,7 +4460,6 @@ static_library("browser") {
+       "//services/screen_ai",
+       "//services/screen_ai/public/cpp:utilities",
+       "//services/screen_ai/public/mojom",
+-      "//third_party/crashpad/crashpad/client:common",
+       "//third_party/zxcvbn-cpp",
+       "//ui/views",
+       "//ui/web_dialogs",
+@@ -4471,6 +4470,9 @@ static_library("browser") {
+       "//ui/webui/resources/cr_components/history_clusters:mojo_bindings",
+       "//ui/webui/resources/cr_components/history_embeddings:mojo_bindings",
+     ]
++    if (current_os != "aix") {
++      deps += [ "//third_party/crashpad/crashpad/client:common" ]
++    }
+ 
+     if (is_win || is_chromeos) {
+       deps += [ "//chrome/browser/ui/webui/signin:inline_login_impl" ]
+diff --git a/browser/enterprise/connectors/reporting/browser_crash_event_router.cc b/browser/enterprise/connectors/reporting/browser_crash_event_router.cc
+index 0fd06d29c..b6bc9d68d 100644
+--- a/browser/enterprise/connectors/reporting/browser_crash_event_router.cc
++++ b/browser/enterprise/connectors/reporting/browser_crash_event_router.cc
+@@ -13,7 +13,7 @@ namespace enterprise_connectors {
+ 
+ BrowserCrashEventRouter::BrowserCrashEventRouter(
+     content::BrowserContext* context) {
+-#if !BUILDFLAG(IS_CHROMEOS)
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_AIX)
+   CrashReportingContext* crash_reporting_context =
+       CrashReportingContext::GetInstance();
+   Profile* profile = Profile::FromBrowserContext(context);
+@@ -23,7 +23,7 @@ BrowserCrashEventRouter::BrowserCrashEventRouter(
+ }
+ 
+ BrowserCrashEventRouter::~BrowserCrashEventRouter() {
+-#if !BUILDFLAG(IS_CHROMEOS)
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_AIX)
+   CrashReportingContext* crash_reporting_context =
+       CrashReportingContext::GetInstance();
+   crash_reporting_context->RemoveProfile(this);
+diff --git a/browser/enterprise/connectors/reporting/crash_reporting_context.cc b/browser/enterprise/connectors/reporting/crash_reporting_context.cc
+index a1eff6cd8..e4d710e48 100644
+--- a/browser/enterprise/connectors/reporting/crash_reporting_context.cc
++++ b/browser/enterprise/connectors/reporting/crash_reporting_context.cc
+@@ -29,7 +29,7 @@
+ 
+ namespace enterprise_connectors {
+ 
+-#if !BUILDFLAG(IS_CHROMEOS)
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_AIX)
+ 
+ namespace {
+ 
+diff --git a/browser/enterprise/connectors/reporting/crash_reporting_context.h b/browser/enterprise/connectors/reporting/crash_reporting_context.h
+index f2a32439c..d6f8b35ea 100644
+--- a/browser/enterprise/connectors/reporting/crash_reporting_context.h
++++ b/browser/enterprise/connectors/reporting/crash_reporting_context.h
+@@ -11,7 +11,7 @@
+ #include "chrome/browser/enterprise/connectors/reporting/browser_crash_event_router.h"
+ #include "components/enterprise/browser/controller/chrome_browser_cloud_management_controller.h"
+ 
+-#if !BUILDFLAG(IS_CHROMEOS)
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_AIX)
+ #include "third_party/crashpad/crashpad/client/crash_report_database.h"
+ #endif
+ 
+@@ -30,7 +30,7 @@ class CrashReportingContext
+   CrashReportingContext operator=(CrashReportingContext&&) = delete;
+   ~CrashReportingContext() override;
+ 
+-#if !BUILDFLAG(IS_CHROMEOS)
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_AIX)
+   static CrashReportingContext* GetInstance();
+ 
+   void AddProfile(BrowserCrashEventRouter* router, Profile* profile);
+@@ -54,7 +54,7 @@ class CrashReportingContext
+ #endif
+ };
+ 
+-#if !BUILDFLAG(IS_CHROMEOS)
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_AIX)
+ 
+ // Utility function to parse reports from a crash database that were
+ // created past a given timestamp. Included in header for testing.
+diff --git a/browser/metrics/chrome_metrics_service_crash_reporter.cc b/browser/metrics/chrome_metrics_service_crash_reporter.cc
+index 1e5e040d8..18f6ffbc5 100644
+--- a/browser/metrics/chrome_metrics_service_crash_reporter.cc
++++ b/browser/metrics/chrome_metrics_service_crash_reporter.cc
+@@ -7,6 +7,16 @@
+ #include <string>
+ 
+ #include "base/lazy_instance.h"
++#if BUILDFLAG(IS_AIX)
++
++// There is no crash reporter on AIX.
++void ChromeMetricsServiceCrashReporter::OnEnvironmentUpdate(
++    std::string& environment) {
++  environment_.swap(environment);
++}
++
++#else
++
+ #include "third_party/crashpad/crashpad/client/crashpad_info.h"  // nogncheck
+ 
+ namespace {
+@@ -32,3 +42,5 @@ void ChromeMetricsServiceCrashReporter::OnEnvironmentUpdate(
+                     : crash->AddUserDataMinidumpStream(kSystemProfileStreamType,
+                                                        data, size);
+ }
++
++#endif  // BUILDFLAG(IS_AIX)
+diff --git a/browser/metrics/chrome_metrics_service_crash_reporter.h b/browser/metrics/chrome_metrics_service_crash_reporter.h
+index d56b555e5..92a6da2c4 100644
+--- a/browser/metrics/chrome_metrics_service_crash_reporter.h
++++ b/browser/metrics/chrome_metrics_service_crash_reporter.h
+@@ -8,7 +8,11 @@
+ #include <string>
+ 
+ #include "base/memory/raw_ptr.h"
++#include "build/build_config.h"
++
++#if !BUILDFLAG(IS_AIX)
+ #include "third_party/crashpad/crashpad/client/crashpad_info.h"  // nogncheck
++#endif
+ 
+ // Stores a given system profile and registers it with the crash reporter. Must
+ // be kept alive indefinitely so that the registered data remains available to
+@@ -29,9 +33,11 @@ class ChromeMetricsServiceCrashReporter {
+   // not assume it.
+   std::string environment_;
+ 
++#if !BUILDFLAG(IS_AIX)
+   // A handle to the SystemProfileProto registered with the crash reporter, for
+   // use when the registered system profile needs to be updated.
+   raw_ptr<crashpad::UserDataMinidumpStreamHandle> update_handle_ = nullptr;
++#endif
+ };
+ 
+ #endif  // CHROME_BROWSER_METRICS_CHROME_METRICS_SERVICE_CRASH_REPORTER_H_
+diff --git a/common/crash_keys.cc b/common/crash_keys.cc
+index e0681b448..1035a59b2 100644
+--- a/common/crash_keys.cc
++++ b/common/crash_keys.cc
+@@ -51,13 +51,23 @@ class CrashKeyWithName {
+   ~CrashKeyWithName() = delete;
+ 
+   std::string_view Name() const { return name_; }
++#if BUILDFLAG(IS_AIX)
++  // The stub of the crash keys keeps no value.
++  std::string_view Value() const { return value_; }
++  void Clear() { value_.clear(); }
++  void Set(std::string_view value) { value_ = value; }
++#else
+   std::string_view Value() const { return crash_key_.value(); }
+   void Clear() { crash_key_.Clear(); }
+   void Set(std::string_view value) { crash_key_.Set(value); }
++#endif
+ 
+  private:
+   std::string name_;
+   crash_reporter::CrashKeyString<64> crash_key_;
++#if BUILDFLAG(IS_AIX)
++  std::string value_;
++#endif
+ };
+ 
+ void SplitAndPopulateCrashKeys(std::deque<CrashKeyWithName>& crash_keys,

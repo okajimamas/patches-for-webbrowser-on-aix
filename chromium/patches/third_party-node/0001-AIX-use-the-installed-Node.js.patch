@@ -1,0 +1,44 @@
+From d73d66b946a871011c71e534fa4209eadfc78a69 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 10:32:45 -0600
+Subject: [PATCH] AIX: use the installed Node.js
+
+The build names 24.12.0; any version 24 is accepted. It was tried with 24.24.0.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ check_version.js | 7 +++++++
+ node.py          | 2 ++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/check_version.js b/check_version.js
+index 0a037ab..85c0db1 100644
+--- a/check_version.js
++++ b/check_version.js
+@@ -34,6 +34,13 @@ async function main() {
+       `problem persists try running 'gclient sync -f' instead, or deleting ` +
+       `third_party/node/{linux,win,mac} folders and trying again.`;
+ 
++  if (process.platform === 'aix') {
++    // The installed Node.js is used. The same major version is enough.
++    const major = version => version.split('.')[0];
++    assert.equal(major(expectedVersion), major(process.version), errorMessage);
++    return;
++  }
++
+   assert.equal(expectedVersion, process.version, errorMessage);
+ }
+ main();
+diff --git a/node.py b/node.py
+index 7e0d627..f89d819 100755
+--- a/node.py
++++ b/node.py
+@@ -21,6 +21,8 @@ def GetBinaryPath():
+     'Darwin': (darwin_path, darwin_name, 'bin', 'node'),
+     'Linux': ('linux', 'node-linux-x64', 'bin', 'node'),
+     'Windows': ('win', 'node.exe'),
++    # There is no copy of Node.js for AIX in the tree: use the installed one.
++    'AIX': (os.environ.get('NODE', '/opt/node/bin/node'),),
+   }[platform.system()])
+ 
+ 

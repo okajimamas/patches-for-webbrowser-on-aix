@@ -1,0 +1,29 @@
+From 045b91062a20b4c9f1119cfde85eab976bbd6bbd Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:10 -0600
+Subject: [PATCH] AIX: define the few evdev codes that are used
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ events/keycodes/dom/keycode_converter.cc | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/events/keycodes/dom/keycode_converter.cc b/events/keycodes/dom/keycode_converter.cc
+index 13910d5..e287683 100644
+--- a/events/keycodes/dom/keycode_converter.cc
++++ b/events/keycodes/dom/keycode_converter.cc
+@@ -14,7 +14,13 @@
+ #include "ui/events/keycodes/dom/dom_code.h"
+ #include "ui/events/keycodes/dom/dom_key.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
++#if BUILDFLAG(IS_AIX)
++// The few evdev codes that are needed here, as in <linux/input-event-codes.h>.
++#define KEY_RESERVED 0
++#define KEY_PLAYCD 200
++#define KEY_PLAY 207
++#define KEY_MAX 0x2ff
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include <linux/input.h>
+ #endif
+ 

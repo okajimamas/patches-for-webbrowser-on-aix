@@ -1,0 +1,41 @@
+From 42f26d6ae79b9238b94e6ce7b8bb9585e19e7c9b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:15:56 -0600
+Subject: [PATCH] AIX: bundle with the wasm build of rollup
+
+There is no native one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ scripts/build/build_inspector_overlay.py | 2 ++
+ scripts/devtools_paths.py                | 4 ++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/scripts/build/build_inspector_overlay.py b/scripts/build/build_inspector_overlay.py
+index 19a535a5..d82dd38d 100644
+--- a/scripts/build/build_inspector_overlay.py
++++ b/scripts/build/build_inspector_overlay.py
+@@ -57,6 +57,8 @@ def rollup(input_path, output_path, filename, max_size, rollup_plugin):
+          devtools_paths.rollup_path()] +
+         ['--format', 'iife', '-n', 'InspectorOverlay'] + ['--input', target] +
+         ['--plugin', rollup_plugin, '--plugin', 'terser'],
++        # For plugins, if rollup isn't in the same node_modules.
++        env={**os.environ, 'NODE_PATH': devtools_paths.node_modules_path()},
+         stdout=subprocess.PIPE,
+         stderr=subprocess.PIPE,
+         universal_newlines=True,
+diff --git a/scripts/devtools_paths.py b/scripts/devtools_paths.py
+index 45fd8e16..a72e31f1 100644
+--- a/scripts/devtools_paths.py
++++ b/scripts/devtools_paths.py
+@@ -63,6 +63,10 @@ def license_checker_path():
+ 
+ 
+ def rollup_path():
++    if sys.platform.startswith('aix'):
++        # There is no native rollup for AIX; Chromium has the wasm one.
++        return path.join(third_party_path(), 'node', 'node_modules', '@rollup',
++                         'wasm-node', 'dist', 'bin', 'rollup')
+     return path.join(
+         node_modules_path(),
+         'rollup',

@@ -1,0 +1,47 @@
+From 2898bacd03099705a7aeb59f19dc820674285996 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:43:41 -0600
+Subject: [PATCH] raw_ptr: allow the counting implementation without
+ PartitionAlloc
+
+So that the raw_ptr tests also run in such builds. This also gives the no-compile test the message that it expects.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/partition_alloc/pointers/raw_ptr.h                   | 4 +++-
+ .../src/partition_alloc/pointers/raw_ptr_nocompile.nc        | 5 -----
+ 2 files changed, 3 insertions(+), 6 deletions(-)
+
+diff --git a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h
+index 02c832a..1e862f2 100644
+--- a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h
++++ b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr.h
+@@ -316,7 +316,9 @@ class PA_TRIVIAL_ABI PA_GSL_POINTER raw_ptr {
+ 
+ #if !PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   // See comment at top about `PA_RAW_PTR_CHECK()`.
+-  static_assert(std::is_same_v<Impl, internal::RawPtrNoOpImpl>);
++  // The counting implementation for tests is based on it.
++  static_assert(std::is_same_v<Impl, internal::RawPtrNoOpImpl> ||
++                std::is_same_v<Impl, test::RawPtrCountingImplForTest>);
+ #endif  // !PA_BUILDFLAG(USE_PARTITION_ALLOC)
+ 
+   static_assert(partition_alloc::internal::AreValidFlags(Traits),
+diff --git a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc
+index a518b49..e6a7ec8 100644
+--- a/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc
++++ b/allocator/partition_allocator/src/partition_alloc/pointers/raw_ptr_nocompile.nc
+@@ -27,13 +27,8 @@ enum TypeB {};
+ 
+ void UnknownTraits() {
+   constexpr auto InvalidRawPtrTrait = static_cast<base::RawPtrTraits>(-1);
+-#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   raw_ptr<TypeA, InvalidRawPtrTrait> ptr_a;                                // expected-error@*:* {{Unknown raw_ptr trait(s)}}
+   raw_ptr<TypeB, DisableDanglingPtrDetection | InvalidRawPtrTrait> ptr_b;  // expected-error@*:* {{Unknown raw_ptr trait(s)}}
+-#else
+-  raw_ptr<TypeA, InvalidRawPtrTrait> ptr_a;                                // expected-error@*:* {{static assertion failed due to requirement}}
+-  raw_ptr<TypeB, DisableDanglingPtrDetection | InvalidRawPtrTrait> ptr_b;  // expected-error@*:* {{static assertion failed due to requirement}}
+-#endif
+ }
+ 
+ void DifferentTypeAssignment() {

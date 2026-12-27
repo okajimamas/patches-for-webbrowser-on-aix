@@ -1,0 +1,74 @@
+From 6a43f199a9f0d40e7eacb2da8abf1682e3ddd4a7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] AIX: clocks and a timegm() without TZ
+
+The old stand-in changed TZ for the whole process, which isn't safe with threads.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ time/time_exploded_posix.cc | 33 +++++++++++++--------------------
+ time/time_now_posix.cc      |  5 +++++
+ 2 files changed, 18 insertions(+), 20 deletions(-)
+
+diff --git a/time/time_exploded_posix.cc b/time/time_exploded_posix.cc
+index 073b27e..b721ead 100644
+--- a/time/time_exploded_posix.cc
++++ b/time/time_exploded_posix.cc
+@@ -56,26 +56,19 @@ void SysTimeToTimeStruct(SysTime t, struct tm* timestruct, bool is_local) {
+ 
+ #elif BUILDFLAG(IS_AIX)
+ 
+-// The function timegm is not available on AIX.
+-time_t aix_timegm(struct tm* tm) {
+-  time_t ret;
+-  char* tz;
+-
+-  tz = getenv("TZ");
+-  if (tz) {
+-    tz = strdup(tz);
+-  }
+-  setenv("TZ", "GMT0", 1);
+-  tzset();
+-  ret = mktime(tm);
+-  if (tz) {
+-    setenv("TZ", tz, 1);
+-    free(tz);
+-  } else {
+-    unsetenv("TZ");
+-  }
+-  tzset();
+-  return ret;
++// The function timegm is not available on AIX. This counts the days since
++// 1970-01-01, with years that start in March so that the leap day is the last
++// one.
++time_t aix_timegm(const struct tm* tm) {
++  const int64_t months = tm->tm_year * int64_t{12} + tm->tm_mon - 2;
++  const int64_t year = 1900 + (months >= 0 ? months : months - 11) / 12;
++  const int64_t month = months - (year - 1900) * 12;
++  const int64_t era = (year >= 0 ? year : year - 399) / 400;
++  const int64_t year_of_era = year - era * 400;
++  const int64_t days = era * 146097 + year_of_era * 365 + year_of_era / 4 -
++                       year_of_era / 100 + (153 * month + 2) / 5 +
++                       tm->tm_mday - 1 - 719468;
++  return ((days * 24 + tm->tm_hour) * 60 + tm->tm_min) * 60 + tm->tm_sec;
+ }
+ 
+ typedef time_t SysTime;
+diff --git a/time/time_now_posix.cc b/time/time_now_posix.cc
+index 88a80e8..0fc896f 100644
+--- a/time/time_now_posix.cc
++++ b/time/time_now_posix.cc
+@@ -110,7 +110,12 @@ std::optional<TimeTicks> MaybeTimeTicksNowIgnoringOverride() {
+ }
+ 
+ TimeTicks TimeTicksLowResolutionNowIgnoringOverride() {
++#if BUILDFLAG(IS_AIX)
++  // AIX has no coarse clock.
++  return TimeTicksNowIgnoringOverride();
++#else
+   return TimeTicks() + Microseconds(ClockNow(CLOCK_MONOTONIC_COARSE));
++#endif
+ }
+ }  // namespace subtle
+ 

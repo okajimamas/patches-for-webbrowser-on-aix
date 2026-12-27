@@ -1,0 +1,36 @@
+From ab04b8546be934d508850a324d1638ba2b2d884c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 02:11:05 -0600
+Subject: [PATCH] Allow WebGL on AIX without the graphics probe
+
+GfxInfo allows WebGL 2 only if its probe process finds a GL driver, and AIX has
+none. WebGL uses Mesa's software renderer there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/thebes/gfxPlatform.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
+index e60b5f7761..cd4529c9d6 100644
+--- a/gfx/thebes/gfxPlatform.cpp
++++ b/gfx/thebes/gfxPlatform.cpp
+@@ -3290,6 +3290,15 @@ void gfxPlatform::InitWebGLConfig() {
+   gfxVars::SetWebglUseHardware(
+       IsFeatureOk(nsIGfxInfo::FEATURE_WEBGL_USE_HARDWARE));
+ 
++#ifdef XP_AIX
++  // The probe that GfxInfo uses needs a GL driver of the system, and AIX has
++  // none. WebGL uses Mesa's software renderer here. If the library is missing,
++  // creating a context fails.
++  gfxVars::SetAllowWebgl2(true);
++  gfxVars::SetWebglAllowWindowsNativeGl(true);
++  gfxVars::SetWebglUseHardware(false);
++#endif
++
+   if (kIsMacOS) {
+     // Avoid crash for Intel HD Graphics 3000 on OSX. (Bug 1413269)
+     nsString vendorID, deviceID;
+-- 
+2.51.2
+

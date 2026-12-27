@@ -1,0 +1,286 @@
+From e1145908cf5ac1adc5ca21a4b2db13f4d160c10b Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:10 -0600
+Subject: [PATCH] AIX: stack traces with the unwinder and traceback tables
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ debug/stack_trace.cc          |  8 +--
+ debug/stack_trace.h           |  4 +-
+ debug/stack_trace_aix.cc      | 95 +++++++++++++++++++++++++++++++++++
+ debug/stack_trace_aix.h       | 27 ++++++++++
+ debug/stack_trace_posix.cc    | 25 ++++++++-
+ debug/stack_trace_unittest.cc |  2 +-
+ 6 files changed, 152 insertions(+), 9 deletions(-)
+ create mode 100644 debug/stack_trace_aix.cc
+ create mode 100644 debug/stack_trace_aix.h
+
+diff --git a/debug/stack_trace.cc b/debug/stack_trace.cc
+index ebde49a..00423e2 100644
+--- a/debug/stack_trace.cc
++++ b/debug/stack_trace.cc
+@@ -293,8 +293,8 @@ bool StackTrace::WillSymbolizeToStreamForTesting() {
+   // Symbols are not expected to be reliable when gn args specifies
+   // symbol_level=0.
+   return false;
+-#elif defined(__UCLIBC__) || defined(_AIX)
+-  // StackTrace::OutputToStream() is not implemented under uclibc, nor AIX.
++#elif defined(__UCLIBC__)
++  // StackTrace::OutputToStream() is not implemented under uclibc.
+   // See https://crbug.com/706728
+   return false;
+ #elif defined(OFFICIAL_BUILD) && \
+@@ -369,7 +369,7 @@ std::string StackTrace::ToString() const {
+ 
+ std::string StackTrace::ToStringWithPrefix(cstring_view prefix_string) const {
+   std::stringstream stream;
+-#if !defined(__UCLIBC__) && !defined(_AIX)
++#if !defined(__UCLIBC__)
+   OutputToStreamWithPrefix(&stream, prefix_string);
+ #endif
+   return stream.str();
+@@ -393,7 +393,7 @@ bool StackTrace::ShouldSuppressOutput() {
+ }
+ 
+ std::ostream& operator<<(std::ostream& os, const StackTrace& s) {
+-#if !defined(__UCLIBC__) && !defined(_AIX)
++#if !defined(__UCLIBC__)
+   s.OutputToStream(&os);
+ #else
+   os << "StackTrace::OutputToStream not implemented.";
+diff --git a/debug/stack_trace.h b/debug/stack_trace.h
+index 80c0405..fe14433 100644
+--- a/debug/stack_trace.h
++++ b/debug/stack_trace.h
+@@ -129,7 +129,7 @@ class BASE_EXPORT StackTrace {
+   // each output line.
+   void PrintWithPrefix(cstring_view prefix_string) const;
+ 
+-#if !defined(__UCLIBC__) && !defined(_AIX)
++#if !defined(__UCLIBC__)
+   // Resolves backtrace to symbols and write to stream.
+   void OutputToStream(std::ostream* os) const;
+   // Resolves backtrace to symbols and write to stream, with the provided
+@@ -156,7 +156,7 @@ class BASE_EXPORT StackTrace {
+                                      cstring_view message);
+ 
+   void PrintWithPrefixImpl(cstring_view prefix_string) const;
+-#if !defined(__UCLIBC__) && !defined(_AIX)
++#if !defined(__UCLIBC__)
+   void OutputToStreamWithPrefixImpl(std::ostream* os,
+                                     cstring_view prefix_string) const;
+ #endif
+diff --git a/debug/stack_trace_aix.cc b/debug/stack_trace_aix.cc
+new file mode 100644
+index 0000000..b63a3c3
+--- /dev/null
++++ b/debug/stack_trace_aix.cc
+@@ -0,0 +1,95 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/debug/stack_trace_aix.h"
++
++#include <stdint.h>
++#include <string.h>
++#include <sys/debug.h>
++#include <unwind.h>
++
++#include <algorithm>
++
++#include "base/compiler_specific.h"
++
++namespace base::debug::internal {
++
++namespace {
++
++struct UnwindState {
++  span<const void*> trace;
++  size_t count = 0;
++};
++
++_Unwind_Reason_Code AddFrame(struct _Unwind_Context* context, void* argument) {
++  UnwindState* state = static_cast<UnwindState*>(argument);
++  if (state->count == state->trace.size()) {
++    return _URC_END_OF_STACK;
++  }
++  const uintptr_t pc = _Unwind_GetIP(context);
++  if (!pc) {
++    return _URC_END_OF_STACK;
++  }
++  state->trace[state->count++] = reinterpret_cast<const void*>(pc);
++  return _URC_NO_REASON;
++}
++
++}  // namespace
++
++size_t UnwindStack(span<const void*> trace) {
++  UnwindState state = {trace};
++  _Unwind_Backtrace(&AddFrame, &state);
++  return state.count;
++}
++
++bool GetFunctionName(const void* pc, span<char> name) {
++  if (name.empty()) {
++    return false;
++  }
++  // The traceback table follows the code of a function, after a word that is
++  // zero. Don't search forever if there is none.
++  constexpr size_t kMaxWords = 1 << 20;
++  // SAFETY: The format is described in <sys/debug.h>. All functions of an AIX
++  // program are followed by such a table.
++  UNSAFE_BUFFERS({
++    const uint32_t* word = reinterpret_cast<const uint32_t*>(
++        reinterpret_cast<uintptr_t>(pc) & ~uintptr_t{3});
++    const uint32_t* const end = word + kMaxWords;
++    while (*word != 0) {
++      if (++word == end) {
++        return false;
++      }
++    }
++    const char* position = reinterpret_cast<const char*>(word + 1);
++    struct tbtable_short table;
++    memcpy(&table, position, sizeof(table));
++    position += sizeof(table);
++    if (!table.name_present) {
++      return false;
++    }
++    if (table.fixedparms || table.floatparms) {
++      position += sizeof(uint32_t);  // Types of the parameters.
++    }
++    if (table.has_tboff) {
++      position += sizeof(uint32_t);
++    }
++    if (table.int_hndl) {
++      position += sizeof(uint32_t);
++    }
++    if (table.has_ctl) {
++      uint32_t anchors;
++      memcpy(&anchors, position, sizeof(anchors));
++      position += sizeof(uint32_t) * (1 + size_t{anchors});
++    }
++    uint16_t length;
++    memcpy(&length, position, sizeof(length));
++    position += sizeof(length);
++    const size_t copied = std::min<size_t>(length, name.size() - 1);
++    memcpy(name.data(), position, copied);
++    name[copied] = '\0';
++    return copied > 0;
++  })
++}
++
++}  // namespace base::debug::internal
+diff --git a/debug/stack_trace_aix.h b/debug/stack_trace_aix.h
+new file mode 100644
+index 0000000..e1a180c
+--- /dev/null
++++ b/debug/stack_trace_aix.h
+@@ -0,0 +1,27 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_DEBUG_STACK_TRACE_AIX_H_
++#define BASE_DEBUG_STACK_TRACE_AIX_H_
++
++#include <stddef.h>
++
++#include "base/containers/span.h"
++
++namespace base::debug::internal {
++
++// Both functions are async-signal safe.
++
++// Stores the return addresses of the current stack in `trace` and returns how
++// many there are.
++size_t UnwindStack(span<const void*> trace);
++
++// Copies the name of the function that contains `pc` to `name`, as it is in the
++// function's traceback table (C++ names are mangled). Returns false if the
++// function has no name.
++bool GetFunctionName(const void* pc, span<char> name);
++
++}  // namespace base::debug::internal
++
++#endif  // BASE_DEBUG_STACK_TRACE_AIX_H_
+diff --git a/debug/stack_trace_posix.cc b/debug/stack_trace_posix.cc
+index 892cd59..8b3343e 100644
+--- a/debug/stack_trace_posix.cc
++++ b/debug/stack_trace_posix.cc
+@@ -14,7 +14,6 @@
+ #include <string.h>
+ #include <sys/param.h>
+ #include <sys/stat.h>
+-#include <sys/syscall.h>
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
+@@ -50,10 +49,14 @@
+     (defined(__GLIBC__) && !defined(__UCLIBC__) && !defined(__AIX))
+ #define HAVE_BACKTRACE
+ #include <execinfo.h>
++#elif BUILDFLAG(IS_AIX)
++#define HAVE_BACKTRACE
++#include "base/debug/stack_trace_aix.h"
+ #endif
+ 
+ // Controls whether to include code to demangle C++ symbols.
+-#if !defined(USE_SYMBOLIZE) && defined(HAVE_BACKTRACE) && !defined(HAVE_DLADDR)
++#if !defined(USE_SYMBOLIZE) && defined(HAVE_BACKTRACE) && \
++    !defined(HAVE_DLADDR) && !BUILDFLAG(IS_AIX)
+ #define DEMANGLE_SYMBOLS
+ #endif
+ 
+@@ -65,6 +68,10 @@
+ #include <AvailabilityMacros.h>
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
++#include <sys/syscall.h>
++#endif
++
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include <sys/prctl.h>
+ 
+@@ -247,6 +254,18 @@ void ProcessBacktrace(span<const void* const> traces,
+ 
+     handler->HandleOutput("\n");
+   }
++#elif BUILDFLAG(IS_AIX)
++  for (const void* const trace : traces) {
++    if (!prefix_string.empty()) {
++      handler->HandleOutput(prefix_string.c_str());
++    }
++    OutputPointer(trace, handler);
++    handler->HandleOutput(" ");
++    std::array<char, 1024> name = {};
++    handler->HandleOutput(
++        internal::GetFunctionName(trace, name) ? name.data() : "<unknown>");
++    handler->HandleOutput("\n");
++  }
+ #else
+   bool printed = false;
+ 
+@@ -1041,6 +1060,8 @@ size_t CollectStackTrace(span<const void*> trace) {
+ #if defined(NO_UNWIND_TABLES) && BUILDFLAG(CAN_UNWIND_WITH_FRAME_POINTERS)
+   // If we do not have unwind tables, then try tracing using frame pointers.
+   return base::debug::TraceStackFramePointers(trace, 0);
++#elif BUILDFLAG(IS_AIX)
++  return internal::UnwindStack(trace);
+ #elif defined(HAVE_BACKTRACE)
+   // Though the backtrace API man page does not list any possible negative
+   // return values, we take no chance.
+diff --git a/debug/stack_trace_unittest.cc b/debug/stack_trace_unittest.cc
+index b221c81..8c7c148 100644
+--- a/debug/stack_trace_unittest.cc
++++ b/debug/stack_trace_unittest.cc
+@@ -42,7 +42,7 @@ typedef testing::Test StackTraceTest;
+ #endif
+ typedef testing::Test StackTraceDeathTest;
+ 
+-#if !defined(__UCLIBC__) && !defined(_AIX)
++#if !defined(__UCLIBC__)
+ // StackTrace::OutputToStream() is not implemented under uclibc, nor AIX.
+ // See https://crbug.com/706728
+ 

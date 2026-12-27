@@ -1,0 +1,29 @@
+From ea4045acfacd93a9bd77ee19d55614535a1188af Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Write the Opus header in little endian
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ audio/audio_opus_encoder.cc | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/audio/audio_opus_encoder.cc b/audio/audio_opus_encoder.cc
+index 48597e1..80f3fd3 100644
+--- a/audio/audio_opus_encoder.cc
++++ b/audio/audio_opus_encoder.cc
+@@ -252,12 +252,12 @@ AudioOpusEncoder::CodecDescription AudioOpusEncoder::PrepareExtraData() {
+                      UNSAFE_BUFFERS(OPUS_GET_LOOKAHEAD(&samples_to_skip)));
+     samples_to_skip_safe = samples_to_skip;
+   }
+-  extra_data_writer.WriteU16NativeEndian(
++  extra_data_writer.WriteU16LittleEndian(
+       samples_to_skip_safe.ValueOrDefault(0));
+ 
+   // Save original sample rate
+   base::CheckedNumeric<uint16_t> sample_rate = input_params_.sample_rate();
+-  extra_data_writer.WriteU16NativeEndian(
++  extra_data_writer.WriteU16LittleEndian(
+       sample_rate.ValueOrDefault(uint16_t{kOpusPreferredSamplingRate}));
+   return extra_data;
+ }

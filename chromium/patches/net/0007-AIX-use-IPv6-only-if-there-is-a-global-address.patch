@@ -1,0 +1,30 @@
+From 1907d7686b30b49a7d4149f24c9d19df29c10581 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 18:49:52 -0600
+Subject: [PATCH] AIX: use IPv6 only if there is a global address
+
+getaddrinfo() returns IPv6 addresses first, with AI_ADDRCONFIG as well if there are only link-local addresses, and connecting to them fails late.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dns/host_resolver_manager.cc | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/dns/host_resolver_manager.cc b/dns/host_resolver_manager.cc
+index e93ef22..5910427 100644
+--- a/dns/host_resolver_manager.cc
++++ b/dns/host_resolver_manager.cc
+@@ -776,7 +776,13 @@ void HostResolverManager::InitializeJobKeyAndIPAddress(
+   DnsQueryTypeSet effective_types = {DnsQueryType::A, DnsQueryType::AAAA};
+ 
+   // Disable AAAA queries when we cannot do anything with the results.
++#if BUILDFLAG(IS_AIX)
++  // getaddrinfo() returns IPv6 addresses first and with AI_ADDRCONFIG as well if
++  // there are only link-local addresses, and connecting to them fails late.
++  bool use_local_ipv6 = false;
++#else
+   bool use_local_ipv6 = true;
++#endif
+   if (dns_client_) {
+     const DnsConfig* config = dns_client_->GetEffectiveConfig();
+     if (config) {

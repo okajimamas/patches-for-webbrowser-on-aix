@@ -1,0 +1,50 @@
+From a492c65377da9ad3a8320f3c0204593d9f15f809 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:41 -0600
+Subject: [PATCH] Build the metrics and crash reporter clients on AIX
+
+Crash reports themselves are not supported.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ app/chrome_crash_reporter_client.cc              | 2 +-
+ browser/metrics/chrome_metrics_service_client.cc | 6 ++++--
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/app/chrome_crash_reporter_client.cc b/app/chrome_crash_reporter_client.cc
+index 40f19b929..0cd807f14 100644
+--- a/app/chrome_crash_reporter_client.cc
++++ b/app/chrome_crash_reporter_client.cc
+@@ -207,7 +207,7 @@ bool ChromeCrashReporterClient::GetCollectStatsConsent() {
+ #endif  // BUILDFLAG(IS_ANDROID)
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ bool ChromeCrashReporterClient::ShouldMonitorCrashHandlerExpensively() {
+   // TODO(jperaza): Turn this on less frequently for stable channels when
+   // Crashpad is always enabled on Linux. Consider combining with the
+diff --git a/browser/metrics/chrome_metrics_service_client.cc b/browser/metrics/chrome_metrics_service_client.cc
+index 9e1808ddd..8bb3b33cd 100644
+--- a/browser/metrics/chrome_metrics_service_client.cc
++++ b/browser/metrics/chrome_metrics_service_client.cc
+@@ -212,7 +212,8 @@
+ #include "components/metrics/motherboard_metrics_provider.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX)
+ #include "chrome/browser/metrics/chrome_metrics_service_crash_reporter.h"
+ #endif
+ 
+@@ -250,7 +251,8 @@ const int kMaxHistogramGatheringWaitDuration = 60000;  // 60 seconds.
+ // Needs to be kept in sync with the writer in
+ // third_party/crashpad/crashpad/handler/handler_main.cc.
+ const char kCrashpadHistogramAllocatorName[] = "CrashpadMetrics";
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX)
+ ChromeMetricsServiceCrashReporter& GetCrashReporter() {
+   static base::NoDestructor<ChromeMetricsServiceCrashReporter> crash_reporter;
+   return *crash_reporter;

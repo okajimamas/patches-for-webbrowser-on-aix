@@ -1,0 +1,33 @@
+From 9f447e77a044ee79359f515fc920955979595c60 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:24 -0600
+Subject: [PATCH] AIX: mouse movement and key flags of X11 events
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ events/event.cc | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/events/event.cc b/events/event.cc
+index 68792a2..9fecfc7 100644
+--- a/events/event.cc
++++ b/events/event.cc
+@@ -374,7 +374,8 @@ std::string LocatedEvent::ToString() const {
+ MouseEvent::MouseEvent(const PlatformEvent& native_event)
+     : LocatedEvent(native_event),
+       changed_button_flags_(GetChangedMouseButtonFlagsFromNative(native_event)),
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX)
+       movement_(GetMouseMovementFromNative(native_event)),
+ #endif
+       pointer_details_(GetMousePointerDetailsFromNative(native_event)) {
+@@ -894,7 +895,7 @@ void KeyEvent::InitializeNative() {
+     SetFlags(flags() | EF_IS_REPEAT);
+   }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   NormalizeFlags();
+ #elif BUILDFLAG(IS_WIN)
+   // Only Windows has native character events.

@@ -1,0 +1,191 @@
+From 5724c11e3083c1245514326d7443518c363d4ce3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:06 -0600
+Subject: [PATCH] AIX: the X11 switches, cursors and window properties of Linux
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ base/BUILD.gn                                     | 7 +++++++
+ base/cursor/cursor_factory.cc                     | 2 +-
+ base/cursor/cursor_factory.h                      | 2 +-
+ base/x/BUILD.gn                                   | 2 +-
+ events/BUILD.gn                                   | 2 +-
+ events/devices/BUILD.gn                           | 2 +-
+ events/event_switches.cc                          | 2 +-
+ events/event_switches.h                           | 2 +-
+ gfx/switches.cc                                   | 2 +-
+ gfx/switches.h                                    | 2 +-
+ platform_window/BUILD.gn                          | 2 +-
+ platform_window/platform_window_init_properties.h | 4 ++--
+ 12 files changed, 19 insertions(+), 12 deletions(-)
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index 569d857..c51a7af 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -407,6 +407,13 @@ component("base") {
+       ]
+     }
+ 
++    if (current_os == "aix") {
++      sources += [
++        "linux/linux_desktop.cc",
++        "linux/linux_desktop.h",
++      ]
++    }
++
+     if (is_chromeos) {
+       sources += [
+         "accelerators/ash/quick_insert_event_property.cc",
+diff --git a/base/cursor/cursor_factory.cc b/base/cursor/cursor_factory.cc
+index 70fc265..bf8531d 100644
+--- a/base/cursor/cursor_factory.cc
++++ b/base/cursor/cursor_factory.cc
+@@ -97,7 +97,7 @@ void CursorFactory::ObserveThemeChanges() {
+   NOTIMPLEMENTED();
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ 
+ // Returns a cursor name compatible with either X11 or the FreeDesktop.org
+ // cursor spec ([1] and [2]), followed by fallbacks that can work as
+diff --git a/base/cursor/cursor_factory.h b/base/cursor/cursor_factory.h
+index abcc292..6820a55 100644
+--- a/base/cursor/cursor_factory.h
++++ b/base/cursor/cursor_factory.h
+@@ -93,7 +93,7 @@ class COMPONENT_EXPORT(UI_BASE_CURSOR) CursorFactory {
+   base::ObserverList<CursorFactoryObserver>::Unchecked observers_;
+ };
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ COMPONENT_EXPORT(UI_BASE_CURSOR)
+ std::vector<std::string> CursorNamesFromType(mojom::CursorType type);
+ #endif
+diff --git a/base/x/BUILD.gn b/base/x/BUILD.gn
+index 88ebcc9..355767a 100644
+--- a/base/x/BUILD.gn
++++ b/base/x/BUILD.gn
+@@ -102,7 +102,7 @@ component("x") {
+       ]
+     }
+   }
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [
+       "selection_owner.cc",
+       "selection_owner.h",
+diff --git a/events/BUILD.gn b/events/BUILD.gn
+index 9c153b7..29745ea 100644
+--- a/events/BUILD.gn
++++ b/events/BUILD.gn
+@@ -318,7 +318,7 @@ component("events") {
+     frameworks = [ "UIKit.framework" ]
+   }
+ 
+-  if (is_linux || is_chromeos || is_win) {
++  if (is_linux || is_chromeos || is_win || current_os == "aix") {
+     public += [ "keyboard_event_counter.h" ]
+     sources += [ "keyboard_event_counter.cc" ]
+   }
+diff --git a/events/devices/BUILD.gn b/events/devices/BUILD.gn
+index 31e12b0..3c7c61a 100644
+--- a/events/devices/BUILD.gn
++++ b/events/devices/BUILD.gn
+@@ -39,7 +39,7 @@ component("devices") {
+     "touchscreen_device.h",
+   ]
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [
+       "device_util_linux.cc",
+       "device_util_linux.h",
+diff --git a/events/event_switches.cc b/events/event_switches.cc
+index 326ba6b..04cf37c 100644
+--- a/events/event_switches.cc
++++ b/events/event_switches.cc
+@@ -21,7 +21,7 @@ const char kCompensateForUnstablePinchZoom[] =
+ // value is a floating point number that is interpreted as a distance in pixels.
+ const char kTouchSlopDistance[] = "touch-slop-distance";
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ // Tells chrome to interpret events from these devices as touch events. Only
+ // available with XInput 2 (i.e. X server 1.8 or above). The id's of the
+ // devices can be retrieved from 'xinput list'.
+diff --git a/events/event_switches.h b/events/event_switches.h
+index 6c33d89..b503c2d 100644
+--- a/events/event_switches.h
++++ b/events/event_switches.h
+@@ -13,7 +13,7 @@ namespace switches {
+ EVENTS_BASE_EXPORT extern const char kCompensateForUnstablePinchZoom[];
+ EVENTS_BASE_EXPORT extern const char kTouchSlopDistance[];
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ EVENTS_BASE_EXPORT extern const char kTouchDevices[];
+ EVENTS_BASE_EXPORT extern const char kPenDevices[];
+ #endif
+diff --git a/gfx/switches.cc b/gfx/switches.cc
+index 32d7199..7b2dc9c 100644
+--- a/gfx/switches.cc
++++ b/gfx/switches.cc
+@@ -36,7 +36,7 @@ const char kHeadless[] = "headless";
+ // See //components/headless/screen_info/README.md for more details.
+ const char kScreenInfo[] = "screen-info";
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ // Which X11 display to connect to. Emulates the GTK+ "--display=" command line
+ // argument. In use only with Ozone/X11.
+ const char kX11Display[] = "display";
+diff --git a/gfx/switches.h b/gfx/switches.h
+index 65028a6..abd7b59 100644
+--- a/gfx/switches.h
++++ b/gfx/switches.h
+@@ -19,7 +19,7 @@ GFX_SWITCHES_EXPORT extern const char kForcePrefersNoReducedMotion[];
+ GFX_SWITCHES_EXPORT extern const char kHeadless[];
+ GFX_SWITCHES_EXPORT extern const char kScreenInfo[];
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ GFX_SWITCHES_EXPORT extern const char kX11Display[];
+ GFX_SWITCHES_EXPORT extern const char kNoXshm[];
+ #endif
+diff --git a/platform_window/BUILD.gn b/platform_window/BUILD.gn
+index b0a3976..edfc0cc 100644
+--- a/platform_window/BUILD.gn
++++ b/platform_window/BUILD.gn
+@@ -44,7 +44,7 @@ component("platform_window") {
+     ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [
+       "extensions/system_modal_extension.cc",
+       "extensions/system_modal_extension.h",
+diff --git a/platform_window/platform_window_init_properties.h b/platform_window/platform_window_init_properties.h
+index fe72bc8..527193f 100644
+--- a/platform_window/platform_window_init_properties.h
++++ b/platform_window/platform_window_init_properties.h
+@@ -56,7 +56,7 @@ class WorkspaceExtensionDelegate;
+ class ScenicWindowDelegate;
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+ class X11ExtensionDelegate;
+ #endif
+ 
+@@ -120,7 +120,7 @@ struct COMPONENT_EXPORT(PLATFORM_WINDOW) PlatformWindowInitProperties {
+ 
+   PlatformWindowShadowType shadow_type = PlatformWindowShadowType::kDefault;
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AIX)
+   bool prefer_dark_theme = false;
+   raw_ptr<gfx::ImageSkia> icon = nullptr;
+   std::optional<SkColor> background_color;

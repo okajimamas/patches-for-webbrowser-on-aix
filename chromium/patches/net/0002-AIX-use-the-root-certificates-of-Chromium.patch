@@ -1,0 +1,26 @@
+From 298410bf9449c21c51780d76755f8cf3d81851e6 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:03:32 -0600
+Subject: [PATCH] AIX: use the root certificates of Chromium
+
+There is no verifier of the system.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ features.gni | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/features.gni b/features.gni
+index 58807c2..5de3cc1 100644
+--- a/features.gni
++++ b/features.gni
+@@ -54,7 +54,8 @@ declare_args() {
+ 
+   # Platforms for which certificate verification can only be performed using
+   # the builtin cert verifier with the Chrome Root Store.
+-  chrome_root_store_only = is_win || is_mac || is_linux || is_chromeos
++  chrome_root_store_only = is_win || is_mac || is_linux || is_chromeos ||
++                           current_os == "aix"
+ 
+   # DBSC is only supported on Windows, Linux and Mac for now.
+   enable_device_bound_sessions = is_win || is_linux || is_mac

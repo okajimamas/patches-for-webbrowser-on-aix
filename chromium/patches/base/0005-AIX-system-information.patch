@@ -1,0 +1,136 @@
+From 3d38caf36f27614d94acafc4a09bda1680f84f77 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:26:09 -0600
+Subject: [PATCH] AIX: system information
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ system/sys_info_aix.cc   | 55 ++++++++++++++++++++++++++++++++++++++++
+ system/sys_info_posix.cc | 22 ++++++++++++++++
+ 2 files changed, 77 insertions(+)
+ create mode 100644 system/sys_info_aix.cc
+
+diff --git a/system/sys_info_aix.cc b/system/sys_info_aix.cc
+new file mode 100644
+index 0000000..f59c278
+--- /dev/null
++++ b/system/sys_info_aix.cc
+@@ -0,0 +1,55 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "base/system/sys_info.h"
++
++#include <libperfstat.h>
++
++#include <string>
++
++#include "base/process/process_metrics.h"
++
++namespace base {
++
++// static
++ByteSize SysInfo::AmountOfTotalPhysicalMemoryImpl() {
++  // sysconf() has no _SC_PHYS_PAGES on AIX.
++  static const ByteSize total = [] {
++    SystemMemoryInfo info;
++    return GetSystemMemoryInfo(&info) ? info.total : ByteSize(0);
++  }();
++  return total;
++}
++
++// static
++ByteSize SysInfo::AmountOfAvailablePhysicalMemoryImpl() {
++  SystemMemoryInfo info;
++  return GetSystemMemoryInfo(&info) ? AmountOfAvailablePhysicalMemory(info)
++                                    : ByteSize(0);
++}
++
++// static
++ByteSize SysInfo::AmountOfAvailablePhysicalMemory(
++    const SystemMemoryInfo& info) {
++  return info.available;
++}
++
++// static
++std::string SysInfo::CPUModelName() {
++  perfstat_cpu_total_t cpu;
++  if (perfstat_cpu_total(nullptr, &cpu, sizeof(cpu), 1) != 1) {
++    return std::string();
++  }
++  return cpu.description;
++}
++
++// static
++SysInfo::HardwareInfo SysInfo::GetHardwareInfoSync() {
++  HardwareInfo info;
++  info.manufacturer = "IBM";
++  info.model = CPUModelName();
++  return info;
++}
++
++}  // namespace base
+diff --git a/system/sys_info_posix.cc b/system/sys_info_posix.cc
+index 3a71806..2ea5224 100644
+--- a/system/sys_info_posix.cc
++++ b/system/sys_info_posix.cc
+@@ -26,6 +26,7 @@
+ #include "base/notimplemented.h"
+ #include "base/notreached.h"
+ #include "base/numerics/safe_conversions.h"
++#include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+@@ -123,6 +124,16 @@ void GetKernelVersionNumbers(int32_t* major_version,
+                              int32_t* bugfix_version) {
+   struct utsname info;
+   CHECK_EQ(uname(&info), 0);
++#if BUILDFLAG(IS_AIX)
++  // AIX 7.3 has version "7" and release "3".
++  *bugfix_version = 0;
++  if (!base::StringToInt(info.version, major_version)) {
++    *major_version = 0;
++  }
++  if (!base::StringToInt(info.release, minor_version)) {
++    *minor_version = 0;
++  }
++#else
+   int num_read = UNSAFE_TODO(sscanf(info.release, "%d.%d.%d", major_version,
+                                     minor_version, bugfix_version));
+   if (num_read < 1) {
+@@ -134,6 +145,7 @@ void GetKernelVersionNumbers(int32_t* major_version,
+   if (num_read < 3) {
+     *bugfix_version = 0;
+   }
++#endif
+ }
+ 
+ }  // namespace
+@@ -170,7 +182,13 @@ int SysInfo::NumberOfProcessors() {
+     // to the number of "max available" processors instead of "currently online"
+     // ones. The kernel should be smart enough to make all processors online
+     // when it has sufficient number of threads waiting to run.
++#if BUILDFLAG(IS_AIX)
++    // The configured processors include those that the partition could get, but
++    // doesn't have.
++    long res = sysconf(_SC_NPROCESSORS_ONLN);
++#else
+     long res = sysconf(_SC_NPROCESSORS_CONF);
++#endif
+     if (res == -1) {
+       // `res` can be -1 if this function is invoked under the sandbox, which
+       // should never happen.
+@@ -249,7 +267,11 @@ std::string SysInfo::OperatingSystemVersion() {
+   if (uname(&info) < 0) {
+     NOTREACHED();
+   }
++#if BUILDFLAG(IS_AIX)
++  return StrCat({info.version, ".", info.release});
++#else
+   return std::string(info.release);
++#endif
+ }
+ #endif
+ 

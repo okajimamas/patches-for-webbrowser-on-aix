@@ -1,0 +1,41 @@
+From a25758d1274204a32346a604d2048c1af8d93db3 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Separate AVIF pictures from AV1 video
+
+AVIF needs crabbyavif, whose bindings are made by bindgen; AIX doesn't have it.
+AV1 video only needs dav1d.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn          | 1 +
+ media_options.gni | 4 ++++
+ 2 files changed, 5 insertions(+)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 5edbb1e..21c450c 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -36,6 +36,7 @@ buildflag_header("media_buildflags") {
+     "ENABLE_CAST_AUDIO_RENDERER=$enable_cast_audio_renderer",
+     "ENABLE_DAV1D_DECODER=$enable_dav1d_decoder",
+     "ENABLE_AV1_DECODER=$enable_av1_decoder",
++    "ENABLE_AVIF_DECODER=$enable_avif_decoder",
+     "ENABLE_PLATFORM_DOLBY_VISION=$enable_platform_dolby_vision",
+     "ENABLE_PLATFORM_ENCRYPTED_DOLBY_VISION=$enable_platform_encrypted_dolby_vision",
+     "ENABLE_FFMPEG=$media_use_ffmpeg",
+diff --git a/media_options.gni b/media_options.gni
+index 83e0f92..e476cf9 100644
+--- a/media_options.gni
++++ b/media_options.gni
+@@ -144,6 +144,10 @@ declare_args() {
+   # `enable_libaom` should likely also be overriddent to false.
+   enable_av1_decoder = enable_dav1d_decoder
+ 
++  # AVIF images. Separate from AV1 video, because the Rust bindings of the AVIF
++  # library need bindgen, which some platforms don't have.
++  enable_avif_decoder = enable_dav1d_decoder && current_os != "aix"
++
+   # Enable HEVC/H265 demuxing. Actual decoding must be provided by the
+   # platform.
+   # TODO(crbug.com/1336055): Revisit the default value for this setting as it

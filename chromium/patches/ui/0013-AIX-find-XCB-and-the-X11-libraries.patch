@@ -1,0 +1,92 @@
+From dacb1dc367c9142c6e5a14ee76b9e37a2773ff04 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 02:57:05 -0600
+Subject: [PATCH] AIX: find XCB and the X11 libraries
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/x/BUILD.gn        | 25 +++++++++++++++++++++++++
+ gfx/x/xlib_support.cc |  9 +++++++++
+ 2 files changed, 34 insertions(+)
+
+diff --git a/gfx/x/BUILD.gn b/gfx/x/BUILD.gn
+index 802404b..5f81a61 100644
+--- a/gfx/x/BUILD.gn
++++ b/gfx/x/BUILD.gn
+@@ -12,6 +12,24 @@ declare_args() {
+   regenerate_x11_protos = false
+ }
+ 
++if (current_os == "aix") {
++  import("//build/config/aix/aix.gni")
++
++  config("aix_x11") {
++    include_dirs = [ "$aix_x11_path/include" ]
++    lib_dirs = [ "$aix_x11_path/lib" ]
++  }
++
++  # For the programs that contain this: the last -blibpath counts.
++  config("aix_x11_libpath") {
++    _libs = "$aix_x11_path/lib:/opt/freeware/lib:/usr/lib:/lib"
++    if (aix_libcxx_path != "") {
++      _libs = "$aix_libcxx_path/lib:$_libs"
++    }
++    ldflags = [ "-Wl,-blibpath:$_libs" ]
++  }
++}
++
+ config("x11_private_config") {
+   visibility = [ ":*" ]
+   defines = [ "IS_X11_IMPL" ]
+@@ -148,6 +166,9 @@ source_set("build_xprotos") {
+     ":build_xprotos_config",
+     ":x11_private_config",
+   ]
++  if (current_os == "aix") {
++    public_configs = [ ":aix_x11" ]
++  }
+ }
+ 
+ component("x") {
+@@ -213,6 +234,10 @@ component("x") {
+   ]
+   configs += [ ":x11_private_config" ]
+   libs = [ "xcb" ]
++  if (current_os == "aix") {
++    public_configs = [ ":aix_x11" ]
++    all_dependent_configs = [ ":aix_x11_libpath" ]
++  }
+ }
+ 
+ source_set("unit_test") {
+diff --git a/gfx/x/xlib_support.cc b/gfx/x/xlib_support.cc
+index 05a7f05..3cb2f50 100644
+--- a/gfx/x/xlib_support.cc
++++ b/gfx/x/xlib_support.cc
+@@ -8,6 +8,7 @@
+ #include "base/compiler_specific.h"
+ #include "base/logging.h"
+ #include "base/no_destructor.h"
++#include "build/build_config.h"
+ #include "library_loaders/xlib_loader.h"
+ #include "library_loaders/xlib_xcb_loader.h"
+ 
+@@ -39,10 +40,18 @@ void InitXlib() {
+     return;
+   }
+ 
++#if BUILDFLAG(IS_AIX)
++  CHECK(xlib_loader->Load("libX11.a(libX11.so.6)"));
++#else
+   CHECK(xlib_loader->Load("libX11.so.6"));
++#endif
+ 
+   auto* xlib_xcb_loader = GetXlibXcbLoader();
++#if BUILDFLAG(IS_AIX)
++  CHECK(xlib_xcb_loader->Load("libX11-xcb.a(libX11-xcb.so.1)"));
++#else
+   CHECK(xlib_xcb_loader->Load("libX11-xcb.so.1"));
++#endif
+ 
+   CHECK(xlib_loader->XInitThreads());
+ 

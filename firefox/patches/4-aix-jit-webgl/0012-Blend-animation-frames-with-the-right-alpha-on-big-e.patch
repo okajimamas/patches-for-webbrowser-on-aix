@@ -1,0 +1,67 @@
+From b7ab16b582c87536b35163d6fc5f57948ac3138e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 05:26:49 -0600
+Subject: [PATCH] Blend animation frames with the right alpha on
+ big-endian machines
+
+Image decoders write pixels as the bytes B, G, R and A. BlendAnimationFilter gives
+them to a Skia function that takes the alpha from the highest 8 bits of the
+32-bit value, which are B on big-endian machines. So the second and later frames
+of animated GIF, PNG and WebP images had wrong colours.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ image/SurfaceFilters.h | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/image/SurfaceFilters.h b/image/SurfaceFilters.h
+index 1077489ebd..964e5dd260 100644
+--- a/image/SurfaceFilters.h
++++ b/image/SurfaceFilters.h
+@@ -20,6 +20,7 @@
+ #include "mozilla/gfx/2D.h"
+ #include "mozilla/gfx/Swizzle.h"
+ #include "skia/src/core/SkBlitRow.h"
++#include "skia/src/core/SkColorPriv.h"
+ 
+ #include "DownscalingFilter.h"
+ #include "SurfaceCache.h"
+@@ -659,7 +660,11 @@ class BlendAnimationFilter final : public SurfaceFilter {
+     // Note that this is an internal Skia API and may be prone to change,
+     // but we avoid the overhead of setting up Skia objects.
+     if (blendMethod == BlendMethod::OVER) {
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++      mOverProc = BlendOverRowBGRA;
++#else
+       mOverProc = SkBlitRow::Factory32(SkBlitRow::kSrcPixelAlpha_Flag32);
++#endif
+       MOZ_ASSERT(mOverProc);
+     }
+ 
+@@ -783,6 +788,23 @@ class BlendAnimationFilter final : public SurfaceFilter {
+   }
+ 
+  private:
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  // The bytes of a pixel are B, G, R and A here, but Skia takes the alpha from
++  // the highest 8 bits of the 32-bit value, which are B on these machines.
++  static void BlendOverRowBGRA(SkPMColor* aDst, const SkPMColor* aSrc,
++                               int aCount, U8CPU) {
++    for (int i = 0; i < aCount; ++i) {
++      const uint32_t alpha = aSrc[i] & 0xFF;
++      if (alpha == 0xFF) {
++        aDst[i] = aSrc[i];
++      } else if (aSrc[i] != 0) {
++        aDst[i] = __builtin_bswap32(SkPMSrcOver(__builtin_bswap32(aSrc[i]),
++                                                __builtin_bswap32(aDst[i])));
++      }
++    }
++  }
++#endif
++
+   void WriteBaseFrameRowsUntilComplete() {
+     do {
+       WriteBaseFrameRow();
+-- 
+2.51.2
+

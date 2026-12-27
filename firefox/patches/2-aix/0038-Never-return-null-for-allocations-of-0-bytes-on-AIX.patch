@@ -1,0 +1,74 @@
+From a031b286c94d82384eb5b50e24aca6b643256be8 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:44:49 -0600
+Subject: [PATCH] Never return null for allocations of 0 bytes on AIX
+
+malloc(0), calloc(0, n) and realloc(p, 0) return null on AIX. The JS engine
+reported that as out of memory, for example for empty external strings and
+ArrayBuffers. This only covers the allocators that Mozilla code goes through,
+not direct calls of malloc().
+---
+ memory/build/Fallback.cpp    | 18 ++++++++++++++++++
+ memory/mozalloc/mozalloc.cpp | 17 ++++++++++++++---
+ 2 files changed, 32 insertions(+), 3 deletions(-)
+
+diff --git a/memory/build/Fallback.cpp b/memory/build/Fallback.cpp
+index 5a34dc0eff..ba340890cd 100644
+--- a/memory/build/Fallback.cpp
++++ b/memory/build/Fallback.cpp
+@@ -28,6 +28,24 @@ struct SystemMalloc {
+ #include "malloc_decls.h"
+ };
+ 
++#ifdef XP_AIX
++// On AIX, these functions return null when they are asked for 0 bytes, which
++// callers would take for an out-of-memory condition.
++struct NonNullSystemMalloc : public SystemMalloc {
++  static inline void* malloc(size_t aSize) {
++    return SystemMalloc::malloc(aSize ? aSize : 1);
++  }
++  static inline void* calloc(size_t aNum, size_t aSize) {
++    return aNum && aSize ? SystemMalloc::calloc(aNum, aSize)
++                         : SystemMalloc::calloc(1, 1);
++  }
++  static inline void* realloc(void* aPtr, size_t aSize) {
++    return SystemMalloc::realloc(aPtr, aSize ? aSize : 1);
++  }
++};
++#  define SystemMalloc NonNullSystemMalloc
++#endif
++
+ #define MALLOC_DECL(name, return_type, ...)                                   \
+   MOZ_JEMALLOC_API return_type name(ARGS_HELPER(TYPED_ARGS, ##__VA_ARGS__)) { \
+     return DummyArenaAllocator<SystemMalloc>::name(                           \
+diff --git a/memory/mozalloc/mozalloc.cpp b/memory/mozalloc/mozalloc.cpp
+index f8e01fe7f4..2696aad7df 100644
+--- a/memory/mozalloc/mozalloc.cpp
++++ b/memory/mozalloc/mozalloc.cpp
+@@ -17,9 +17,20 @@
+ #    include <unistd.h>
+ #  endif  // if defined(XP_UNIX)
+ 
+-#  define malloc_impl malloc
+-#  define calloc_impl calloc
+-#  define realloc_impl realloc
++#  ifdef XP_AIX
++// On AIX, these functions return null when they are asked for 0 bytes.
++static void* malloc_impl(size_t size) { return malloc(size ? size : 1); }
++static void* calloc_impl(size_t nmemb, size_t size) {
++  return nmemb && size ? calloc(nmemb, size) : calloc(1, 1);
++}
++static void* realloc_impl(void* ptr, size_t size) {
++  return realloc(ptr, size ? size : 1);
++}
++#  else
++#    define malloc_impl malloc
++#    define calloc_impl calloc
++#    define realloc_impl realloc
++#  endif
+ #  define free_impl free
+ #  define memalign_impl memalign
+ #  define malloc_usable_size_impl malloc_usable_size
+-- 
+2.51.2
+

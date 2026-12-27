@@ -1,0 +1,40 @@
+From 6a92804e78dc6e2dea67b167a06ce0129bed9453 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:34:29 -0600
+Subject: [PATCH] AIX: mojom features of the certificate and infobar pages
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/resources/certificate_manager/BUILD.gn | 4 ++++
+ browser/ui/webui/infobar_internals/BUILD.gn    | 3 +++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/browser/resources/certificate_manager/BUILD.gn b/browser/resources/certificate_manager/BUILD.gn
+index 0b0d6335f..8292b4651 100644
+--- a/browser/resources/certificate_manager/BUILD.gn
++++ b/browser/resources/certificate_manager/BUILD.gn
+@@ -13,6 +13,10 @@ mojom("mojom") {
+   sources = [ "certificate_manager.mojom" ]
+   public_deps = [ "//mojo/public/mojom/base" ]
+   webui_module_path = "/"
++  if (current_os == "aix") {
++    # AIX uses the same desktop code as Linux.
++    enabled_features = [ "is_linux" ]
++  }
+ }
+ 
+ build_webui("build") {
+diff --git a/browser/ui/webui/infobar_internals/BUILD.gn b/browser/ui/webui/infobar_internals/BUILD.gn
+index 07765774f..52d4ceca9 100644
+--- a/browser/ui/webui/infobar_internals/BUILD.gn
++++ b/browser/ui/webui/infobar_internals/BUILD.gn
+@@ -12,6 +12,9 @@ mojom("mojo_bindings") {
+ 
+   if (is_win && is_chrome_branded) {
+     enabled_features = [ "is_win_and_chrome_branded" ]
++  } else if (current_os == "aix") {
++    # AIX uses the same desktop code as Linux.
++    enabled_features = [ "is_linux" ]
+   }
+ }
+ 

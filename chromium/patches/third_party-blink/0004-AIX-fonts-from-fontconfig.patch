@@ -1,0 +1,199 @@
+From 2ffa51d996ec873d4da4a6ad0515f9a25c0583c0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:46:42 -0600
+Subject: [PATCH] AIX: fonts from fontconfig
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ public/BUILD.gn                                    | 2 +-
+ renderer/platform/BUILD.gn                         | 2 +-
+ renderer/platform/fonts/font_cache.cc              | 5 +++--
+ renderer/platform/fonts/font_cache.h               | 8 ++++----
+ renderer/platform/fonts/font_description.cc        | 5 +++--
+ renderer/platform/fonts/font_metrics.cc            | 9 ++++++---
+ renderer/platform/fonts/font_unique_name_lookup.cc | 4 ++--
+ renderer/platform/fonts/skia/font_cache_skia.cc    | 3 ++-
+ 8 files changed, 22 insertions(+), 16 deletions(-)
+
+diff --git a/public/BUILD.gn b/public/BUILD.gn
+index 0473847d..0d484af5 100644
+--- a/public/BUILD.gn
++++ b/public/BUILD.gn
+@@ -405,7 +405,7 @@ source_set("blink_headers") {
+     ]
+   }
+ 
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [ "platform/linux/web_sandbox_support.h" ]
+   }
+ 
+diff --git a/renderer/platform/BUILD.gn b/renderer/platform/BUILD.gn
+index 83ebf4a2..40a3d11e 100644
+--- a/renderer/platform/BUILD.gn
++++ b/renderer/platform/BUILD.gn
+@@ -1724,7 +1724,7 @@ component("platform") {
+   if (is_ios) {
+     sources += [ "fonts/ios/font_cache_ios.mm" ]
+   }
+-  if (is_linux || is_chromeos) {
++  if (is_linux || is_chromeos || current_os == "aix") {
+     sources += [
+       "fonts/linux/font_cache_linux.cc",
+       "fonts/linux/font_unique_name_lookup_linux.cc",
+diff --git a/renderer/platform/fonts/font_cache.cc b/renderer/platform/fonts/font_cache.cc
+index 7344fa93..cea3d9ba 100644
+--- a/renderer/platform/fonts/font_cache.cc
++++ b/renderer/platform/fonts/font_cache.cc
+@@ -80,7 +80,7 @@ const char kMonoEmojiLocale[] = "und-Zsym";
+ extern const char kNotoColorEmojiCompat[] = "Noto Color Emoji Compat";
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ float FontCache::device_scale_factor_ = 1.0;
+ #endif
+ 
+@@ -111,7 +111,8 @@ void FontCache::Trace(Visitor* visitor) const {
+ const FontPlatformData* FontCache::SystemFontPlatformData(
+     const FontDescription& font_description) {
+   const AtomicString& family = FontCache::SystemFontFamily();
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
+     BUILDFLAG(IS_IOS)
+   if (family.empty() || family == font_family_names::kSystemUi)
+     return nullptr;
+diff --git a/renderer/platform/fonts/font_cache.h b/renderer/platform/fonts/font_cache.h
+index a68b577b..89824093 100644
+--- a/renderer/platform/fonts/font_cache.h
++++ b/renderer/platform/fonts/font_cache.h
+@@ -53,7 +53,7 @@
+ #include "third_party/skia/include/core/SkFontMgr.h"
+ #include "third_party/skia/include/core/SkRefCnt.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ #include "ui/gfx/font_fallback_linux.h"
+ #endif
+ 
+@@ -150,7 +150,7 @@ class PLATFORM_EXPORT FontCache final {
+ 
+   static void MaybePreloadSystemFonts();
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   // These are needed for calling QueryRenderStyleForStrike, since
+   // gfx::GetFontRenderParams makes distinctions based on DSF.
+   static float DeviceScaleFactor() { return device_scale_factor_; }
+@@ -226,7 +226,7 @@ class PLATFORM_EXPORT FontCache final {
+       const char* locale_family_name);
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   static bool GetFontForCharacter(UChar32,
+                                   const char* preferred_locale,
+                                   gfx::FallbackFontData*);
+@@ -311,7 +311,7 @@ class PLATFORM_EXPORT FontCache final {
+   static int32_t status_font_height_;
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   static float device_scale_factor_;
+ #endif
+ 
+diff --git a/renderer/platform/fonts/font_description.cc b/renderer/platform/fonts/font_description.cc
+index a87295e7..d68f9bab 100644
+--- a/renderer/platform/fonts/font_description.cc
++++ b/renderer/platform/fonts/font_description.cc
+@@ -45,7 +45,8 @@
+ #include "third_party/blink/renderer/platform/wtf/text/string_hash.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_hasher.h"
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ #endif
+ 
+@@ -316,7 +317,7 @@ FontCacheKey FontDescription::CacheKey(
+       static_cast<unsigned>(fields_.orientation_) << 1 |            // bit 2-3
+       static_cast<unsigned>(fields_.subpixel_text_position_);       // bit 1
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   float device_scale_factor_for_key = FontCache::DeviceScaleFactor();
+ #else
+   float device_scale_factor_for_key = 1.0f;
+diff --git a/renderer/platform/fonts/font_metrics.cc b/renderer/platform/fonts/font_metrics.cc
+index e21ddf35..3ae16d13 100644
+--- a/renderer/platform/fonts/font_metrics.cc
++++ b/renderer/platform/fonts/font_metrics.cc
+@@ -39,7 +39,8 @@
+ 
+ namespace blink {
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+     BUILDFLAG(IS_FUCHSIA)
+ // This is the largest VDMX table which we'll try to load and parse.
+ static const size_t kMaxVDMXTableSize = 1024 * 1024;  // 1 MB
+@@ -67,7 +68,8 @@ void FontMetrics::AscentDescentWithHacks(
+   int vdmx_ascent = 0, vdmx_descent = 0;
+   bool is_vdmx_valid = false;
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+     BUILDFLAG(IS_FUCHSIA)
+   // Manually digging up VDMX metrics is only applicable when bytecode hinting
+   // using FreeType.  With DirectWrite or CoreText, no bytecode hinting is ever
+@@ -111,7 +113,8 @@ void FontMetrics::AscentDescentWithHacks(
+     ascent = SkScalarRoundToScalar(-metrics.fAscent);
+     descent = SkScalarRoundToScalar(metrics.fDescent);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || \
++    BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+     BUILDFLAG(IS_FUCHSIA)
+     // When subpixel positioning is enabled, if the descent is rounded down,
+     // the descent part of the glyph may be truncated when displayed in a
+diff --git a/renderer/platform/fonts/font_unique_name_lookup.cc b/renderer/platform/fonts/font_unique_name_lookup.cc
+index c6cef6d2..4f98d9f1 100644
+--- a/renderer/platform/fonts/font_unique_name_lookup.cc
++++ b/renderer/platform/fonts/font_unique_name_lookup.cc
+@@ -9,7 +9,7 @@
+ #if BUILDFLAG(IS_ANDROID)
+ #include "third_party/blink/public/mojom/font_unique_name_lookup/font_unique_name_lookup.mojom-blink.h"
+ #include "third_party/blink/renderer/platform/fonts/android/font_unique_name_lookup_android.h"
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ #include "third_party/blink/renderer/platform/fonts/linux/font_unique_name_lookup_linux.h"
+ #elif BUILDFLAG(IS_WIN)
+ #include "third_party/blink/renderer/platform/fonts/win/font_unique_name_lookup_win.h"
+@@ -24,7 +24,7 @@ std::unique_ptr<FontUniqueNameLookup>
+ FontUniqueNameLookup::GetPlatformUniqueNameLookup() {
+ #if BUILDFLAG(IS_ANDROID)
+   return std::make_unique<FontUniqueNameLookupAndroid>();
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   return std::make_unique<FontUniqueNameLookupLinux>();
+ #elif BUILDFLAG(IS_WIN)
+   return std::make_unique<FontUniqueNameLookupWin>();
+diff --git a/renderer/platform/fonts/skia/font_cache_skia.cc b/renderer/platform/fonts/skia/font_cache_skia.cc
+index 4591b5f6..a46e8e19 100644
+--- a/renderer/platform/fonts/skia/font_cache_skia.cc
++++ b/renderer/platform/fonts/skia/font_cache_skia.cc
+@@ -304,7 +304,8 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+   std::string name;
+ 
+   sk_sp<SkTypeface> typeface;
+-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) || \
++    BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   bool noto_color_emoji_from_gmscore = false;
+ #if BUILDFLAG(IS_ANDROID)
+   // Use the unique local matching pathway for fetching Noto Color Emoji Compat

@@ -1,0 +1,23 @@
+From 2fe5a52e786394f004a94eb6b80d2488d53367e7 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:11 -0600
+Subject: [PATCH] AIX: count as Linux in test configurations
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/gpu_test_config.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/config/gpu_test_config.cc b/config/gpu_test_config.cc
+index 64e672a..febc0c2 100644
+--- a/config/gpu_test_config.cc
++++ b/config/gpu_test_config.cc
+@@ -27,7 +27,7 @@ namespace {
+ GPUTestConfig::OS GetCurrentOS() {
+ #if BUILDFLAG(IS_CHROMEOS)
+   return GPUTestConfig::kOsChromeOS;
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_OPENBSD)
++#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_OPENBSD) || BUILDFLAG(IS_AIX)
+   return GPUTestConfig::kOsLinux;
+ #elif BUILDFLAG(IS_WIN)
+   int32_t major_version = 0;

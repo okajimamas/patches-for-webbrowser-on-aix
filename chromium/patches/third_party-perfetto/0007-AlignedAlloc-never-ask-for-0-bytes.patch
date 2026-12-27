@@ -1,0 +1,26 @@
+From 9f751a980e222d09a7494eaadf4f0e9a6553f768 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 08:12:27 -0600
+Subject: [PATCH] AlignedAlloc: never ask for 0 bytes
+
+AIX returns a null pointer for that.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/base/utils.cc | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/base/utils.cc b/src/base/utils.cc
+index 682c702e..c54fb298 100644
+--- a/src/base/utils.cc
++++ b/src/base/utils.cc
+@@ -350,7 +350,8 @@ void* AlignedAlloc(size_t alignment, size_t size) {
+ #else
+   // aligned_alloc() has been introduced in Android only in API 28.
+   // Also NaCl and Fuchsia seems to have only posix_memalign().
+-  ignore_result(posix_memalign(&res, alignment, size));
++  // A size of 0 gives a null pointer on some systems, such as AIX.
++  ignore_result(posix_memalign(&res, alignment, size ? size : 1));
+ #endif
+   PERFETTO_CHECK(res);
+   return res;

@@ -1,0 +1,39 @@
+From d9490671b6111bf3fc97277457fc516cee0695e7 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Thu, 24 Dec 2026 08:41:57 -0600
+Subject: [PATCH] Do not limit AIX to 50 sockets
+
+AIX was left out when the socket limit was derived from RLIMIT_NOFILE, so
+it kept the minimum of 50. Pages with many hosts, some of which do not
+answer, used up all of them and every other request had to wait.
+getrlimit and setrlimit work on AIX as on other Unix systems.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ netwerk/base/nsSocketTransportService2.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/netwerk/base/nsSocketTransportService2.cpp b/netwerk/base/nsSocketTransportService2.cpp
+index d03eea6215..dd2bfb5ce0 100644
+--- a/netwerk/base/nsSocketTransportService2.cpp
++++ b/netwerk/base/nsSocketTransportService2.cpp
+@@ -1740,14 +1740,14 @@ nsSocketTransportService::GetSendBufferSize(int32_t* value) {
+ 
+ #if defined(XP_WIN)
+ #  include <windows.h>
+-#elif defined(XP_UNIX) && !defined(AIX) && !defined(NEXTSTEP) && !defined(QNX)
++#elif defined(XP_UNIX) && !defined(NEXTSTEP) && !defined(QNX)
+ #  include <sys/resource.h>
+ #endif
+ 
+ PRStatus nsSocketTransportService::DiscoverMaxCount() {
+   gMaxCount = SOCKET_LIMIT_MIN;
+ 
+-#if defined(XP_UNIX) && !defined(AIX) && !defined(NEXTSTEP) && !defined(QNX)
++#if defined(XP_UNIX) && !defined(NEXTSTEP) && !defined(QNX)
+   // On unix and os x network sockets and file
+   // descriptors are the same. OS X comes defaulted at 256,
+   // most linux at 1000. We can reliably use [sg]rlimit to
+-- 
+2.51.2
+

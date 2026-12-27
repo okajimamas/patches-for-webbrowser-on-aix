@@ -1,0 +1,45 @@
+From d27b080d7bf49fab7e8802f8645d55ece934ce18 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:49:04 -0600
+Subject: [PATCH] Announce AVIF only when it is built
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/network/accept_header_browsertest.cc | 2 +-
+ common/content_constants_internal.h          | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/browser/network/accept_header_browsertest.cc b/browser/network/accept_header_browsertest.cc
+index 31b9d49..0140e85 100644
+--- a/browser/network/accept_header_browsertest.cc
++++ b/browser/network/accept_header_browsertest.cc
+@@ -75,7 +75,7 @@ class AcceptHeaderTest : public ContentBrowserTest {
+       result.append("image/jxl,");
+     }
+ #endif
+-#if BUILDFLAG(ENABLE_AV1_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER)
+     result.append("image/avif,");
+ #endif
+     return result;
+diff --git a/common/content_constants_internal.h b/common/content_constants_internal.h
+index 428bead..e88c007 100644
+--- a/common/content_constants_internal.h
++++ b/common/content_constants_internal.h
+@@ -22,14 +22,14 @@ inline constexpr base::ByteSize kMaxLengthOfDataURLString = base::MiBU(20);
+ // Accept header used for frame requests.
+ // Note: JXL inclusion is determined at runtime via features::kJXLImageFormat.
+ // These constants provide the base values with and without JXL.
+-#if BUILDFLAG(ENABLE_AV1_DECODER) && BUILDFLAG(ENABLE_JXL_DECODER)
++#if BUILDFLAG(ENABLE_AVIF_DECODER) && BUILDFLAG(ENABLE_JXL_DECODER)
+ inline constexpr char kFrameAcceptHeaderValue[] =
+     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
+     "image/webp,image/apng,*/*;q=0.8";
+ inline constexpr char kFrameAcceptHeaderValueWithJxl[] =
+     "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,"
+     "image/avif,image/webp,image/apng,*/*;q=0.8";
+-#elif BUILDFLAG(ENABLE_AV1_DECODER)
++#elif BUILDFLAG(ENABLE_AVIF_DECODER)
+ inline constexpr char kFrameAcceptHeaderValue[] =
+     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
+     "image/webp,image/apng,*/*;q=0.8";

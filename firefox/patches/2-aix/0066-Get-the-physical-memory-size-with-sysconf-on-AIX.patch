@@ -1,0 +1,47 @@
+From 61da9d654665f9045494daeed02dd5cb3ec67421 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 22:44:52 -0600
+Subject: [PATCH] Get the physical memory size with sysconf on AIX
+
+The ODM lookup of sys0/realmem returned nothing in Firefox, so memsize was missing and about:support stayed empty.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ nsprpub/pr/src/misc/prsystem.c | 14 ++++----------
+ 1 file changed, 4 insertions(+), 10 deletions(-)
+
+diff --git a/nsprpub/pr/src/misc/prsystem.c b/nsprpub/pr/src/misc/prsystem.c
+index 4a0b52acd2..39a84502d6 100644
+--- a/nsprpub/pr/src/misc/prsystem.c
++++ b/nsprpub/pr/src/misc/prsystem.c
+@@ -34,8 +34,7 @@
+ #endif
+ 
+ #if defined(AIX)
+-#  include <cf.h>
+-#  include <sys/cfgodm.h>
++#  include <unistd.h>
+ #endif
+ 
+ PR_IMPLEMENT(char) PR_GetDirectorySeparator(void) {
+@@ -287,14 +286,9 @@ PR_IMPLEMENT(PRUint64) PR_GetPhysicalMemorySize(void) {
+ 
+ #elif defined(AIX)
+ 
+-  if (odm_initialize() == 0) {
+-    int how_many;
+-    struct CuAt* obj = getattr("sys0", "realmem", 0, &how_many);
+-    if (obj != NULL) {
+-      bytes = (PRUint64)atoi(obj->value) * 1024;
+-      free(obj);
+-    }
+-    odm_terminate();
++  long kilobytes = sysconf(_SC_AIX_REALMEM);
++  if (kilobytes > 0) {
++    bytes = (PRUint64)kilobytes * 1024;
+   }
+ 
+ #else
+-- 
+2.51.2
+

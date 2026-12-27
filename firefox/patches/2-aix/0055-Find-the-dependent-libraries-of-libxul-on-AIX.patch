@@ -1,0 +1,56 @@
+From f5d7f4d30e636fda4b67b11e974cceccdff78f4f Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:31:46 -0600
+Subject: [PATCH] Find the dependent libraries of libxul on AIX
+
+---
+ toolkit/library/build/dependentlibs.py | 26 +++++++++++++++++++++++++-
+ 1 file changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/toolkit/library/build/dependentlibs.py b/toolkit/library/build/dependentlibs.py
+index f8d25ebe20..3573e6acb8 100644
+--- a/toolkit/library/build/dependentlibs.py
++++ b/toolkit/library/build/dependentlibs.py
+@@ -95,6 +95,28 @@ def dependentlibs_mac_objdump(lib):
+     return deps
+ 
+ 
++def dependentlibs_aix_dump(lib):
++    """Returns the list of dependencies declared in the given XCOFF library"""
++    proc = subprocess.Popen(
++        ["/usr/bin/dump", "-X64", "-H", lib],
++        stdout=subprocess.PIPE,
++        universal_newlines=True,
++    )
++    deps = []
++    for line in proc.stdout:
++        # The import file IDs have the following format, where path and member
++        # may be empty:
++        #  index  path  base  member
++        # Index 0 has the library search path instead.
++        tmp = line.split()
++        if len(tmp) > 1 and tmp[0].isdigit() and tmp[0] != "0":
++            names = [name for name in tmp[1:] if not name.startswith("/")]
++            if names and names[0].endswith((".so", ".a")):
++                deps.append(names[0])
++    proc.wait()
++    return deps
++
++
+ def is_skiplisted(dep):
+     # Skip the ICU data DLL because preloading it at startup
+     # leads to startup performance problems because of its excessive
+@@ -140,7 +162,9 @@ def dependentlibs(lib, libpaths, func):
+ def gen_list(output, lib):
+     libpaths = [os.path.join(substs["DIST"], "bin")]
+     binary_type = get_type(lib)
+-    if binary_type == ELF:
++    if substs["OS_ARCH"] == "AIX":
++        func = dependentlibs_aix_dump
++    elif binary_type == ELF:
+         func = dependentlibs_readelf
+     elif binary_type == MACHO:
+         func = dependentlibs_mac_objdump
+-- 
+2.51.2
+

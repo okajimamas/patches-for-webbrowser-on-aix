@@ -1,0 +1,50 @@
+From 3b2251c7cb3c70a2511678d150acfeb6752b2b6d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:21:56 -0600
+Subject: [PATCH] Generate export files for the NSS libraries on AIX
+
+ld took the linker scripts for export files with invalid options.
+---
+ security/generate_mapfile.py | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/security/generate_mapfile.py b/security/generate_mapfile.py
+index 8064d0e366..79a1a893ad 100644
+--- a/security/generate_mapfile.py
++++ b/security/generate_mapfile.py
+@@ -26,14 +26,17 @@ def main(output, input):
+         "GCC_USE_GNU_LD"
+     )
+ 
++    # AIX has export files: one symbol a line, no versions and no semicolons.
++    is_aix = buildconfig.substs["OS_ARCH"] == "AIX"
++
+     with open(input, encoding="utf-8") as f:
+         for line in f:
+             line = line.rstrip()
+             # On everything except MinGW, remove all lines containing ';-'
+             if not is_mingw and ";-" in line:
+                 continue
+-            # On OS X, remove all lines containing ';+'
+-            if is_darwin and ";+" in line:
++            # On OS X and AIX, remove all lines containing ';+'
++            if (is_darwin or is_aix) and ";+" in line:
+                 continue
+             # Remove the string ' DATA '.
+             line = line.replace(" DATA ", "")
+@@ -43,10 +46,10 @@ def main(output, input):
+             # Remove the string ';;'
+             line = line.replace(";;", "")
+             # If a ';' is present, remove everything after it,
+-            # and on OS X, remove it as well.
++            # and on OS X and AIX, remove it as well.
+             i = line.find(";")
+             if i != -1:
+-                if is_darwin or is_mingw:
++                if is_darwin or is_mingw or is_aix:
+                     line = line[:i]
+                 else:
+                     line = line[: i + 1]
+-- 
+2.51.2
+

@@ -1,0 +1,48 @@
+From a569025811623793ff6ba3df23338e52095de136 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:58:18 -0600
+Subject: [PATCH] skcms: Read ICC profiles correctly on big-endian
+ machines
+
+read_big_u16() and read_big_u32() always swapped the bytes. After
+mozilla-bmo1504834-part1.patch of the CentOS Stream / RHEL Firefox package.
+Not yet verified with a real profile.
+---
+ gfx/skia/skia/modules/skcms/skcms.cc | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/gfx/skia/skia/modules/skcms/skcms.cc b/gfx/skia/skia/modules/skcms/skcms.cc
+index 889cef2108..33741191a2 100644
+--- a/gfx/skia/skia/modules/skcms/skcms.cc
++++ b/gfx/skia/skia/modules/skcms/skcms.cc
+@@ -381,9 +381,13 @@ static uint16_t read_big_u16(const uint8_t* ptr) {
+     memcpy(&be, ptr, sizeof(be));
+ #if defined(_MSC_VER)
+     return _byteswap_ushort(be);
++#else
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++    return be;
+ #else
+     return __builtin_bswap16(be);
+ #endif
++#endif
+ }
+ 
+ static uint32_t read_big_u32(const uint8_t* ptr) {
+@@ -391,9 +395,13 @@ static uint32_t read_big_u32(const uint8_t* ptr) {
+     memcpy(&be, ptr, sizeof(be));
+ #if defined(_MSC_VER)
+     return _byteswap_ulong(be);
++#else
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++    return be;
+ #else
+     return __builtin_bswap32(be);
+ #endif
++#endif
+ }
+ 
+ static int32_t read_big_i32(const uint8_t* ptr) {
+-- 
+2.51.2
+

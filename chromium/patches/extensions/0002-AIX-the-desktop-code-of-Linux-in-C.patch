@@ -1,0 +1,374 @@
+From f7bf786c0da297497942c6f74be78e751be23b29 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:21:56 -0600
+Subject: [PATCH] AIX: the desktop code of Linux in C++
+
+Made with aixify.py: BUILDFLAG(IS_LINUX) becomes (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)). Conditions around zygote, crashpad, the sandbox, /proc and /sys are left as they were. Not compiled yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../api/api_browser_context_keyed_service_factories.cc    | 2 +-
+ browser/api/bluetooth/bluetooth_api_utils.cc              | 6 +++---
+ .../api/bluetooth_low_energy/bluetooth_low_energy_api.cc  | 8 ++++----
+ browser/api/management/management_api.cc                  | 2 +-
+ browser/api/messaging/message_service.cc                  | 4 ++--
+ .../networking_private_delegate_factory.cc                | 6 +++---
+ common/command.cc                                         | 2 +-
+ common/command_unittest.cc                                | 2 +-
+ common/features/feature.cc                                | 2 +-
+ renderer/bindings/api_binding_unittest.cc                 | 2 +-
+ renderer/bindings/api_binding_util.cc                     | 2 +-
+ shell/app/shell_main_delegate.cc                          | 4 ++--
+ shell/browser/api/runtime/shell_runtime_api_delegate.cc   | 2 +-
+ shell/browser/shell_browser_main_parts.cc                 | 8 ++++----
+ shell/browser/shell_desktop_controller_aura_unittest.cc   | 2 +-
+ shell/browser/shell_extensions_api_client.cc              | 4 ++--
+ shell/browser/shell_extensions_api_client.h               | 4 ++--
+ 17 files changed, 31 insertions(+), 31 deletions(-)
+
+diff --git a/browser/api/api_browser_context_keyed_service_factories.cc b/browser/api/api_browser_context_keyed_service_factories.cc
+index a86edb8..b63f07f 100644
+--- a/browser/api/api_browser_context_keyed_service_factories.cc
++++ b/browser/api/api_browser_context_keyed_service_factories.cc
+@@ -122,7 +122,7 @@ void EnsureApiBrowserContextKeyedServiceFactoriesBuilt() {
+ #if BUILDFLAG(IS_CHROMEOS)
+   MediaPerceptionAPIManager::GetFactoryInstance();
+ #endif
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN) || \
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN) || \
+     BUILDFLAG(IS_MAC)
+   NetworkingPrivateEventRouterFactory::GetInstance();
+ #endif
+diff --git a/browser/api/bluetooth/bluetooth_api_utils.cc b/browser/api/bluetooth/bluetooth_api_utils.cc
+index 5e069d2..65d4ba5 100644
+--- a/browser/api/bluetooth/bluetooth_api_utils.cc
++++ b/browser/api/bluetooth/bluetooth_api_utils.cc
+@@ -20,7 +20,7 @@ namespace bluetooth = extensions::api::bluetooth;
+ using bluetooth::VendorIdSource;
+ using device::BluetoothDevice;
+ using device::BluetoothDeviceType;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ using device::BluetoothTransport;
+ #endif
+ 
+@@ -94,7 +94,7 @@ bool ConvertDeviceTypeToApi(const BluetoothDeviceType& input,
+   }
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ bool ConvertTransportToApi(const BluetoothTransport& input,
+                            bluetooth::Transport* output) {
+   switch (input) {
+@@ -174,7 +174,7 @@ void BluetoothDeviceToApiDevice(const device::BluetoothDevice& device,
+   }
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   ConvertTransportToApi(device.GetType(), &(out->transport));
+ #endif
+ }
+diff --git a/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc b/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc
+index f3ae14b..c8b0bf0 100644
+--- a/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc
++++ b/browser/api/bluetooth_low_energy/bluetooth_low_energy_api.cc
+@@ -87,7 +87,7 @@ const char kStatusAdvertisementAlreadyExists[] =
+     "An advertisement is already advertising";
+ const char kStatusAdvertisementDoesNotExist[] =
+     "This advertisement does not exist";
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ const char kStatusInvalidAdvertisingInterval[] =
+     "Invalid advertising interval specified.";
+ #endif
+@@ -1178,7 +1178,7 @@ bool BluetoothLowEnergyResetAdvertisingFunction::ParseParams() {
+ }
+ 
+ void BluetoothLowEnergyResetAdvertisingFunction::DoWork() {
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   BluetoothLowEnergyEventRouter* event_router =
+       GetEventRouter(browser_context());
+ 
+@@ -1228,7 +1228,7 @@ bool BluetoothLowEnergySetAdvertisingIntervalFunction::ParseParams() {
+ }
+ 
+ void BluetoothLowEnergySetAdvertisingIntervalFunction::DoWork() {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   BluetoothLowEnergyEventRouter* event_router =
+       GetEventRouter(browser_context());
+   event_router->adapter()->SetAdvertisingInterval(
+@@ -1245,7 +1245,7 @@ void BluetoothLowEnergySetAdvertisingIntervalFunction::DoWork() {
+ 
+ void BluetoothLowEnergySetAdvertisingIntervalFunction::ErrorCallback(
+     device::BluetoothAdvertisement::ErrorCode status) {
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   switch (status) {
+     case device::BluetoothAdvertisement::ErrorCode::
+         ERROR_INVALID_ADVERTISEMENT_INTERVAL:
+diff --git a/browser/api/management/management_api.cc b/browser/api/management/management_api.cc
+index c110c1b..5b66a14 100644
+--- a/browser/api/management/management_api.cc
++++ b/browser/api/management/management_api.cc
+@@ -295,7 +295,7 @@ void AddExtensionInfo(const Extension* source_extension,
+ }
+ 
+ bool PlatformSupportsApprovalFlowForExtensions() {
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_WIN)
+   return true;
+ #else
+diff --git a/browser/api/messaging/message_service.cc b/browser/api/messaging/message_service.cc
+index 355e183..2c1c0f0 100644
+--- a/browser/api/messaging/message_service.cc
++++ b/browser/api/messaging/message_service.cc
+@@ -83,7 +83,7 @@ namespace {
+ 
+ const char kReceivingEndDoesntExistError[] =
+     "Could not establish connection. Receiving end does not exist.";
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+ const char kMissingPermissionError[] =
+     "Access to native messaging requires nativeMessaging permission.";
+@@ -677,7 +677,7 @@ void MessageService::OpenChannelToNativeAppImpl(
+   if (!opener_port->IsValidPort())
+     return;
+ 
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || \
+     BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
+   bool has_permission = extension->permissions_data()->HasAPIPermission(
+       mojom::APIPermissionID::kNativeMessaging);
+diff --git a/browser/api/networking_private/networking_private_delegate_factory.cc b/browser/api/networking_private/networking_private_delegate_factory.cc
+index 950e1ce..a9beb32 100644
+--- a/browser/api/networking_private/networking_private_delegate_factory.cc
++++ b/browser/api/networking_private/networking_private_delegate_factory.cc
+@@ -12,7 +12,7 @@
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "extensions/browser/api/networking_private/networking_private_chromeos.h"
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "extensions/browser/api/networking_private/networking_private_linux.h"
+ #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+ #include "components/wifi/wifi_service.h"
+@@ -63,7 +63,7 @@ NetworkingPrivateDelegateFactory::BuildServiceInstanceForBrowserContext(
+   std::unique_ptr<NetworkingPrivateDelegate> delegate;
+ #if BUILDFLAG(IS_CHROMEOS)
+   delegate = std::make_unique<NetworkingPrivateChromeOS>(browser_context);
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   delegate = std::make_unique<NetworkingPrivateLinux>();
+ #elif BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   std::unique_ptr<wifi::WiFiService> wifi_service(wifi::WiFiService::Create());
+@@ -73,7 +73,7 @@ NetworkingPrivateDelegateFactory::BuildServiceInstanceForBrowserContext(
+   NOTREACHED();
+ #endif
+ 
+-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) || \
++#if BUILDFLAG(IS_CHROMEOS) || (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_WIN) || \
+     BUILDFLAG(IS_MAC)
+   if (ui_factory_) {
+     delegate->set_ui_delegate(ui_factory_->CreateDelegate());
+diff --git a/common/command.cc b/common/command.cc
+index 80bfe17..4e2f1c8 100644
+--- a/common/command.cc
++++ b/common/command.cc
+@@ -117,7 +117,7 @@ std::string Command::CommandPlatform() {
+   return ui::kKeybindingPlatformMac;
+ #elif BUILDFLAG(IS_CHROMEOS)
+   return ui::kKeybindingPlatformChromeOs;
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return ui::kKeybindingPlatformLinux;
+ #elif BUILDFLAG(IS_DESKTOP_ANDROID)
+   // For now, we use linux keybindings on desktop android.
+diff --git a/common/command_unittest.cc b/common/command_unittest.cc
+index 60db28f..ebfc7b3 100644
+--- a/common/command_unittest.cc
++++ b/common/command_unittest.cc
+@@ -241,7 +241,7 @@ TEST(CommandTest, ExtensionCommandParsingFallback) {
+                               ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN);
+   // TODO(https://crbug.com/356905053): Should this be ChromeOS keybindings?
+ 
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_DESKTOP_ANDROID)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_DESKTOP_ANDROID)
+   ui::Accelerator accelerator(ui::VKEY_L,
+                               ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN);
+ #else
+diff --git a/common/features/feature.cc b/common/features/feature.cc
+index 1cc3a14..188e473 100644
+--- a/common/features/feature.cc
++++ b/common/features/feature.cc
+@@ -22,7 +22,7 @@ namespace extensions {
+ Feature::Platform Feature::GetCurrentPlatform() {
+ #if BUILDFLAG(IS_CHROMEOS)
+   return CHROMEOS_PLATFORM;
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return LINUX_PLATFORM;
+ #elif BUILDFLAG(IS_MAC)
+   return MACOSX_PLATFORM;
+diff --git a/renderer/bindings/api_binding_unittest.cc b/renderer/bindings/api_binding_unittest.cc
+index f08ece1..d2d5299 100644
+--- a/renderer/bindings/api_binding_unittest.cc
++++ b/renderer/bindings/api_binding_unittest.cc
+@@ -747,7 +747,7 @@ TEST_F(APIBindingUnittest, TestProperties) {
+   EXPECT_EQ(R"({"subprop1":"some value","subprop2":true})",
+             GetStringPropertyFromObject(binding_object, context, "prop2"));
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   EXPECT_EQ("\"linux\"",
+             GetStringPropertyFromObject(binding_object, context, "linuxOnly"));
+   EXPECT_EQ("undefined",
+diff --git a/renderer/bindings/api_binding_util.cc b/renderer/bindings/api_binding_util.cc
+index 6c86e25..7390949 100644
+--- a/renderer/bindings/api_binding_util.cc
++++ b/renderer/bindings/api_binding_util.cc
+@@ -142,7 +142,7 @@ void InvalidateContext(v8::Local<v8::Context> context) {
+ std::string GetPlatformString() {
+ #if BUILDFLAG(IS_CHROMEOS)
+   return "chromeos";
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   return "linux";
+ #elif BUILDFLAG(IS_MAC)
+   return "mac";
+diff --git a/shell/app/shell_main_delegate.cc b/shell/app/shell_main_delegate.cc
+index 75ce9e9..0a8bc4e 100644
+--- a/shell/app/shell_main_delegate.cc
++++ b/shell/app/shell_main_delegate.cc
+@@ -32,7 +32,7 @@
+ #if BUILDFLAG(IS_WIN)
+ #include "base/base_paths_win.h"
+ #include "base/process/process_info.h"
+-#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+ #include "base/nix/xdg_util.h"
+ #elif BUILDFLAG(IS_MAC)
+ #include "base/base_paths_mac.h"
+@@ -52,7 +52,7 @@ base::FilePath GetDataPath() {
+   }
+ 
+   base::FilePath data_dir;
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_CHROMEOS)
+   std::unique_ptr<base::Environment> env(base::Environment::Create());
+   data_dir = base::nix::GetXDGDirectory(
+       env.get(), base::nix::kXdgConfigHomeEnvVar, base::nix::kDotConfigDir);
+diff --git a/shell/browser/api/runtime/shell_runtime_api_delegate.cc b/shell/browser/api/runtime/shell_runtime_api_delegate.cc
+index 6af0883..359303c 100644
+--- a/shell/browser/api/runtime/shell_runtime_api_delegate.cc
++++ b/shell/browser/api/runtime/shell_runtime_api_delegate.cc
+@@ -45,7 +45,7 @@ void ShellRuntimeAPIDelegate::OpenURL(const GURL& uninstall_url) {}
+ bool ShellRuntimeAPIDelegate::GetPlatformInfo(PlatformInfo* info) {
+ #if BUILDFLAG(IS_CHROMEOS)
+   info->os = api::runtime::PlatformOs::kCros;
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   info->os = api::runtime::PlatformOs::kLinux;
+ #endif
+   return true;
+diff --git a/shell/browser/shell_browser_main_parts.cc b/shell/browser/shell_browser_main_parts.cc
+index 358686f..c82b94b 100644
+--- a/shell/browser/shell_browser_main_parts.cc
++++ b/shell/browser/shell_browser_main_parts.cc
+@@ -48,7 +48,7 @@
+ #include "ui/aura/env.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "device/bluetooth/bluetooth_adapter_factory.h"
+ #include "device/bluetooth/dbus/dbus_bluez_manager_wrapper_linux.h"
+ #endif
+@@ -126,7 +126,7 @@ void ShellBrowserMainParts::PostCreateMainMessageLoop() {
+       switches::kAppShellAllowRoaming)) {
+     network_controller_->SetCellularAllowRoaming(true);
+   }
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   // app_shell doesn't need GTK, so the fake input method context can work.
+   // See crbug.com/381852 and revision fb69f142.
+   // TODO(michaelpg): Verify this works for target environments.
+@@ -135,7 +135,7 @@ void ShellBrowserMainParts::PostCreateMainMessageLoop() {
+   ui::InitializeInputMethodForTesting();
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   bluez::DBusBluezManagerWrapperLinux::Initialize();
+ #endif
+ }
+@@ -269,7 +269,7 @@ void ShellBrowserMainParts::PostDestroyThreads() {
+ #if BUILDFLAG(IS_CHROMEOS)
+   device::BluetoothAdapterFactory::Shutdown();
+   bluez::BluezDBusManager::Shutdown();
+-#elif BUILDFLAG(IS_LINUX)
++#elif (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   device::BluetoothAdapterFactory::Shutdown();
+   bluez::DBusBluezManagerWrapperLinux::Shutdown();
+ #endif
+diff --git a/shell/browser/shell_desktop_controller_aura_unittest.cc b/shell/browser/shell_desktop_controller_aura_unittest.cc
+index 740e155..767f244 100644
+--- a/shell/browser/shell_desktop_controller_aura_unittest.cc
++++ b/shell/browser/shell_desktop_controller_aura_unittest.cc
+@@ -121,7 +121,7 @@ TEST_F(ShellDesktopControllerAuraTest, PowerButton) {
+ // Tests that basic input events are handled and forwarded to the host.
+ // TODO(michaelpg): Test other types of input.
+ // Flaky on Linux dbg.  http://crbug.com/1516907
+-#if BUILDFLAG(IS_LINUX) && !defined(NDEBUG)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) && !defined(NDEBUG)
+ #define MAYBE_InputEvents DISABLED_InputEvents
+ #else
+ #define MAYBE_InputEvents InputEvents
+diff --git a/shell/browser/shell_extensions_api_client.cc b/shell/browser/shell_extensions_api_client.cc
+index 80612bf..4c5c076 100644
+--- a/shell/browser/shell_extensions_api_client.cc
++++ b/shell/browser/shell_extensions_api_client.cc
+@@ -18,7 +18,7 @@
+ #include "extensions/shell/browser/shell_extension_web_contents_observer.h"
+ #include "extensions/shell/browser/shell_virtual_keyboard_delegate.h"
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ #include "extensions/shell/browser/api/file_system/shell_file_system_delegate.h"
+ #endif
+ 
+@@ -76,7 +76,7 @@ ShellExtensionsAPIClient::CreateDisplayInfoProvider() const {
+   return std::make_unique<ShellDisplayInfoProvider>();
+ }
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+ FileSystemDelegate* ShellExtensionsAPIClient::GetFileSystemDelegate() {
+   if (!file_system_delegate_)
+     file_system_delegate_ = std::make_unique<ShellFileSystemDelegate>();
+diff --git a/shell/browser/shell_extensions_api_client.h b/shell/browser/shell_extensions_api_client.h
+index 7a0ffd5..1658fe3 100644
+--- a/shell/browser/shell_extensions_api_client.h
++++ b/shell/browser/shell_extensions_api_client.h
+@@ -42,14 +42,14 @@ class ShellExtensionsAPIClient : public ExtensionsAPIClient {
+       content::BrowserContext* browser_context) const override;
+   std::unique_ptr<DisplayInfoProvider> CreateDisplayInfoProvider()
+       const override;
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   FileSystemDelegate* GetFileSystemDelegate() override;
+ #endif
+   MessagingDelegate* GetMessagingDelegate() override;
+   FeedbackPrivateDelegate* GetFeedbackPrivateDelegate() override;
+ 
+  private:
+-#if BUILDFLAG(IS_LINUX)
++#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX))
+   std::unique_ptr<FileSystemDelegate> file_system_delegate_;
+ #endif
+   std::unique_ptr<MessagingDelegate> messaging_delegate_;

@@ -1,0 +1,454 @@
+From 3c5ee55fbc5723466182bb3ca7d04c4bf706af52 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 01:36:06 -0600
+Subject: [PATCH] Keep the words of private windows out of Mozc's memory on AIX
+
+Private windows get a Mozc of their own with a temporary directory, which is deleted when the last private window is closed. It starts with the settings and the user dictionary of the normal one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/ui/views/mozc_client.cc               | 105 +++++++++++++++++-
+ browser/ui/views/mozc_client.h                |  12 +-
+ browser/ui/views/mozc_input_method_context.cc |  94 ++++++++++++++--
+ browser/ui/views/mozc_input_method_context.h  |  11 ++
+ 4 files changed, 205 insertions(+), 17 deletions(-)
+
+diff --git a/browser/ui/views/mozc_client.cc b/browser/ui/views/mozc_client.cc
+index fc50fe6af..9b50a8033 100644
+--- a/browser/ui/views/mozc_client.cc
++++ b/browser/ui/views/mozc_client.cc
+@@ -7,6 +7,7 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <poll.h>
++#include <signal.h>
+ #include <unistd.h>
+ 
+ #include <algorithm>
+@@ -14,6 +15,7 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/environment.h"
++#include "base/files/file_enumerator.h"
+ #include "base/files/file_util.h"
+ #include "base/files/scoped_file.h"
+ #include "base/functional/bind.h"
+@@ -39,6 +41,8 @@ constexpr base::TimeDelta kGreetingTimeout = base::Seconds(5);
+ // The helper itself gives up after about 40 seconds.
+ constexpr base::TimeDelta kFirstKeyTimeout = base::Seconds(45);
+ 
++constexpr char kPrivatePrefix[] = "MozcPrivate";
++
+ constexpr size_t kMaxAnswer = 1 << 20;
+ constexpr int kMaxDepth = 32;
+ 
+@@ -164,6 +168,49 @@ size_t OffsetOfCharacter(std::u16string_view text, size_t characters) {
+   return offset;
+ }
+ 
++// Returns the directory where Mozc keeps the settings of the user.
++base::FilePath GetSettingsDirectory(const base::FilePath& data_directory) {
++  const base::FilePath home = base::GetHomeDir();
++  std::vector<base::FilePath> directories = {home.Append(".mozc")};
++  if (std::optional<std::string> config =
++          base::Environment::Create()->GetVar("XDG_CONFIG_HOME")) {
++    directories.push_back(base::FilePath(*config).Append("mozc"));
++  } else {
++    directories.push_back(home.Append(".config/mozc"));
++  }
++  directories.push_back(data_directory.Append("mozc"));
++  for (const base::FilePath& directory : directories) {
++    if (base::DirectoryExists(directory)) {
++      return directory;
++    }
++  }
++  return base::FilePath();
++}
++
++// Makes a home directory with the settings of the user, but without the words
++// that were learned.
++base::FilePath MakePrivateDirectory(const base::FilePath& data_directory) {
++  base::FilePath directory;
++  if (!base::CreateTemporaryDirInDir(data_directory.DirName(), kPrivatePrefix,
++                                     &directory)) {
++    return base::FilePath();
++  }
++  const base::FilePath mozc = directory.Append("mozc");
++  if (!base::SetPosixFilePermissions(directory, 0700) ||
++      !base::CreateDirectory(mozc) ||
++      !base::SetPosixFilePermissions(mozc, 0700)) {
++    base::DeletePathRecursively(directory);
++    return base::FilePath();
++  }
++  const base::FilePath settings = GetSettingsDirectory(data_directory);
++  for (const char* name : {"config1.db", "user_dictionary.db"}) {
++    if (!settings.empty() && base::PathExists(settings.Append(name))) {
++      base::CopyFile(settings.Append(name), mozc.Append(name));
++    }
++  }
++  return directory;
++}
++
+ }  // namespace
+ 
+ MozcOutput::MozcOutput() = default;
+@@ -178,8 +225,19 @@ struct MozcClient::Connection {
+     input.reset();
+     output.reset();
+     if (process.IsValid()) {
++      if (!private_directory.empty()) {
++        // The helper leads a process group, which has the server too. Nothing
++        // of them is worth saving.
++        kill(-process.Pid(), SIGKILL);
++      }
+       base::EnsureProcessTerminated(std::move(process));
+     }
++    if (!private_directory.empty()) {
++      base::ThreadPool::PostTask(
++          FROM_HERE,
++          {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
++          base::GetDeletePathRecursivelyCallback(private_directory));
++    }
+   }
+ 
+   std::optional<std::string> ReadLine(base::TimeDelta timeout) {
+@@ -251,6 +309,8 @@ struct MozcClient::Connection {
+   std::string buffer;
+   std::string session;
+   int next_id = 0;
++  // Deleted at the end. Empty if this isn't private.
++  base::FilePath private_directory;
+ };
+ 
+ MozcClient::MozcClient() = default;
+@@ -305,20 +365,49 @@ std::optional<MozcOutput> MozcClient::ParseOutput(std::string_view line) {
+ }
+ 
+ void MozcClient::Start(const base::FilePath& data_directory,
++                       bool is_private,
+                        base::OnceCallback<void(bool)> callback) {
+   starting_ = true;
+   base::ThreadPool::PostTaskAndReplyWithResult(
+       FROM_HERE,
+       {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
+        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+-      base::BindOnce(&MozcClient::Connect, data_directory),
++      base::BindOnce(&MozcClient::Connect, data_directory, is_private),
+       base::BindOnce(&MozcClient::OnConnected, weak_factory_.GetWeakPtr(),
+                      std::move(callback)));
+ }
+ 
++void MozcClient::Stop() {
++  // A connection that is still being made is dropped when it is ready.
++  weak_factory_.InvalidateWeakPtrs();
++  starting_ = false;
++  connection_.reset();
++}
++
++// static
++void MozcClient::DeleteOldPrivateData(const base::FilePath& data_directory) {
++  // The names are read now, so that a client that starts later is safe.
++  base::ThreadPool::PostTask(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(
++          [](const base::FilePath& directory, base::Time start) {
++            base::FileEnumerator files(directory, /*recursive=*/false,
++                                       base::FileEnumerator::DIRECTORIES,
++                                       base::StrCat({kPrivatePrefix, "*"}));
++            for (base::FilePath path = files.Next(); !path.empty();
++                 path = files.Next()) {
++              if (files.GetInfo().GetLastModifiedTime() < start) {
++                base::DeletePathRecursively(path);
++              }
++            }
++          },
++          data_directory.DirName(), base::Time::Now() - base::Seconds(2)));
++}
++
+ // static
+ std::unique_ptr<MozcClient::Connection> MozcClient::Connect(
+-    base::FilePath data_directory) {
++    base::FilePath data_directory,
++    bool is_private) {
+   base::ScopedFD child_input, child_output;
+   auto connection = std::make_unique<Connection>();
+   if (!base::CreatePipe(&child_input, &connection->input) ||
+@@ -333,7 +422,17 @@ std::unique_ptr<MozcClient::Connection> MozcClient::Connect(
+                           {null.get(), STDERR_FILENO}};
+   // Mozc keeps its dictionary in the home directory, where other programs of
+   // the user find it too.
+-  if (!base::Environment::Create()->HasVar("XDG_CONFIG_HOME") &&
++  if (is_private) {
++    connection->private_directory = MakePrivateDirectory(data_directory);
++    if (connection->private_directory.empty()) {
++      LOG(ERROR) << "No directory for private input";
++      return nullptr;
++    }
++    options.new_process_group = true;
++    options.environment["HOME"] = connection->private_directory.value();
++    options.environment["XDG_CONFIG_HOME"] =
++        connection->private_directory.value();
++  } else if (!base::Environment::Create()->HasVar("XDG_CONFIG_HOME") &&
+       !base::PathIsWritable(base::GetHomeDir())) {
+     if (!base::CreateDirectory(data_directory) ||
+         !base::SetPosixFilePermissions(data_directory, 0700)) {
+diff --git a/browser/ui/views/mozc_client.h b/browser/ui/views/mozc_client.h
+index 3e0911233..8a962368f 100644
+--- a/browser/ui/views/mozc_client.h
++++ b/browser/ui/views/mozc_client.h
+@@ -60,9 +60,16 @@ class MozcClient {
+   // Starts the helper on another thread. The first key also starts the
+   // conversion server, which can take long if something is wrong, so it is sent
+   // there too. `data_directory` keeps Mozc's data if the home directory can't
+-  // be written to.
++  // be written to. A private client has a conversion server of its own, which
++  // knows the user's settings and dictionary, but whose data is deleted when the
++  // client stops.
+   void Start(const base::FilePath& data_directory,
++             bool is_private,
+              base::OnceCallback<void(bool)> callback);
++  void Stop();
++
++  // Deletes what private clients of a browser that crashed have left.
++  static void DeleteOldPrivateData(const base::FilePath& data_directory);
+ 
+   bool ready() const { return !!connection_; }
+   bool starting() const { return starting_; }
+@@ -77,7 +84,8 @@ class MozcClient {
+  private:
+   struct Connection;
+ 
+-  static std::unique_ptr<Connection> Connect(base::FilePath data_directory);
++  static std::unique_ptr<Connection> Connect(base::FilePath data_directory,
++                                             bool is_private);
+   void OnConnected(base::OnceCallback<void(bool)> callback,
+                    std::unique_ptr<Connection> connection);
+ 
+diff --git a/browser/ui/views/mozc_input_method_context.cc b/browser/ui/views/mozc_input_method_context.cc
+index cf7cb8e47..6009b1e3e 100644
+--- a/browser/ui/views/mozc_input_method_context.cc
++++ b/browser/ui/views/mozc_input_method_context.cc
+@@ -15,6 +15,10 @@
+ #include "base/path_service.h"
+ #include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/mozc_client.h"
+ #include "chrome/common/chrome_paths.h"
+ #include "content/public/browser/browser_thread.h"
+@@ -43,6 +47,7 @@
+ #include "ui/views/controls/label.h"
+ #include "ui/views/layout/box_layout_view.h"
+ #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
++#include "ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h"
+ #include "ui/views/widget/widget.h"
+ 
+ namespace {
+@@ -51,6 +56,9 @@ namespace {
+ // focus moves to another window.
+ struct Shared {
+   MozcClient client;
++  // For private windows, and the number of windows that use it.
++  MozcClient private_client;
++  int private_users = 0;
+   bool on = false;
+ };
+ 
+@@ -304,6 +312,10 @@ MozcInputMethodContext::~MozcInputMethodContext() {
+   if (aura::Env::HasInstance()) {
+     aura::Env::GetInstance()->RemoveEventObserver(this);
+   }
++  if (composing_) {
++    GetClient().ResetSession();
++  }
++  SetPrivate(false);
+ }
+ 
+ // static
+@@ -311,6 +323,7 @@ void MozcInputMethodContext::Install() {
+   if (!MozcClient::IsInstalled()) {
+     return;
+   }
++  MozcClient::DeleteOldPrivateData(GetDataDirectory());
+   ui::GetInputMethodContextFactoryForOzone() = base::BindRepeating(
+       [](ui::LinuxInputMethodContextDelegate* delegate)
+           -> std::unique_ptr<ui::LinuxInputMethodContext> {
+@@ -361,7 +374,7 @@ void MozcInputMethodContext::OnEvent(const ui::Event& event) {
+ bool MozcInputMethodContext::MustWait(const ui::KeyEvent& event) const {
+   const Shared& shared = GetShared();
+   if (event.type() != ui::EventType::kKeyPressed || IsSwitch(event) ||
+-      !shared.on || !shared.client.ready() ||
++      !shared.on || !GetClient().ready() ||
+       GetMozcKey(event, composing_).empty()) {
+     return false;
+   }
+@@ -492,14 +505,19 @@ bool MozcInputMethodContext::Handle(const ui::KeyEvent& key_event) {
+     return true;
+   }
+   Shared& shared = GetShared();
+-  if (!shared.on || !shared.client.ready()) {
++  if (!shared.on) {
++    return false;
++  }
++  if (!GetClient().ready()) {
++    // The other kind of window was used until now.
++    StartClient();
+     return false;
+   }
+   const std::string key = GetMozcKey(key_event, composing_);
+   if (key.empty()) {
+     return false;
+   }
+-  const std::optional<MozcOutput> output = shared.client.SendKey(key);
++  const std::optional<MozcOutput> output = GetClient().SendKey(key);
+   if (!output) {
+     // The key goes to the page as it is. Switching on again starts Mozc anew.
+     shared.on = false;
+@@ -531,7 +549,7 @@ void MozcInputMethodContext::Reset() {
+   window_.reset();
+   if (composing_) {
+     composing_ = false;
+-    GetShared().client.ResetSession();
++    GetClient().ResetSession();
+   }
+ }
+ 
+@@ -540,6 +558,9 @@ void MozcInputMethodContext::UpdateFocus(
+     ui::TextInputType old_type,
+     const TextInputClientAttributes& new_client_attributes,
+     ui::TextInputClient::FocusReason reason) {
++  if (has_client) {
++    UpdatePrivate();
++  }
+   usable_ =
+       has_client &&
+       new_client_attributes.input_type != ui::TEXT_INPUT_TYPE_NONE &&
+@@ -548,6 +569,8 @@ void MozcInputMethodContext::UpdateFocus(
+       !(new_client_attributes.flags & ui::TEXT_INPUT_FLAG_HAS_BEEN_PASSWORD);
+   if (!usable_) {
+     Reset();
++  } else if (GetShared().on) {
++    StartClient();
+   }
+ }
+ 
+@@ -556,18 +579,65 @@ MozcInputMethodContext::GetVirtualKeyboardController() {
+   return nullptr;
+ }
+ 
++void MozcInputMethodContext::UpdatePrivate() {
++  if (composing_) {
++    // The text stays with the client that has it.
++    return;
++  }
++  aura::Window* window =
++      views::DesktopWindowTreeHostPlatform::GetContentWindowForWidget(
++          delegate_->GetClientWindowKey());
++  for (views::Widget* widget =
++           window ? views::Widget::GetWidgetForNativeWindow(window) : nullptr;
++       widget; widget = widget->parent()) {
++    if (BrowserView* view = BrowserView::GetBrowserViewForNativeWindow(
++            widget->GetNativeWindow())) {
++      SetPrivate(view->GetProfile()->IsOffTheRecord());
++      return;
++    }
++  }
++  // Another window, such as a dialog. It may belong to any browser window.
++  ProfileManager* manager =
++      g_browser_process ? g_browser_process->profile_manager() : nullptr;
++  SetPrivate(manager &&
++             std::ranges::any_of(manager->GetLoadedProfiles(),
++                                 &Profile::HasAnyOffTheRecordProfile));
++}
++
++void MozcInputMethodContext::SetPrivate(bool is_private) {
++  if (private_ == is_private) {
++    return;
++  }
++  private_ = is_private;
++  Shared& shared = GetShared();
++  shared.private_users += is_private ? 1 : -1;
++  if (shared.private_users == 0) {
++    shared.private_client.Stop();
++  }
++}
++
++MozcClient& MozcInputMethodContext::GetClient() const {
++  Shared& shared = GetShared();
++  return private_ ? shared.private_client : shared.client;
++}
++
++void MozcInputMethodContext::StartClient() {
++  MozcClient& client = GetClient();
++  if (client.ready() || client.starting()) {
++    return;
++  }
++  client.Start(GetDataDirectory(), private_, base::BindOnce([](bool success) {
++                 if (!success) {
++                   GetShared().on = false;
++                 }
++               }));
++}
++
+ void MozcInputMethodContext::Toggle() {
+   Shared& shared = GetShared();
+   shared.on = !shared.on;
+   if (shared.on) {
+-    if (!shared.client.ready() && !shared.client.starting()) {
+-      shared.client.Start(GetDataDirectory(),
+-                          base::BindOnce([](bool success) {
+-                            if (!success) {
+-                              GetShared().on = false;
+-                            }
+-                          }));
+-    }
++    StartClient();
+     return;
+   }
+   if (composing_) {
+diff --git a/browser/ui/views/mozc_input_method_context.h b/browser/ui/views/mozc_input_method_context.h
+index 4ec4471d3..f8679ec17 100644
+--- a/browser/ui/views/mozc_input_method_context.h
++++ b/browser/ui/views/mozc_input_method_context.h
+@@ -19,6 +19,7 @@
+ #include "ui/events/event_observer.h"
+ #include "ui/gfx/geometry/rect.h"
+ 
++class MozcClient;
+ struct MozcOutput;
+ 
+ namespace content {
+@@ -35,6 +36,9 @@ class Widget;
+ // A page tells the browser a little later that the focus has moved to another
+ // field. So that no key of a password gets to Mozc, keys that may follow such a
+ // change wait until the page is known to be up to date.
++//
++// Private windows have a Mozc of their own, which forgets everything when the
++// last of them is closed.
+ class MozcInputMethodContext : public ui::LinuxInputMethodContext,
+                                public ui::EventObserver {
+  public:
+@@ -81,6 +85,12 @@ class MozcInputMethodContext : public ui::LinuxInputMethodContext,
+   // Gives the page a key that has waited.
+   void SendToPage(ui::KeyEvent event);
+ 
++  // Looks whether this belongs to a private window.
++  void UpdatePrivate();
++  void SetPrivate(bool is_private);
++  MozcClient& GetClient() const;
++  void StartClient();
++
+   void Toggle();
+   void ShowText(const MozcOutput& output);
+   void ShowCandidates(const MozcOutput& output);
+@@ -91,6 +101,7 @@ class MozcInputMethodContext : public ui::LinuxInputMethodContext,
+   // true for passwords.
+   bool usable_ = false;
+   bool composing_ = false;
++  bool private_ = false;
+   // Whether the focus may have moved since the last answer of the page.
+   bool focus_unknown_ = true;
+   std::vector<ui::KeyEvent> waiting_keys_;

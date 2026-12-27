@@ -1,0 +1,23 @@
+From 040681c738b921e158ad303e4006e9a8d6ee4489 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 06:30:51 -0600
+Subject: [PATCH] AIX: find the clang runtime libraries
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ config/clang/BUILD.gn | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/config/clang/BUILD.gn b/config/clang/BUILD.gn
+index 5031ea2..5aac32c 100644
+--- a/config/clang/BUILD.gn
++++ b/config/clang/BUILD.gn
+@@ -224,6 +224,8 @@ template("clang_lib") {
+         } else {
+           assert(false)  # Unhandled cpu type
+         }
++      } else if (current_os == "aix") {
++        _dir = "powerpc64-ibm-aix"
+       } else {
+         assert(false)  # Unhandled target platform
+       }

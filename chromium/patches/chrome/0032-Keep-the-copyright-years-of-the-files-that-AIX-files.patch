@@ -1,0 +1,53 @@
+From 7f350f8fe6930cb094c8c634890fa6327e7acd51 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 03:19:27 -0600
+Subject: [PATCH] Keep the copyright years of the files that AIX files follow
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../api/image_writer_private/removable_storage_provider_aix.cc  | 2 +-
+ .../media/router/discovery/discovery_network_list_wifi_aix.cc   | 2 +-
+ browser/notifications/notification_platform_bridge_aix.cc       | 2 +-
+ browser/platform_util_aix.cc                                    | 2 +-
+ 4 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc b/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc
+index ab40dfee2..86f4e0b4e 100644
+--- a/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc
++++ b/browser/extensions/api/image_writer_private/removable_storage_provider_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2013 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/browser/media/router/discovery/discovery_network_list_wifi_aix.cc b/browser/media/router/discovery/discovery_network_list_wifi_aix.cc
+index 0db579681..5c7124993 100644
+--- a/browser/media/router/discovery/discovery_network_list_wifi_aix.cc
++++ b/browser/media/router/discovery/discovery_network_list_wifi_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2017 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/browser/notifications/notification_platform_bridge_aix.cc b/browser/notifications/notification_platform_bridge_aix.cc
+index ac0e3a984..745e80939 100644
+--- a/browser/notifications/notification_platform_bridge_aix.cc
++++ b/browser/notifications/notification_platform_bridge_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2017 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+diff --git a/browser/platform_util_aix.cc b/browser/platform_util_aix.cc
+index 834325272..05ef72776 100644
+--- a/browser/platform_util_aix.cc
++++ b/browser/platform_util_aix.cc
+@@ -1,4 +1,4 @@
+-// Copyright 2026 The Chromium Authors
++// Copyright 2012 The Chromium Authors
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 

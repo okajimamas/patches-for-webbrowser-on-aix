@@ -1,0 +1,26 @@
+From ace9f224308b330f961bc66ef21dc04aed005e10 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 11:18:10 -0600
+Subject: [PATCH] AIX: no OpenGL
+
+The null renderer and the shader translator stay.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gni/angle.gni | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/gni/angle.gni b/gni/angle.gni
+index a367e0c..7696da7 100644
+--- a/gni/angle.gni
++++ b/gni/angle.gni
+@@ -202,7 +202,8 @@ declare_args() {
+   angle_enable_gl =
+       (ozone_platform_drm || ozone_platform_wayland || !is_linux ||
+        ((angle_use_x11 && !is_chromeos) || angle_use_wayland || is_castos)) &&
+-      !is_fuchsia && !angle_is_winuwp && !is_win_arm64 && !is_ios
++      !is_fuchsia && !angle_is_winuwp && !is_win_arm64 && !is_ios &&
++      current_os != "aix"
+ 
+   angle_enable_vulkan =
+       angle_has_build &&

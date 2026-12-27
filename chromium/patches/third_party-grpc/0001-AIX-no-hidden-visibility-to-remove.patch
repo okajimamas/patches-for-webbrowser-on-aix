@@ -1,0 +1,388 @@
+From c83667738efa0832f1334fca23dfd10899988dae Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 04:16:21 -0600
+Subject: [PATCH] AIX: no hidden visibility to remove
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 136 +++++++++++++++++++++++++++++++++++++++++--------------
+ 1 file changed, 102 insertions(+), 34 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 065d164..8b0ffbb 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1548,7 +1548,9 @@ source_set("grpc++_h") {
+   ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2406,7 +2408,9 @@ source_set("grpc++_cc") {
+   ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2509,7 +2513,9 @@ source_set("grpc++_repeated1") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2547,7 +2553,9 @@ source_set("grpc++_repeated2") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2570,7 +2578,9 @@ source_set("grpc++_repeated3") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2591,7 +2601,9 @@ source_set("grpc++_repeated4") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2609,7 +2621,9 @@ source_set("address_sorting") {
+   include_dirs = [ "source/third_party/address_sorting/include" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2666,7 +2680,9 @@ source_set("upb_base_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2687,7 +2703,9 @@ source_set("upb_hash_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2714,7 +2732,9 @@ source_set("upb_json_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2735,7 +2755,9 @@ source_set("upb_lex_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2754,7 +2776,9 @@ source_set("upb_mem_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2791,7 +2815,9 @@ source_set("upb_message_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2826,7 +2852,9 @@ source_set("upb_message_internal_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2846,7 +2874,9 @@ source_set("upb_message_iterator_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2869,7 +2899,9 @@ source_set("upb_message_compare_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2895,7 +2927,9 @@ source_set("upb_message_copy_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2920,7 +2954,9 @@ source_set("upb_message_promote_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2935,7 +2971,9 @@ source_set("upb_message_split64_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2954,7 +2992,9 @@ source_set("upb_message_types_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -2989,7 +3029,9 @@ source_set("upb_mini_descriptor_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3017,7 +3059,9 @@ source_set("upb_mini_table_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3044,7 +3088,9 @@ source_set("upb_mini_table_internal_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3065,7 +3111,9 @@ source_set("upb_mini_table_compat_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3081,7 +3129,9 @@ source_set("upb_port_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3107,7 +3157,9 @@ source_set("upb_reflection_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3182,7 +3234,9 @@ source_set("upb_reflection_internal_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3208,7 +3262,9 @@ source_set("upb_text_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3236,7 +3292,9 @@ source_set("upb_text_debug_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3261,7 +3319,9 @@ source_set("upb_text_internal_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3296,7 +3356,9 @@ source_set("upb_wire_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3317,7 +3379,9 @@ source_set("upb_wire_reader_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3338,7 +3402,9 @@ source_set("upb_wire_byte_size_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }
+@@ -3356,7 +3422,9 @@ source_set("upb_wire_eps_copy_input_stream_lib") {
+   configs += [ ":grpc_config_private" ]
+   visibility = [ "./*" ]
+   if (!grpc_use_static_linking) {
+-    configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    if (current_os != "aix") {
++      configs -= [ "//build/config/gcc:symbol_visibility_hidden" ]
++    }
+     configs += [ "//build/config/gcc:symbol_visibility_default" ]
+   }
+ }

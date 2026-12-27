@@ -1,0 +1,231 @@
+From 22de81fb52e744cf93ee93950305e2f730d0aea6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 03:39:03 +0000
+Subject: [PATCH] Don't pass small classes by value from JIT code
+
+AIX passes a class that is smaller than a register in the most significant
+bytes of the register. JIT code passes it like an integer, so the callee read
+0. This affected GCThingIndex in GlobalOrEvalDeclInstantiation, so Baseline
+code didn't define global functions, and TypeofEqOperand in TypeOfEqObject.
+
+Use integers in these two signatures. On PPC64, reject such signatures for all
+VM functions, ABI functions and wasm builtins at compile time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ js/src/jit/ABIFunctions.h       | 47 +++++++++++++++++++++++++++++++++
+ js/src/jit/BaselineCodeGen.cpp  |  4 +--
+ js/src/jit/CacheIRCompiler.cpp  |  2 +-
+ js/src/jit/VMFunctionList-inl.h |  3 ++-
+ js/src/jit/VMFunctions.cpp      | 13 ++++++++-
+ js/src/jit/VMFunctions.h        |  5 +++-
+ js/src/wasm/WasmBuiltins.cpp    |  3 +++
+ 7 files changed, 71 insertions(+), 6 deletions(-)
+
+diff --git a/js/src/jit/ABIFunctions.h b/js/src/jit/ABIFunctions.h
+index 1ca203094b..2a1694c8da 100644
+--- a/js/src/jit/ABIFunctions.h
++++ b/js/src/jit/ABIFunctions.h
+@@ -5,6 +5,9 @@
+ #ifndef jit_ABIFunctions_h
+ #define jit_ABIFunctions_h
+ 
++#include <stddef.h>
++#include <type_traits>
++
+ #include "jstypes.h"  // JS_FUNC_TO_DATA_PTR
+ 
+ struct JS_PUBLIC_API JSContext;
+@@ -16,6 +19,46 @@ class JS_PUBLIC_API Value;
+ namespace js {
+ namespace jit {
+ 
++// JIT code passes every argument the way an integer, a pointer or a floating
++// point number is passed. A class or union that is passed by value looks the
++// same to the callee if it fills a register. If it is smaller than a register,
++// this depends on the ABI: AIX puts it in the most significant bytes, unlike an
++// integer. Classes that are returned by value are returned in memory there.
++//
++// PPC64 therefore rejects such signatures at compile time. Use an integer in the
++// signature instead, and convert it in the callee.
++template <typename T>
++constexpr bool IsPassedLikeScalar() {
++#ifdef JS_CODEGEN_PPC64
++  if constexpr (std::is_class_v<T> || std::is_union_v<T>) {
++    return sizeof(T) == sizeof(void*);
++  }
++#endif
++  return true;
++}
++
++template <typename T>
++constexpr bool IsReturnedLikeScalar() {
++#ifdef JS_CODEGEN_PPC64
++  return !std::is_class_v<T> && !std::is_union_v<T>;
++#else
++  return true;
++#endif
++}
++
++template <typename Sig>
++struct IsJitCallableSignature;
++
++template <typename R, typename... Args>
++struct IsJitCallableSignature<R(Args...)> {
++  static constexpr bool value =
++      IsReturnedLikeScalar<R>() && (IsPassedLikeScalar<Args>() && ...);
++};
++
++template <typename R, typename... Args>
++struct IsJitCallableSignature<R (*)(Args...)>
++    : IsJitCallableSignature<R(Args...)> {};
++
+ // This class is used to ensure that all known targets of callWithABI are
+ // registered here. Otherwise, this would raise a static assertion at compile
+ // time.
+@@ -38,6 +81,8 @@ struct ABIFunction {
+   // in the file which is making the call to `callWithABI<Sig, fn>()`.
+   static_assert(ABIFunctionData<Sig, fun>::registered,
+                 "ABI function is not registered.");
++  static_assert(IsJitCallableSignature<Sig>::value,
++                "JIT code can't pass small classes by value.");
+ };
+ 
+ template <typename Sig>
+@@ -59,6 +104,8 @@ struct ABIFunctionSignature {
+   // header in the file which is making the call to `DynamicFunction<Sig>(fn)`.
+   static_assert(ABIFunctionSignatureData<Sig>::registered,
+                 "ABI function signature is not registered.");
++  static_assert(IsJitCallableSignature<Sig>::value,
++                "JIT code can't pass small classes by value.");
+ };
+ 
+ // This is a structure created to ensure that the dynamically computed
+diff --git a/js/src/jit/BaselineCodeGen.cpp b/js/src/jit/BaselineCodeGen.cpp
+index eb1352c2a5..fba5ca4a83 100644
+--- a/js/src/jit/BaselineCodeGen.cpp
++++ b/js/src/jit/BaselineCodeGen.cpp
+@@ -4331,8 +4331,8 @@ bool BaselineCodeGen<Handler>::emit_GlobalOrEvalDeclInstantiation() {
+   masm.loadPtr(frame.addressOfEnvironmentChain(), R0.scratchReg());
+   pushArg(R0.scratchReg());
+ 
+-  using Fn = bool (*)(JSContext*, HandleObject, HandleScript, GCThingIndex);
+-  return callVM<Fn, js::GlobalOrEvalDeclInstantiation>();
++  using Fn = bool (*)(JSContext*, HandleObject, HandleScript, uint32_t);
++  return callVM<Fn, GlobalOrEvalDeclInstantiationFromBaseline>();
+ }
+ 
+ template <typename Handler>
+diff --git a/js/src/jit/CacheIRCompiler.cpp b/js/src/jit/CacheIRCompiler.cpp
+index 567115546b..ac1a7c942a 100644
+--- a/js/src/jit/CacheIRCompiler.cpp
++++ b/js/src/jit/CacheIRCompiler.cpp
+@@ -8518,7 +8518,7 @@ bool CacheIRCompiler::emitLoadTypeOfEqObjectResult(ObjOperandId objId,
+     save.takeUnchecked(scratch);
+     masm.PushRegsInMask(save);
+ 
+-    using Fn = bool (*)(JSObject* obj, TypeofEqOperand operand);
++    using Fn = bool (*)(JSObject* obj, uint8_t rawOperand);
+     masm.setupUnalignedABICall(scratch);
+     masm.passABIArg(obj);
+     masm.move32(Imm32(TypeofEqOperand(type, compareOp).rawValue()), scratch);
+diff --git a/js/src/jit/VMFunctionList-inl.h b/js/src/jit/VMFunctionList-inl.h
+index 7203323dd5..8f6586202a 100644
+--- a/js/src/jit/VMFunctionList-inl.h
++++ b/js/src/jit/VMFunctionList-inl.h
+@@ -214,7 +214,8 @@ namespace jit {
+   _(GetPrototypeOf, js::jit::GetPrototypeOf)                                   \
+   _(GetSparseElementHelper, js::GetSparseElementHelper)                        \
+   _(GlobalDeclInstantiationFromIon, js::jit::GlobalDeclInstantiationFromIon)   \
+-  _(GlobalOrEvalDeclInstantiation, js::GlobalOrEvalDeclInstantiation)          \
++  _(GlobalOrEvalDeclInstantiationFromBaseline,                                 \
++    js::jit::GlobalOrEvalDeclInstantiationFromBaseline)                        \
+   _(HandleDebugTrap, js::jit::HandleDebugTrap)                                 \
+   _(ImplicitThisOperation, js::ImplicitThisOperation)                          \
+   _(ImportMetaOperation, js::ImportMetaOperation)                              \
+diff --git a/js/src/jit/VMFunctions.cpp b/js/src/jit/VMFunctions.cpp
+index c10be376a6..3e54c15888 100644
+--- a/js/src/jit/VMFunctions.cpp
++++ b/js/src/jit/VMFunctions.cpp
+@@ -319,6 +319,8 @@ template <class R, typename... Args>
+ struct VMFunctionDataHelper<R (*)(JSContext*, Args...)>
+     : public VMFunctionData {
+   using Fun = R (*)(JSContext*, Args...);
++  static_assert(IsJitCallableSignature<Fun>::value,
++                "JIT code can't pass small classes by value.");
+ 
+   static constexpr DataType returnType() {
+     return ReturnTypeToDataType<R>::result;
+@@ -1231,6 +1233,14 @@ bool GlobalDeclInstantiationFromIon(JSContext* cx, HandleScript script,
+   return GlobalOrEvalDeclInstantiation(cx, envChain, script, lastFun);
+ }
+ 
++bool GlobalOrEvalDeclInstantiationFromBaseline(JSContext* cx,
++                                               HandleObject envChain,
++                                               HandleScript script,
++                                               uint32_t lastFun) {
++  return GlobalOrEvalDeclInstantiation(cx, envChain, script,
++                                       GCThingIndex(lastFun));
++}
++
+ bool InitFunctionEnvironmentObjects(JSContext* cx, BaselineFrame* frame) {
+   return frame->initFunctionEnvironmentObjects(cx);
+ }
+@@ -2512,8 +2522,9 @@ JSString* TypeOfNameObject(JSObject* obj, JSRuntime* rt) {
+   return TypeName(type, *rt->commonNames);
+ }
+ 
+-bool TypeOfEqObject(JSObject* obj, TypeofEqOperand operand) {
++bool TypeOfEqObject(JSObject* obj, uint8_t rawOperand) {
+   AutoUnsafeCallWithABI unsafe;
++  auto operand = TypeofEqOperand::fromRawValue(rawOperand);
+   bool result = js::TypeOfObject(obj) == operand.type();
+   if (operand.compareOp() == JSOp::Ne) {
+     result = !result;
+diff --git a/js/src/jit/VMFunctions.h b/js/src/jit/VMFunctions.h
+index 2e3fcd9107..a72cf9f939 100644
+--- a/js/src/jit/VMFunctions.h
++++ b/js/src/jit/VMFunctions.h
+@@ -460,6 +460,9 @@ JSObject* CreateGenerator(JSContext* cx, HandleFunction, HandleScript,
+ [[nodiscard]] bool GlobalDeclInstantiationFromIon(JSContext* cx,
+                                                   HandleScript script,
+                                                   const jsbytecode* pc);
++[[nodiscard]] bool GlobalOrEvalDeclInstantiationFromBaseline(
++    JSContext* cx, HandleObject envChain, HandleScript script,
++    uint32_t lastFun);
+ [[nodiscard]] bool InitFunctionEnvironmentObjects(JSContext* cx,
+                                                   BaselineFrame* frame);
+ 
+@@ -595,7 +598,7 @@ bool SetPropertyMegamorphic(JSContext* cx, HandleObject obj, HandleId id,
+ 
+ JSString* TypeOfNameObject(JSObject* obj, JSRuntime* rt);
+ 
+-bool TypeOfEqObject(JSObject* obj, TypeofEqOperand operand);
++bool TypeOfEqObject(JSObject* obj, uint8_t rawOperand);
+ 
+ bool GetPrototypeOf(JSContext* cx, HandleObject target,
+                     MutableHandleValue rval);
+diff --git a/js/src/wasm/WasmBuiltins.cpp b/js/src/wasm/WasmBuiltins.cpp
+index 39ecd3bc00..df3bd59789 100644
+--- a/js/src/wasm/WasmBuiltins.cpp
++++ b/js/src/wasm/WasmBuiltins.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "builtin/Math.h"
+ #include "gc/GC.h"
++#include "jit/ABIFunctions.h"
+ #include "jit/AtomicOperations.h"
+ #include "jit/InlinableNatives.h"
+ #include "jit/JitRuntime.h"
+@@ -1423,6 +1424,8 @@ static void WasmArrayRefsMove(WasmArrayObject* destArrayObject,
+ 
+ template <class F>
+ static inline void* FuncCast(F* funcPtr, ABIFunctionType abiType) {
++  static_assert(IsJitCallableSignature<F>::value,
++                "JIT code can't pass small classes by value.");
+   void* pf = JS_FUNC_TO_DATA_PTR(void*, funcPtr);
+ #ifdef JS_SIMULATOR
+   pf = Simulator::RedirectNativeFunction(pf, abiType);
+-- 
+2.51.2
+

@@ -1,0 +1,23 @@
+From 072afebacffc7e18159f4cd357a4a29df5c4ac57 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:25:45 -0600
+Subject: [PATCH] Use current_os for AIX in BUILD.gn
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 0397f22..95ea7e7 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1816,7 +1816,7 @@ component("base") {
+       "allocator/scheduler_loop_quarantine_config.h",
+       "allocator/scheduler_loop_quarantine_support.h",
+     ]
+-  } else if (is_aix) {
++  } else if (current_os == "aix") {
+     sources += [
+       "allocator/malloc_partition.h",
+       "allocator/partition_alloc_features.cc",

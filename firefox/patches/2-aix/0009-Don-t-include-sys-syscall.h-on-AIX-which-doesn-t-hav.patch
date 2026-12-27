@@ -1,0 +1,28 @@
+From 33400cbc592f3d463de03a2d48cf2c71c490b9e7 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 10:29:35 -0600
+Subject: [PATCH] Don't include <sys/syscall.h> on AIX, which doesn't
+ have it
+
+---
+ mozglue/misc/TimeStamp_posix.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/mozglue/misc/TimeStamp_posix.cpp b/mozglue/misc/TimeStamp_posix.cpp
+index 9137c18cc9..aea122e9e5 100644
+--- a/mozglue/misc/TimeStamp_posix.cpp
++++ b/mozglue/misc/TimeStamp_posix.cpp
+@@ -11,7 +11,9 @@
+ // obtained with this API; see TimeDuration::Resolution;
+ //
+ 
+-#include <sys/syscall.h>
++#if !defined(_AIX)
++#  include <sys/syscall.h>
++#endif
+ #include <time.h>
+ #include <unistd.h>
+ #include <string.h>
+-- 
+2.51.2
+

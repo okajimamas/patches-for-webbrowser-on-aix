@@ -1,0 +1,46 @@
+From 9462746c12d31c48378fd789b3fd508f13fac7a2 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Use the Linux font code of the PDF viewer on AIX
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn                | 2 +-
+ pdfium/pdfium_engine.cc | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 5c85ee2..ec233c5 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -233,7 +233,7 @@ if (enable_pdf) {
+       "//ui/gfx/range",
+     ]
+ 
+-    if (is_linux || is_chromeos) {
++    if (is_linux || is_chromeos || current_os == "aix") {
+       sources += [
+         "pdfium/pdfium_font_helpers.cc",
+         "pdfium/pdfium_font_helpers.h",
+diff --git a/pdfium/pdfium_engine.cc b/pdfium/pdfium_engine.cc
+index 84ac4e8..9b54748 100644
+--- a/pdfium/pdfium_engine.cc
++++ b/pdfium/pdfium_engine.cc
+@@ -118,7 +118,7 @@
+ #include "ui/accessibility/ax_features.mojom-features.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ #include "pdf/pdfium/pdfium_font_linux.h"
+ #endif
+ 
+@@ -635,7 +635,7 @@ void InitializeSDK(bool enable_v8,
+ 
+   FPDF_InitLibraryWithConfig(&config);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+   g_font_mapping_mode = font_mapping_mode;
+   InitializeLinuxFontMapper();
+ #endif

@@ -1,0 +1,32 @@
+From 63ad14380a90f4fb63fa7ca7c65f3b7db381fc9d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 19:59:51 -0600
+Subject: [PATCH] NSS: Fix htole64() of the generic big-endian code in
+ HACL
+
+It only swapped the two 32-bit halves, so the tag of ChaCha20-Poly1305 was
+wrong and TLS connections failed with SSL_ERROR_BAD_MAC_READ. Linux does not
+use this code because it has <endian.h>. Tested against the output of Node.js
+for AES-GCM and ChaCha20-Poly1305 with 6 message lengths, and with HTTPS sites.
+---
+ .../freebl/verified/karamel/include/krml/lowstar_endianness.h | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/security/nss/lib/freebl/verified/karamel/include/krml/lowstar_endianness.h b/security/nss/lib/freebl/verified/karamel/include/krml/lowstar_endianness.h
+index 51dc3bbce7..76e85c9bf5 100644
+--- a/security/nss/lib/freebl/verified/karamel/include/krml/lowstar_endianness.h
++++ b/security/nss/lib/freebl/verified/karamel/include/krml/lowstar_endianness.h
+@@ -118,8 +118,8 @@
+ #define htole64(x)                                           \
+     (__extension__({                                         \
+         uint64_t __temp = (x);                               \
+-        uint32_t __low = htobe32((uint32_t)__temp);          \
+-        uint32_t __high = htobe32((uint32_t)(__temp >> 32)); \
++        uint32_t __low = htole32((uint32_t)__temp);          \
++        uint32_t __high = htole32((uint32_t)(__temp >> 32)); \
+         (((uint64_t)__low) << 32) | __high;                  \
+     }))
+ #define le64toh(x) (htole64((x)))
+-- 
+2.51.2
+

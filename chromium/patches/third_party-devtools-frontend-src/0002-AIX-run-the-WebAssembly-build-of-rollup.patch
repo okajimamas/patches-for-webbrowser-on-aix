@@ -1,0 +1,68 @@
+From ed81293e773c6f6674d2a64abbfc0cfb9f4afb37 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 06:35:43 -0600
+Subject: [PATCH] AIX: run the WebAssembly build of rollup
+
+There is no native rollup for AIX.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ front_end/Images/BUILD.gn                                  | 7 ++++++-
+ front_end/models/live-metrics/web-vitals-injected/BUILD.gn | 7 ++++++-
+ front_end/panels/recorder/injected/BUILD.gn                | 7 ++++++-
+ 3 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/front_end/Images/BUILD.gn b/front_end/Images/BUILD.gn
+index 55ea453c..47e85e5c 100644
+--- a/front_end/Images/BUILD.gn
++++ b/front_end/Images/BUILD.gn
+@@ -28,7 +28,12 @@ node_action("generate_css_vars") {
+ }
+ 
+ node_action("optimize_images") {
+-  script = "node_modules/rollup/dist/bin/rollup"
++  if (current_os == "aix") {
++    # There is no native rollup for AIX; Chromium has the wasm one.
++    script = "../../node/node_modules/@rollup/wasm-node/dist/bin/rollup"
++  } else {
++    script = "node_modules/rollup/dist/bin/rollup"
++  }
+ 
+   _bundled_entrypoint = target_gen_dir + "/Images.prebundle.js"
+   _output_file_location = target_gen_dir + "/Images.js"
+diff --git a/front_end/models/live-metrics/web-vitals-injected/BUILD.gn b/front_end/models/live-metrics/web-vitals-injected/BUILD.gn
+index 9f8095c6..bb444f06 100644
+--- a/front_end/models/live-metrics/web-vitals-injected/BUILD.gn
++++ b/front_end/models/live-metrics/web-vitals-injected/BUILD.gn
+@@ -26,7 +26,12 @@ devtools_module("web-vitals-injected") {
+ }
+ 
+ node_action("bundled_library") {
+-  script = "node_modules/rollup/dist/bin/rollup"
++  if (current_os == "aix") {
++    # There is no native rollup for AIX; Chromium has the wasm one.
++    script = "../../node/node_modules/@rollup/wasm-node/dist/bin/rollup"
++  } else {
++    script = "node_modules/rollup/dist/bin/rollup"
++  }
+ 
+   _bundled_entrypoint = target_gen_dir + "/web-vitals-injected.js"
+   _output_file_location = target_gen_dir + "/web-vitals-injected.generated.js"
+diff --git a/front_end/panels/recorder/injected/BUILD.gn b/front_end/panels/recorder/injected/BUILD.gn
+index 16f5a11a..af656b76 100644
+--- a/front_end/panels/recorder/injected/BUILD.gn
++++ b/front_end/panels/recorder/injected/BUILD.gn
+@@ -55,7 +55,12 @@ devtools_entrypoint("bundle") {
+ }
+ 
+ node_action("bundled_library") {
+-  script = "node_modules/rollup/dist/bin/rollup"
++  if (current_os == "aix") {
++    # There is no native rollup for AIX; Chromium has the wasm one.
++    script = "../../node/node_modules/@rollup/wasm-node/dist/bin/rollup"
++  } else {
++    script = "node_modules/rollup/dist/bin/rollup"
++  }
+ 
+   _bundled_entrypoint = target_gen_dir + "/injected.js"
+   _output_file_location = target_gen_dir + "/injected.generated.js"

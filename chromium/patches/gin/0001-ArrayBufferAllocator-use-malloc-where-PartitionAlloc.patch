@@ -1,0 +1,78 @@
+From 8ae562c4c6d4ff2e0999b16d989b434e22cad15f Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 13:23:54 -0600
+Subject: [PATCH] ArrayBufferAllocator: use malloc() where PartitionAlloc isn't
+ built
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ array_buffer.cc |  7 ++++++-
+ array_buffer.h  | 12 +++++++++++-
+ 2 files changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/array_buffer.cc b/array_buffer.cc
+index 81ac9de..c8146c3 100644
+--- a/array_buffer.cc
++++ b/array_buffer.cc
+@@ -29,7 +29,7 @@
+ namespace gin {
+ 
+ // ArrayBufferAllocator -------------------------------------------------------
+-partition_alloc::PartitionRoot* ArrayBufferAllocator::partition_ = nullptr;
++ArrayBufferAllocator::Partition* ArrayBufferAllocator::partition_ = nullptr;
+ 
+ void* ArrayBufferAllocator::Allocate(size_t length) {
+   constexpr partition_alloc::AllocFlags flags =
+@@ -78,6 +78,7 @@ ArrayBufferAllocator* ArrayBufferAllocator::SharedInstance() {
+ 
+ // static
+ void ArrayBufferAllocator::InitializePartition() {
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
+   partition_alloc::PartitionOptions opts;
+   opts.backup_ref_ptr = partition_alloc::PartitionOptions::kDisabled;
+   opts.use_configurable_pool = partition_alloc::PartitionOptions::kAllowed;
+@@ -86,6 +87,10 @@ void ArrayBufferAllocator::InitializePartition() {
+       partition_allocator(opts);
+ 
+   partition_ = partition_allocator->root();
++#else
++  static Partition partition;
++  partition_ = &partition;
++#endif
+ }
+ 
+ // ArrayBuffer ----------------------------------------------------------------
+diff --git a/array_buffer.h b/array_buffer.h
+index 2cdbc9a..dc3aeaa 100644
+--- a/array_buffer.h
++++ b/array_buffer.h
+@@ -12,10 +12,15 @@
+ #include "base/memory/shared_memory_mapper.h"
+ #include "gin/converter.h"
+ #include "gin/gin_export.h"
++#include "partition_alloc/buildflags.h"
+ #include "partition_alloc/partition_alloc.h"
+ #include "v8/include/v8-array-buffer.h"
+ #include "v8/include/v8-forward.h"
+ 
++#if !PA_BUILDFLAG(USE_PARTITION_ALLOC)
++#include "base/allocator/malloc_partition.h"
++#endif
++
+ namespace gin {
+ 
+ class ArrayBufferAllocator : public v8::ArrayBuffer::Allocator {
+@@ -42,7 +47,12 @@ class ArrayBufferAllocator : public v8::ArrayBuffer::Allocator {
+   // inside of it. For that, PA's ConfigurablePool is created inside the V8
+   // sandbox during initialization of V8, and this partition is then placed
+   // inside the configurable pool during InitializePartition().
+-  static partition_alloc::PartitionRoot* partition_;
++#if PA_BUILDFLAG(USE_PARTITION_ALLOC)
++  using Partition = partition_alloc::PartitionRoot;
++#else
++  using Partition = base::allocator::MallocPartition;
++#endif
++  static Partition* partition_;
+ };
+ 
+ class GIN_EXPORT ArrayBuffer {

@@ -1,0 +1,29 @@
+From 790ee7386ab37e3509610c8b3165c70279a2cc83 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 08:48:47 -0600
+Subject: [PATCH] [maglev] Load the feedback vector flags for OSR with 16 bits
+
+The flags are 16 bits wide; a byte load gets the high half on big endian,
+where the 'OSR in progress' bit isn't.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/maglev/maglev-ir.cc | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/maglev/maglev-ir.cc b/src/maglev/maglev-ir.cc
+index 56110b8..badfb79 100644
+--- a/src/maglev/maglev-ir.cc
++++ b/src/maglev/maglev-ir.cc
+@@ -7665,8 +7665,9 @@ void AttemptOnStackReplacement(MaglevAssembler* masm,
+                   *no_code_for_osr);
+ 
+     // If tiering is already in progress wait.
+-    __ LoadByte(scratch1,
+-                FieldMemOperand(scratch0, FeedbackVector::kFlagsOffset));
++    // The flags have 16 bits.
++    __ LoadUnsignedField(
++        scratch1, FieldMemOperand(scratch0, FeedbackVector::kFlagsOffset), 2);
+     __ DecodeField<FeedbackVector::OsrTieringInProgressBit>(scratch1);
+     __ JumpIfByte(kNotEqual, scratch1, 0, *no_code_for_osr);
+ 

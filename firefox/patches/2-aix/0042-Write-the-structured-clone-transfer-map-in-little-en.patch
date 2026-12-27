@@ -1,0 +1,51 @@
+From 709a6727d5fd1f441fe322cc9b0c0843b6c9f22a Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:51:55 -0600
+Subject: [PATCH] Write the structured clone transfer map in little
+ endian everywhere
+
+The header and the entries were written back in native byte order after they had
+been read, so on big-endian machines a clone buffer didn't look like it had
+transferables anymore. No change on little-endian machines.
+Fixes structured-clone/bug1896557.js and transferable-cleanup.js on AIX.
+---
+ js/src/vm/StructuredClone.cpp | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/js/src/vm/StructuredClone.cpp b/js/src/vm/StructuredClone.cpp
+index 0c31c64aaf..86f1747652 100644
+--- a/js/src/vm/StructuredClone.cpp
++++ b/js/src/vm/StructuredClone.cpp
+@@ -3585,7 +3585,8 @@ bool JSStructuredCloneReader::readTransferMap() {
+   }
+ 
+   headerPos.write(
+-      PairToUInt64(SCTAG_TRANSFER_MAP_HEADER, SCTAG_TM_TRANSFERRING));
++      NativeEndian::swapToLittleEndian(
++          PairToUInt64(SCTAG_TRANSFER_MAP_HEADER, SCTAG_TM_TRANSFERRING)));
+ 
+   uint64_t numTransferables;
+   MOZ_ALWAYS_TRUE(in.readPair(&tag, &data));
+@@ -3695,7 +3696,8 @@ bool JSStructuredCloneReader::readTransferMap() {
+ 
+     // Mark the SCTAG_TRANSFER_MAP_* entry as no longer owned by the input
+     // buffer.
+-    pos.write(PairToUInt64(tag, JS::SCTAG_TMO_UNOWNED));
++    pos.write(NativeEndian::swapToLittleEndian(
++        PairToUInt64(tag, JS::SCTAG_TMO_UNOWNED)));
+     MOZ_ASSERT(!pos.done());
+ 
+     if (!allObjs.append(ObjectValue(*obj))) {
+@@ -3710,7 +3712,8 @@ bool JSStructuredCloneReader::readTransferMap() {
+   MOZ_ASSERT(TransferableMapHeader(data) == SCTAG_TM_TRANSFERRING);
+ #endif
+   headerPos.write(
+-      PairToUInt64(SCTAG_TRANSFER_MAP_HEADER, SCTAG_TM_TRANSFERRED));
++      NativeEndian::swapToLittleEndian(
++          PairToUInt64(SCTAG_TRANSFER_MAP_HEADER, SCTAG_TM_TRANSFERRED)));
+ 
+   return true;
+ }
+-- 
+2.51.2
+

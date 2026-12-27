@@ -1,0 +1,136 @@
+From 0c21e67439fec750731fe5b79640bb91ea6732c5 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 19:10:32 -0600
+Subject: [PATCH] WebGL: convert pixels between the host's and the page's byte
+ order
+
+With little-endian typed arrays, conversions of 16-bit and 32-bit pixels in Blink work in host order, while buffers and the values given to OpenGL are little endian.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../webgl/webgl_rendering_context_base.cc     | 14 +++++++++
+ .../platform/graphics/gpu/drawing_buffer.cc   |  1 +
+ .../graphics/gpu/webgl_image_conversion.cc    | 29 +++++++++++++++++++
+ .../graphics/gpu/webgl_image_conversion.h     |  4 +++
+ 4 files changed, 48 insertions(+)
+
+diff --git a/renderer/modules/webgl/webgl_rendering_context_base.cc b/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 193104f1..c23a0efc 100644
+--- a/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -5497,6 +5497,20 @@ void WebGLRenderingContextBase::TexImageSkImage(TexImageParams params,
+     gl_data = image_conversion_data.data();
+   }
+ 
++#if defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
++  // GL expects the byte order of typed arrays.
++  if (params.type != GL_UNSIGNED_BYTE) {
++    if (image_conversion_data.empty()) {
++      // SAFETY: the pixels are tightly packed, see above.
++      image_conversion_data.AppendSpan(UNSAFE_BUFFERS(base::span(
++          static_cast<const uint8_t*>(gl_data), pixmap.computeByteSize())));
++    }
++    WebGLImageConversion::SwapToOrFromTypedArrayOrder(params.type,
++                                                      image_conversion_data);
++    gl_data = image_conversion_data.data();
++  }
++#endif
++
+   // Upload using GL.
+   ScopedUnpackParametersResetRestore temporary_reset_unpack(this);
+   if (!params.width)
+diff --git a/renderer/platform/graphics/gpu/drawing_buffer.cc b/renderer/platform/graphics/gpu/drawing_buffer.cc
+index b50b66f3..bdcce557 100644
+--- a/renderer/platform/graphics/gpu/drawing_buffer.cc
++++ b/renderer/platform/graphics/gpu/drawing_buffer.cc
+@@ -1901,6 +1901,7 @@ void DrawingBuffer::ReadBackFramebuffer(
+ 
+   gl_->ReadPixels(0, 0, Size().width(), Size().height(), GL_RGBA, data_type,
+                   pixels.data());
++  WebGLImageConversion::SwapToOrFromTypedArrayOrder(data_type, pixels);
+ 
+   // For half float storage Skia order is RGBA, hence no swizzling is needed.
+   if (destination_format == viz::SinglePlaneFormat::kBGRA_8888) {
+diff --git a/renderer/platform/graphics/gpu/webgl_image_conversion.cc b/renderer/platform/graphics/gpu/webgl_image_conversion.cc
+index 9a694ca6..d9b19551 100644
+--- a/renderer/platform/graphics/gpu/webgl_image_conversion.cc
++++ b/renderer/platform/graphics/gpu/webgl_image_conversion.cc
+@@ -9,6 +9,7 @@
+ 
+ #include "third_party/blink/renderer/platform/graphics/gpu/webgl_image_conversion.h"
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstring>
+ #include <limits>
+@@ -27,6 +28,7 @@
+ #include "third_party/blink/renderer/platform/image-decoders/image_decoder.h"
+ #include "third_party/skia/include/core/SkColorSpace.h"
+ #include "third_party/skia/include/core/SkImage.h"
++#include "v8/include/v8config.h"
+ 
+ namespace blink {
+ 
+@@ -3912,6 +3914,22 @@ bool WebGLImageConversion::PackSkPixmap(
+                     flip_y);
+ }
+ 
++void WebGLImageConversion::SwapToOrFromTypedArrayOrder(
++    GLenum type,
++    base::span<uint8_t> data) {
++#if defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
++  unsigned components_per_pixel, size;
++  if (!ComputeFormatAndTypeParameters(GL_RGBA, type, &components_per_pixel,
++                                      &size) ||
++      size == 1) {
++    return;
++  }
++  while (data.size() >= size) {
++    std::ranges::reverse(data.take_first(size));
++  }
++#endif
++}
++
+ bool WebGLImageConversion::ExtractTextureData(
+     unsigned width,
+     unsigned height,
+@@ -3944,6 +3962,16 @@ bool WebGLImageConversion::ExtractTextureData(
+   if (skip_size_in_bytes) {
+     src_data += skip_size_in_bytes;
+   }
++#if defined(V8_LITTLE_ENDIAN_TYPED_ARRAYS)
++  Vector<uint8_t> native_data;
++  if (bytes_per_component > 1) {
++    // SAFETY: the caller has checked that there is enough data for the image.
++    native_data.AppendSpan(
++        UNSAFE_BUFFERS(base::span(src_data, image_size_in_bytes)));
++    SwapToOrFromTypedArrayOrder(type, native_data);
++    src_data = native_data.data();
++  }
++#endif
+ 
+   if (!PackPixels(src_data, source_data_format,
+                   unpack_params.row_length ? unpack_params.row_length : width,
+@@ -3952,6 +3980,7 @@ bool WebGLImageConversion::ExtractTextureData(
+                   (premultiply_alpha ? kAlphaDoPremultiply : kAlphaDoNothing),
+                   data.data(), flip_y))
+     return false;
++  SwapToOrFromTypedArrayOrder(type, data);
+ 
+   return true;
+ }
+diff --git a/renderer/platform/graphics/gpu/webgl_image_conversion.h b/renderer/platform/graphics/gpu/webgl_image_conversion.h
+index e713373d..1f3d658a 100644
+--- a/renderer/platform/graphics/gpu/webgl_image_conversion.h
++++ b/renderer/platform/graphics/gpu/webgl_image_conversion.h
+@@ -226,6 +226,10 @@ class PLATFORM_EXPORT WebGLImageConversion final {
+                                bool premultiply_alpha,
+                                Vector<uint8_t>& data);
+ 
++  // Changes values of `type` from the byte order of the machine to that of
++  // typed arrays, which GL expects, or back. Does nothing if they are the same.
++  static void SwapToOrFromTypedArrayOrder(GLenum type, base::span<uint8_t> data);
++
+   // Helper function which extracts the user-supplied texture
+   // data, applying the flipY and premultiplyAlpha parameters.
+   // If the data is not tightly packed according to the passed

@@ -1,0 +1,62 @@
+From bec81477fec70092768fef1bf4d35c0766420cf6 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:41:49 -0600
+Subject: [PATCH] Build mozglue as a shared library on AIX
+
+The AIX linker doesn't allow undefined symbols in shared libraries, so libxul
+can't leave the mozglue symbols to be found in the program.
+Not verified yet.
+---
+ browser/installer/Makefile.in | 2 +-
+ js/moz.configure              | 2 +-
+ mozglue/build/moz.build       | 4 ++--
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/browser/installer/Makefile.in b/browser/installer/Makefile.in
+index b9cdd79e98..61b1c0449a 100644
+--- a/browser/installer/Makefile.in
++++ b/browser/installer/Makefile.in
+@@ -84,7 +84,7 @@ endif
+ endif
+ endif
+ 
+-ifneq (,$(filter WINNT Darwin Android,$(OS_TARGET)))
++ifneq (,$(filter WINNT Darwin Android AIX,$(OS_TARGET)))
+ DEFINES += -DMOZ_SHARED_MOZGLUE=1
+ endif
+ 
+diff --git a/js/moz.configure b/js/moz.configure
+index 1ee92016ce..d2d4606aca 100644
+--- a/js/moz.configure
++++ b/js/moz.configure
+@@ -1434,7 +1434,7 @@ set_config("MOZ_OPTIMIZE_FLAGS", moz_js_optimize_flags, when=js_build)
+ # link executables against mozglue
+ # ==============================================================
+ @depends(
+-    target_is_android | target_is_windows | target_is_darwin,
++    target_is_android | target_is_windows | target_is_darwin | target_is_aix,
+     js_standalone & ~depends(when="--enable-jemalloc")(True),
+ )
+ def moz_glue_in_program(is_excluded_target, is_js_without_jemalloc):
+diff --git a/mozglue/build/moz.build b/mozglue/build/moz.build
+index f8f01e999e..61cc0d0685 100644
+--- a/mozglue/build/moz.build
++++ b/mozglue/build/moz.build
+@@ -2,12 +2,12 @@
+ # License, v. 2.0. If a copy of the MPL was not distributed with this
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+-# Build mozglue as a shared lib on Windows, OSX and Android. But not for
++# Build mozglue as a shared lib on Windows, OSX, Android and AIX. But not for
+ # embedders!
+ # If this is ever changed, update MOZ_SHARED_MOZGLUE in browser/installer/Makefile.in
+ if CONFIG["JS_STANDALONE"] and not CONFIG["MOZ_MEMORY"]:
+     Library("mozglue")
+-elif CONFIG["OS_TARGET"] in ("WINNT", "Darwin", "Android"):
++elif CONFIG["OS_TARGET"] in ("WINNT", "Darwin", "Android", "AIX"):
+     SharedLibrary("mozglue")
+ else:
+     Library("mozglue")
+-- 
+2.51.2
+

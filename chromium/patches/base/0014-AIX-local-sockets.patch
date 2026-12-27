@@ -1,0 +1,112 @@
+From fe43c36fc44042db4c140459e6fa88a28a555f9e Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:26 -0600
+Subject: [PATCH] AIX: local sockets
+
+AIX has no SOCK_SEQPACKET for them, and no credentials in messages. SO_PEERID gives the process that created the socket pair.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ posix/unix_domain_socket.cc | 34 +++++++++++++++++++++-------------
+ 1 file changed, 21 insertions(+), 13 deletions(-)
+
+diff --git a/posix/unix_domain_socket.cc b/posix/unix_domain_socket.cc
+index 8cb4a71..1eb8bb6 100644
+--- a/posix/unix_domain_socket.cc
++++ b/posix/unix_domain_socket.cc
+@@ -27,8 +27,8 @@ const size_t UnixDomainSocket::kMaxFileDescriptors = 16;
+ 
+ bool CreateSocketPair(ScopedFD* one, ScopedFD* two) {
+   int raw_socks[2];
+-#if BUILDFLAG(IS_APPLE)
+-  // macOS does not support SEQPACKET.
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_AIX)
++  // macOS and AIX do not support SEQPACKET.
+   const int flags = SOCK_STREAM;
+ #else
+   const int flags = SOCK_SEQPACKET;
+@@ -43,13 +43,13 @@ bool CreateSocketPair(ScopedFD* one, ScopedFD* two) {
+ 
+ // static
+ bool UnixDomainSocket::EnableReceiveProcessId(int fd) {
+-#if !BUILDFLAG(IS_APPLE)
++#if !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
+   const int enable = 1;
+   return setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &enable, sizeof(enable)) == 0;
+ #else
+-  // SO_PASSCRED is not supported on macOS.
++  // SO_PASSCRED is not supported on macOS and AIX.
+   return true;
+-#endif  // BUILDFLAG(IS_APPLE)
++#endif  // BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_AIX)
+ }
+ 
+ // static
+@@ -70,7 +70,7 @@ bool UnixDomainSocket::SendMsg(int fd,
+ 
+     struct cmsghdr* cmsg;
+     msg.msg_control = control_buffer;
+-#if BUILDFLAG(IS_APPLE)
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_AIX)
+     msg.msg_controllen = checked_cast<socklen_t>(control_len);
+ #else
+     msg.msg_controllen = control_len;
+@@ -78,7 +78,7 @@ bool UnixDomainSocket::SendMsg(int fd,
+     cmsg = CMSG_FIRSTHDR(&msg);
+     cmsg->cmsg_level = SOL_SOCKET;
+     cmsg->cmsg_type = SCM_RIGHTS;
+-#if BUILDFLAG(IS_APPLE)
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_AIX)
+     cmsg->cmsg_len = checked_cast<u_int>(CMSG_LEN(sizeof(int) * fds.size()));
+ #else
+     cmsg->cmsg_len = CMSG_LEN(sizeof(int) * fds.size());
+@@ -127,11 +127,11 @@ ssize_t UnixDomainSocket::RecvMsgWithFlags(int fd,
+ 
+   const size_t kControlBufferSize =
+       CMSG_SPACE(sizeof(int) * kMaxFileDescriptors)
+-#if !BUILDFLAG(IS_APPLE)
+-      // macOS does not support ucred.
++#if !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
++      // macOS and AIX do not support ucred.
+       // macOS supports xucred, but this structure is insufficient.
+       + CMSG_SPACE(sizeof(struct ucred))
+-#endif  // !BUILDFLAG(IS_APPLE)
++#endif  // !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
+       ;
+   char control_buffer[kControlBufferSize];
+   msg_hdr.msg_control = control_buffer;
+@@ -157,8 +157,8 @@ ssize_t UnixDomainSocket::RecvMsgWithFlags(int fd,
+         wire_fds = reinterpret_cast<int*>(UNSAFE_TODO(CMSG_DATA(cmsg)));
+         wire_fds_len = payload_len / sizeof(int);
+       }
+-#if !BUILDFLAG(IS_APPLE)
+-      // macOS does not support SCM_CREDENTIALS.
++#if !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
++      // macOS and AIX do not support SCM_CREDENTIALS.
+       if (cmsg->cmsg_level == SOL_SOCKET &&
+           cmsg->cmsg_type == SCM_CREDENTIALS) {
+         DCHECK_EQ(payload_len, sizeof(struct ucred));
+@@ -166,7 +166,7 @@ ssize_t UnixDomainSocket::RecvMsgWithFlags(int fd,
+         pid =
+             reinterpret_cast<struct ucred*>(UNSAFE_TODO(CMSG_DATA(cmsg)))->pid;
+       }
+-#endif  // !BUILDFLAG(IS_APPLE)
++#endif  // !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_AIX)
+     }
+   }
+ 
+@@ -195,6 +195,14 @@ ssize_t UnixDomainSocket::RecvMsgWithFlags(int fd,
+     if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pid_size) != 0) {
+       pid = -1;
+     }
++#elif BUILDFLAG(IS_AIX)
++    // This is the process that connected or created the pair, even if another
++    // process, such as a child, sent the message.
++    struct peercred_struct peer;
++    socklen_t peer_size = sizeof(peer);
++    if (getsockopt(fd, SOL_SOCKET, SO_PEERID, &peer, &peer_size) == 0) {
++      pid = peer.pid;
++    }
+ #else
+     // |pid| will legitimately be -1 if we read EOF, so only DCHECK if we
+     // actually received a message.  Unfortunately, Linux allows sending zero

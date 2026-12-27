@@ -1,0 +1,38 @@
+From 4916d5eae9e1738246fa1661fe1cc55dd0b11a7d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Fri, 25 Dec 2026 07:36:27 -0600
+Subject: [PATCH] AIX: use the compiler's alloca()
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ BUILD.gn | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index 46b11e7..26d42b8 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -215,6 +215,11 @@ component("chromium_sqlite3") {
+     ]
+   }
+ 
++  if (current_os == "aix") {
++    # SQLite expects the C library to declare alloca().
++    defines += [ "alloca=__builtin_alloca" ]
++  }
++
+   if (is_posix || is_fuchsia) {
+     defines += [
+       # Allow xSleep() call on Unix to use usleep() rather than sleep(), so it
+@@ -294,6 +299,11 @@ source_set("dev_sqlite3") {
+     ]
+   }
+ 
++  if (current_os == "aix") {
++    # SQLite expects the C library to declare alloca().
++    defines += [ "alloca=__builtin_alloca" ]
++  }
++
+   if (is_posix || is_fuchsia) {
+     defines += [
+       # Allow xSleep() call on Unix to use usleep() rather than sleep(), so it

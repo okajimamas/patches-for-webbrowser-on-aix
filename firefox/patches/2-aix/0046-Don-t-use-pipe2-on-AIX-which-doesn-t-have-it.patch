@@ -1,0 +1,27 @@
+From a7a6cb1aff0b4fb1b76789d14bd9029af53d96c0 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Wed, 23 Dec 2026 18:54:28 -0600
+Subject: [PATCH] Don't use pipe2() on AIX, which doesn't have it
+
+---
+ .../src/chrome/common/process_watcher_posix_sigchld.cc        | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc b/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc
+index 37e8da5872..b67b9ccad9 100644
+--- a/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc
++++ b/ipc/chromium/src/chrome/common/process_watcher_posix_sigchld.cc
+@@ -41,8 +41,8 @@
+ #  error Unsupported OS
+ #endif
+ 
+-#if !defined(XP_DARWIN)
+-// Linux, {Free,Net,Open}BSD, and Solaris; but not macOS, yet.
++#if !defined(XP_DARWIN) && !defined(XP_AIX)
++// Linux, {Free,Net,Open}BSD, and Solaris; but not macOS or AIX, yet.
+ #  define HAVE_PIPE2 1
+ #endif
+ 
+-- 
+2.51.2
+

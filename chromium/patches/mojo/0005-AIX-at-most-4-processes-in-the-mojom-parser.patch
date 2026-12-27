@@ -1,0 +1,27 @@
+From 6e434d72d51733ad9129b71ab08f06db6b7cd14d Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 01:55:04 -0600
+Subject: [PATCH] AIX: at most 4 processes in the mojom parser
+
+cpu_count() counts every hardware thread there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ public/tools/mojom/mojom_parser.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/public/tools/mojom/mojom_parser.py b/public/tools/mojom/mojom_parser.py
+index 37f6a0d..56312e3 100755
+--- a/public/tools/mojom/mojom_parser.py
++++ b/public/tools/mojom/mojom_parser.py
+@@ -240,6 +240,10 @@ def _Shard(target_func, arg_list, processes=None):
+     # cores on Windows or Python3 may hang.
+     processes = min(processes, 56)
+ 
++  if sys.platform.startswith('aix'):
++    # cpu_count() counts every hardware thread.
++    processes = min(processes, 4)
++
+   # Don't spin up processes unless there is enough work to merit doing so.
+   if not _ENABLE_MULTIPROCESSING or processes < 2:
+     for arg_tuple in arg_list:

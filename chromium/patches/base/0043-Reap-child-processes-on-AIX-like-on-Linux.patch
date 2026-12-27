@@ -1,0 +1,39 @@
+From 7edbe86ec8eb1a9ba949b6d7823b33d885b5c845 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sat, 26 Dec 2026 07:12:36 -0600
+Subject: [PATCH] Reap child processes on AIX like on Linux
+
+EnsureProcessGetsReaped was missing for the browser target.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ process/kill.h        | 2 +-
+ process/kill_posix.cc | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/process/kill.h b/process/kill.h
+index 112d6c4..abd1a90 100644
+--- a/process/kill.h
++++ b/process/kill.h
+@@ -125,7 +125,7 @@ BASE_EXPORT TerminationStatus GetTerminationStatus(ProcessHandle handle,
+ BASE_EXPORT TerminationStatus
+ GetKnownDeadTerminationStatus(ProcessHandle handle, int* exit_code);
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ // Spawns a thread to wait asynchronously for the child |process| to exit
+ // and then reaps it.
+ BASE_EXPORT void EnsureProcessGetsReaped(Process process);
+diff --git a/process/kill_posix.cc b/process/kill_posix.cc
+index 1477c3f..c86cffc 100644
+--- a/process/kill_posix.cc
++++ b/process/kill_posix.cc
+@@ -160,7 +160,7 @@ void EnsureProcessTerminated(Process process) {
+       0, new BackgroundReaper(std::move(process), Seconds(2)));
+ }
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX) || BUILDFLAG(IS_CHROMEOS)
+ void EnsureProcessGetsReaped(Process process) {
+   DCHECK(!process.is_current());
+ 

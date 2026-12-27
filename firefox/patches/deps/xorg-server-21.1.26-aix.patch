@@ -1,0 +1,13 @@
+--- a/os/access.c
++++ b/os/access.c
+@@ -184,6 +184,10 @@
+ #include <X11/Xos_r.h>
+ 
+ #include "dixstruct.h"
++
++#ifdef _AIX /* <sys/socket.h> only declares it for C++ */
++extern int getpeereid(int, uid_t *, gid_t *);
++#endif
+ #include "osdep.h"
+ 
+ #include "xace.h"
