@@ -33,10 +33,13 @@ Patch 63 of `2-aix` is the `media/` part of that same commit of firefox-ppc64
 - **Firefox** is under the MPL 2.0, see [LICENSE](LICENSE). Third-party code inside it keeps
   its own license. [licences/firefox-license.html](licences/firefox-license.html) is
   Mozilla's list of them, an unchanged copy of `toolkit/content/license.html`.
-- **Other licenses.** Much of `js/src/wasm` and its tests, abseil, and the Rust crate mtu are
-  under the [Apache License 2.0](licences/Apache-2.0.txt), `media/ffvpx` (FFmpeg) is under the
-  [LGPL 2.1](licences/LGPL-2.1.txt) or later, and the header of ATK that patch 19 of `2-aix`
-  changes is under the [LGPL 2](licences/LGPL-2.txt) or later.
+- **Other licenses.** Much of `js/src/wasm` and its tests, and abseil, are under the
+  [Apache License 2.0](licences/Apache-2.0.txt). The Rust crates mtu, nss-rs, quinn-udp and
+  libc are under the MIT license or the Apache License 2.0, at your option; two headers of
+  KaRaMeL in NSS are under both. glslopt and libdrm are under the MIT license. `media/ffvpx`
+  (FFmpeg) is under the [LGPL 2.1](licences/LGPL-2.1.txt) or later, and the header of ATK that
+  patch 19 of `2-aix` changes is under the [LGPL 2](licences/LGPL-2.txt) or later.
+  `build/autoconf/config.guess` is under the GPL 3 or later with the exception for Autoconf.
 - **solaris-userland** is mostly under the CDDL, but its README says that
   "modifications to upstream projects are generally licensed under the same terms
   as the upstream project unless otherwise specified in the files providing the
@@ -50,7 +53,7 @@ Patch 63 of `2-aix` is the `media/` part of that same commit of firefox-ppc64
   follows `mozilla-bmo1504834-part1.patch`.
 - **This project's changes** are under the license of the file they change. That also
   goes for `patches/deps/` and `../mesa`: GTK is under the LGPL, libepoxy and xorg-server are
-  mostly under the MIT license, and the changed files of Mesa all are. New
+  mostly under the MIT license (see [licences/](licences)), and the changed files of Mesa all are. New
   files are under the MPL 2.0, except `build/malloc0.c`, which is under the MIT license.
 - **`ipc/chromium/src/third_party/libevent/aix/event2/event-config.h`**, which patch 25 of
   `2-aix` adds, is the generated file of libevent, adapted from the Linux version in
