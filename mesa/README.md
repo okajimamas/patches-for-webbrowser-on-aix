@@ -1,6 +1,6 @@
 # Patches for Mesa on AIX
 
-Seven patches for [Mesa](https://www.mesa3d.org/) 25.0.7. They build its software renderer,
+Eight patches for [Mesa](https://www.mesa3d.org/) 25.0.7. They build its software renderer,
 llvmpipe, with EGL and OpenGL ES on AIX, and correct it for big-endian machines. The
 browsers use it to draw WebGL on the CPU.
 
@@ -13,6 +13,7 @@ browsers use it to draw WebGL on the CPU.
 | 0005 | corrects the colors of S3TC and RGTC textures on big-endian machines |
 | 0006 | the same for ASTC textures |
 | 0007 | corrects shader constants of 1, 8 and 16 bits on big-endian machines |
+| 0008 | uses the right data when only a part of a picture is sent to a texture |
 
 Apply them in this order to the source from
 <https://archive.mesa3d.org/mesa-25.0.7.tar.xz>:

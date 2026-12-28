@@ -1,0 +1,72 @@
+From 0424571c9861907fdb4ba1a02154edeeb48f3119 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 13:47:20 -0600
+Subject: [PATCH] Use the right part of a picture when its bytes are
+ swapped
+
+Uploading only a part of a picture as a texture used data from another
+place. Start the copy at the first pixel that is used, and skip nothing in it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mesa/main/texstore.c | 21 ++++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/src/mesa/main/texstore.c b/src/mesa/main/texstore.c
+index d5b8dbf..631b8a9 100755
+--- a/src/mesa/main/texstore.c
++++ b/src/mesa/main/texstore.c
+@@ -683,6 +683,7 @@ texstore_rgba(TEXSTORE_PARAMS)
+    GLubyte *src, *dst;
+    uint8_t rebaseSwizzle[4];
+    bool transferOpsDone = false;
++   struct gl_pixelstore_attrib swappedPacking;
+ 
+    /* We have to handle MESA_FORMAT_YCBCR manually because it is a special case
+     * and _mesa_format_convert does not support it. In this case the we only
+@@ -731,7 +732,10 @@ texstore_rgba(TEXSTORE_PARAMS)
+          intptr_t imageStride = _mesa_image_image_stride(srcPacking, srcWidth,
+                                                     srcHeight, srcFormat,
+                                                     srcType);
+-         int bufferSize = imageStride * srcDepth;
++         intptr_t tempStride = (intptr_t)
++            _mesa_image_row_stride(srcPacking, srcWidth, srcFormat, srcType) *
++            srcHeight;
++         size_t bufferSize = (size_t)tempStride * srcDepth;
+          int layer;
+          const uint8_t *src;
+          uint8_t *dst;
+@@ -739,7 +743,8 @@ texstore_rgba(TEXSTORE_PARAMS)
+          tempImage = malloc(bufferSize);
+          if (!tempImage)
+             return GL_FALSE;
+-         src = srcAddr;
++         src = _mesa_image_address(dims, srcPacking, srcAddr, srcWidth,
++                                   srcHeight, srcFormat, srcType, 0, 0, 0);
+          dst = tempImage;
+          for (layer = 0; layer < srcDepth; layer++) {
+             _mesa_swap_bytes_2d_image(srcFormat, srcType,
+@@ -747,9 +752,19 @@ texstore_rgba(TEXSTORE_PARAMS)
+                                       srcWidth, srcHeight,
+                                       dst, src);
+             src += imageStride;
+-            dst += imageStride;
++            dst += tempStride;
+          }
+          srcAddr = tempImage;
++
++         /* The copy starts at the first texel and has no gaps between the
++          * images, so nothing must be skipped in it.
++          */
++         swappedPacking = *srcPacking;
++         swappedPacking.SkipPixels = 0;
++         swappedPacking.SkipRows = 0;
++         swappedPacking.SkipImages = 0;
++         swappedPacking.ImageHeight = 0;
++         srcPacking = &swappedPacking;
+       }
+    }
+ 
+-- 
+2.51.2
+
