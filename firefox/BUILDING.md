@@ -8,14 +8,11 @@ Run it in the folder `firefox` of a full copy of this repository, because it als
 folder `mesa`. Do sections 1 and 2 first; they need root. The rest of this document explains what
 the scripts do. Everything is written below `$WORK`, with logs in `$WORK/logs`.
 
-On 2026-12-27 these scripts were run from start to finish on AIX 7300-04-02, without a
-change. It took 47 minutes with 48 jobs: about 13 minutes for the tools and libraries, 31
-for the browser (8 of them for getting the source and applying the patches) and 3 for the
-package. The unpacked package loaded nothing from `$WORK` or `/opt/freeware`. The
+On 2026-12-28 these scripts were run from start to finish on AIX 7300-04-02, without a
+change. It took 46 minutes with 40 jobs: about 13 minutes for the tools and libraries, 31
+for the browser, with getting the source and applying the patches, and 3 for the package.
+The unpacked package loaded nothing from `$WORK` or `/opt/freeware`. The
 [packages of section 2](#2-tools) were already installed.
-
-Later that day the Mesa patches got a folder of their own and three more patches. After that
-only the steps 09, 10 and 12 were run again.
 
 ## 1. Machine
 

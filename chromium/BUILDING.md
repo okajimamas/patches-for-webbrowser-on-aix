@@ -1,12 +1,9 @@
 # Building Chromium 146.0.7680.177 on AIX 7.3
 
-On 2026-12-27 these notes were followed from start to finish on AIX 7300-04-02, and what was
-missing was added. The source files came from copies with the same checksums and commits, so
-the download commands themselves were not run. The build took 3 hours and 34 minutes with 28
-to 32 jobs. The browser started, showed pages over HTTPS and closed normally.
-
-That was with the first 335 patches. The ones added since then were built and tested in our
-working copy of the source.
+On 2026-12-28 these notes were followed from start to finish on AIX 7300-04-02, with all
+patches, and what was missing was added. It took about 2 hours and 45 minutes with 40 jobs. The
+source files came from copies with the same checksums and commits. The browser started, showed
+pages over HTTPS, drew WebGL with the Mesa library of section 6 and closed normally.
 
 ## 1. What you need
 
@@ -14,8 +11,7 @@ working copy of the source.
   on 7300-04-02 on POWER11.
 - Memory: allow 1 to 1.6 GB for each parallel job. AIX ends processes when paging space
   runs out, so stay well below that.
-- About 22 GB of disk: 9 to 10 GB for the source and 11.5 to 12.6 GB for the result, without
-  debug information. The compiler needs more.
+- About 22 GB of disk for the source and the result, without debug information. The compiler needs more.
 - Clang 22.1.8: `clang+llvm-22.1.8-powerpc64-ibm-aix-7.2.tar.xz` from
   [IBM's releases](https://github.com/IBM/llvm-project/releases), and libc++ 22.1.8, built
   from the LLVM source into a folder of its own, for example with the scripts 03 and 04 in
@@ -85,12 +81,17 @@ Make a changed copy:
 
 Then:
 
-    /path/to/gn/out/gn gen --root-target=//chrome out/chrome
+    /path/to/gn/out/gn gen --threads=6 --root-target=//chrome out/chrome
     ninja -j16 -C out/chrome chrome
 
-`gn gen` takes about 20 minutes. It warns that `use_seccomp_bpf` has no effect; that is
-harmless. With 40 jobs on 48 virtual processors and 256 GB, a complete build of about 51,600
-steps took 2 hours and 35 minutes. Links run one at a time (`concurrent_links = 1`).
+`gn gen` takes about 2 minutes and 3 GB of memory. Without `--threads=6` it starts a thread for
+each processor; with 48 of them it needed more than 32 GB and 20 minutes. It warns that
+`use_seccomp_bpf` has no effect; that is harmless.
+
+With 40 jobs on 48 virtual processors and 256 GB, a complete build of about 51,600
+steps took 2 hours and 36 minutes. Links run one at a time (`concurrent_links = 1`).
+All processes together used up to 45 GB, 2 to 3 GB of them for ninja itself. Some steps that generate
+source files start many processes; use fewer jobs if memory or processes run short.
 
 `dcheck_always_on = false` leaves out Chromium's internal checks. Remove the line for a build
 that you want to test; it is slower.
@@ -124,7 +125,8 @@ window manager and a VNC server.
 
 WebGL needs Mesa 25.0.7 with the llvmpipe driver and LLVM 22, built for EGL without a window
 system and linked into one file, `libEGL.so.1`, which also has the OpenGL ES functions.
-[mesa/](../mesa) has the patches and links to the scripts that build it.
+[mesa/](../mesa) has the patches and links to the scripts that build it. The library looks for
+libc++ and other libraries in the folders where the scripts built them, so keep those folders.
 
 Put the file into a folder `mesa` beside `chrome`. WebGL is then on without a switch. Mesa
 compiles code that comes from web pages, and there is no sandbox around it. Leave the file out
