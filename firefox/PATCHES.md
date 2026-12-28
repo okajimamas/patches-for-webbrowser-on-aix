@@ -16,7 +16,7 @@ were made on top of the JIT.
 | 1 | `patches/1-solaris-userland/` | 36 | Oracle solaris-userland, commit `a8bc67f4e6c5c89ead41ff03536bcac0caf9d861`, `components/desktop/firefox/patches/`, unchanged |
 | 2 | `patches/2-aix/` | 68 | This project: the AIX port, except patch 63 and the one line of patch 47, see below |
 | 3 | `patches/3-ppc64-jit/` | 7 | firefox-ppc64, branch `esr153-ppc64`, commit `38b469e4d1ecb19f074cc0346eb1b0cb92d8eb5b` |
-| 4 | `patches/4-aix-jit-webgl/` | 32 | This project: the JIT on AIX, little-endian typed arrays, WebGL, protections and later fixes |
+| 4 | `patches/4-aix-jit-webgl/` | 36 | This project: the JIT on AIX, little-endian typed arrays, WebGL, protections and later fixes |
 | – | `patches/deps/` | 4 | This project: patches for GTK 3 (1), libepoxy (1) and xorg-server (2). Not applied to Firefox; see BUILDING.md |
 | – | [`../mesa/patches/`](../mesa) | 7 | This project: patches for Mesa. Not applied to Firefox either |
 
@@ -65,7 +65,7 @@ Some messages say "not verified yet". They were written when the patch was made.
 set as a whole was built and tested later.
 
 With all patches applied, `git rev-parse 'HEAD^{tree}'` gives
-`dd074c293ad440fcae862e5c05b6af4d93cdb46f`.
+`1a08f54761574cbbc1a09847ab5508f04bb5c3e3`.
 
 ### 2-aix
 
@@ -182,3 +182,7 @@ With all patches applied, `git rev-parse 'HEAD^{tree}'` gives
 30. Swap bytes in the remote command line server on big-endian
 31. Set LIBPATH again in the page box helper on AIX
 32. Copy canvas snapshots, because the buffer can be freed before them
+33. Return host ARGB from gfxUtils::GetImageBuffer on big-endian hosts
+34. Accept A8R8G8B8 surfaces as a source of WebGL textures
+35. Do not write 32-bit GL results into 64-bit variables
+36. Swap WebGL indices only if they have more than one byte

@@ -1,0 +1,69 @@
+From a1ca806c55289f40dc4deae1c6d176936605c16a Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Sun, 27 Dec 2026 11:48:55 -0600
+Subject: [PATCH] Accept A8R8G8B8 surfaces as a source of WebGL
+ textures
+
+A canvas that has no context yet gives a Cairo surface. On big-endian hosts
+its format is A8R8G8B8, which GetFormatForSurf() does not know, so
+texImage2D() and texSubImage2D() failed with OUT_OF_MEMORY. Convert such a
+surface to B8G8R8A8 first.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/canvas/TexUnpackBlob.cpp | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/dom/canvas/TexUnpackBlob.cpp b/dom/canvas/TexUnpackBlob.cpp
+index da98eea788..1564768aab 100644
+--- a/dom/canvas/TexUnpackBlob.cpp
++++ b/dom/canvas/TexUnpackBlob.cpp
+@@ -16,6 +16,7 @@
+ #include "mozilla/dom/HTMLCanvasElement.h"
+ #include "mozilla/gfx/CanvasManagerParent.h"
+ #include "mozilla/gfx/Logging.h"
++#include "mozilla/gfx/Swizzle.h"
+ #include "mozilla/layers/ImageDataSerializer.h"
+ #include "mozilla/layers/SharedSurfacesParent.h"
+ #include "mozilla/layers/TextureHost.h"
+@@ -1185,6 +1186,37 @@ bool TexUnpackSurface::TexOrSubImage(bool isSubImage, bool needsRespec,
+ 
+   const auto surfSize = surf->GetSize();
+ 
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  // Cairo surfaces hold pixels as native 32-bit integers. On big-endian hosts
++  // that is A8R8G8B8 in memory, which has no WebGLTexelFormat.
++  if (surf->GetFormat() == gfx::SurfaceFormat::A8R8G8B8 ||
++      surf->GetFormat() == gfx::SurfaceFormat::X8R8G8B8) {
++    const auto bgraFormat = surf->GetFormat() == gfx::SurfaceFormat::A8R8G8B8
++                                ? gfx::SurfaceFormat::B8G8R8A8
++                                : gfx::SurfaceFormat::B8G8R8X8;
++    const RefPtr<gfx::DataSourceSurface> bgraSurf =
++        gfx::Factory::CreateDataSourceSurface(surfSize, bgraFormat);
++    if (!bgraSurf) {
++      webgl->ErrorOutOfMemory("Failed to allocate surface for upload.");
++      return false;
++    }
++    {
++      const gfx::DataSourceSurface::ScopedMap argbMap(
++          surf, gfx::DataSourceSurface::MapType::READ);
++      const gfx::DataSourceSurface::ScopedMap bgraMap(
++          bgraSurf, gfx::DataSourceSurface::MapType::WRITE);
++      if (!argbMap.IsMapped() || !bgraMap.IsMapped() ||
++          !gfx::SwizzleData(argbMap.GetData(), argbMap.GetStride(),
++                            surf->GetFormat(), bgraMap.GetData(),
++                            bgraMap.GetStride(), bgraFormat, surfSize)) {
++        webgl->ErrorOutOfMemory("Failed to convert source surface for upload.");
++        return false;
++      }
++    }
++    surf = bgraSurf;
++  }
++#endif
++
+   WebGLTexelFormat srcFormat;
+   uint8_t srcBPP;
+   if (!GetFormatForSurf(surf, &srcFormat, &srcBPP)) {
+-- 
+2.51.2
+

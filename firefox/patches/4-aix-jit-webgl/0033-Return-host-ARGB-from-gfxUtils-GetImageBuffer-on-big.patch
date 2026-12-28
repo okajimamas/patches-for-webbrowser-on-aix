@@ -1,0 +1,79 @@
+From ed70061aeef387ab55c51275ced7f9a4552b4c6d Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Sun, 27 Dec 2026 11:48:52 -0600
+Subject: [PATCH] Return host ARGB from gfxUtils::GetImageBuffer on
+ big-endian hosts
+
+GetImageBuffer() returned B8G8R8A8 pixels but called them
+INPUT_FORMAT_HOSTARGB, which the encoders read as native 32-bit integers.
+On big-endian hosts that is A8R8G8B8. toDataURL() and toBlob() of a WebGL
+canvas with premultiplied alpha, the default, gave an empty PNG and a JPEG
+in wrong colors. Convert the pixels, and tell RandomizePixels() where the
+alpha channel is now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ gfx/thebes/gfxUtils.cpp | 26 ++++++++++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/gfx/thebes/gfxUtils.cpp b/gfx/thebes/gfxUtils.cpp
+index 9d61804e77..45b61100a9 100644
+--- a/gfx/thebes/gfxUtils.cpp
++++ b/gfx/thebes/gfxUtils.cpp
+@@ -1584,6 +1584,17 @@ UniquePtr<uint8_t[]> gfxUtils::GetImageBuffer(gfx::DataSourceSurface* aSurface,
+   }
+   auto bpp = 4;
+ 
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  if (aIsAlphaPremultiplied) {
++    // INPUT_FORMAT_HOSTARGB is not B8G8R8A8 in memory on big-endian hosts.
++    auto hostBuffer = SurfaceToPackedHostARGB(aSurface);
++    if (hostBuffer) {
++      *outFormat = imgIEncoder::INPUT_FORMAT_HOSTARGB;
++    }
++    return hostBuffer;
++  }
++#endif
++
+   DataSourceSurface::MappedSurface map;
+   if (!aSurface->Map(DataSourceSurface::MapType::READ, &map)) return nullptr;
+ 
+@@ -1615,6 +1626,17 @@ UniquePtr<uint8_t[]> gfxUtils::GetImageBuffer(gfx::DataSourceSurface* aSurface,
+ }
+ 
+ /* static */
++// The memory order of the pixels that GetImageBuffer() returns, as far as
++// nsRFPService::RandomizePixels() needs it: where the alpha channel is.
++static SurfaceFormat ImageBufferSurfaceFormat(int32_t aEncoderFormat) {
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++  if (aEncoderFormat == imgIEncoder::INPUT_FORMAT_HOSTARGB) {
++    return SurfaceFormat::A8R8G8B8;
++  }
++#endif
++  return SurfaceFormat::A8R8G8B8_UINT32;
++}
++
+ UniquePtr<uint8_t[]> gfxUtils::GetImageBufferWithRandomNoise(
+     gfx::DataSourceSurface* aSurface, bool aIsAlphaPremultiplied,
+     nsICookieJarSettings* aCookieJarSettings, nsIPrincipal* aPrincipal,
+@@ -1626,7 +1648,7 @@ UniquePtr<uint8_t[]> gfxUtils::GetImageBufferWithRandomNoise(
+       aCookieJarSettings, aPrincipal, imageBuffer.get(),
+       aSurface->GetSize().width, aSurface->GetSize().height,
+       aSurface->GetSize().width * aSurface->GetSize().height * 4,
+-      SurfaceFormat::A8R8G8B8_UINT32);
++      ImageBufferSurfaceFormat(*outFormat));
+ 
+   return imageBuffer;
+ }
+@@ -1677,7 +1699,7 @@ nsresult gfxUtils::GetInputStreamWithRandomNoise(
+       aCookieJarSettings, aPrincipal, imageBuffer.get(),
+       aSurface->GetSize().width, aSurface->GetSize().height,
+       aSurface->GetSize().width * aSurface->GetSize().height * 4,
+-      SurfaceFormat::A8R8G8B8_UINT32);
++      ImageBufferSurfaceFormat(format));
+ 
+   return dom::ImageEncoder::GetInputStream(
+       aSurface->GetSize().width, aSurface->GetSize().height, imageBuffer.get(),
+-- 
+2.51.2
+

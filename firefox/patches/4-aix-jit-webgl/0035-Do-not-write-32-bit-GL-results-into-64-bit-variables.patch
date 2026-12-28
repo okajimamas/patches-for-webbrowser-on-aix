@@ -1,0 +1,83 @@
+From 17cd0f6a220cfc5e690ffbbd50eb95c11e4ba989 Mon Sep 17 00:00:00 2001
+From: firefox-aix <firefox-aix@localhost>
+Date: Sun, 27 Dec 2026 11:48:58 -0600
+Subject: [PATCH] Do not write 32-bit GL results into 64-bit variables
+
+The getters wrote a GLuint or GLint through a pointer to a uint64_t. On
+big-endian hosts that sets the upper half, so a result of 3 became
+12884901888. Read into a 32-bit variable and assign it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ dom/canvas/WebGLContextState.cpp    | 4 +++-
+ dom/canvas/WebGLContextValidate.cpp | 9 ++++++---
+ dom/canvas/WebGLQuery.cpp           | 8 +++++---
+ 3 files changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/dom/canvas/WebGLContextState.cpp b/dom/canvas/WebGLContextState.cpp
+index 4d5d896de6..169acdeec7 100644
+--- a/dom/canvas/WebGLContextState.cpp
++++ b/dom/canvas/WebGLContextState.cpp
+@@ -136,7 +136,9 @@ Maybe<double> WebGLContext::GetParameter(const GLenum pname) {
+         if (Has64BitTimestamps()) {
+           gl->fGetInteger64v(pname, (GLint64*)&val);
+         } else {
+-          gl->fGetIntegerv(pname, (GLint*)&val);
++          GLuint val32 = 0;
++          gl->fGetIntegerv(pname, (GLint*)&val32);
++          val = val32;
+         }
+         // TODO: JS doesn't support 64-bit integers. Be lossy and
+         // cast to double (53 bits)
+diff --git a/dom/canvas/WebGLContextValidate.cpp b/dom/canvas/WebGLContextValidate.cpp
+index 55cb986927..6c162bda4d 100644
+--- a/dom/canvas/WebGLContextValidate.cpp
++++ b/dom/canvas/WebGLContextValidate.cpp
+@@ -248,10 +248,13 @@ static webgl::Limits MakeLimits(const WebGLContext& webgl) {
+   }
+ 
+   if (limits.supportedExtensions[WebGLExtensionID::EXT_disjoint_timer_query]) {
++    GLint bits = 0;
+     gl.fGetQueryiv(LOCAL_GL_TIME_ELAPSED_EXT, LOCAL_GL_QUERY_COUNTER_BITS,
+-                   (int32_t*)&limits.queryCounterBitsTimeElapsed);
+-    gl.fGetQueryiv(LOCAL_GL_TIMESTAMP_EXT, LOCAL_GL_QUERY_COUNTER_BITS,
+-                   (int32_t*)&limits.queryCounterBitsTimestamp);
++                   &bits);
++    limits.queryCounterBitsTimeElapsed = uint32_t(bits);
++    bits = 0;
++    gl.fGetQueryiv(LOCAL_GL_TIMESTAMP_EXT, LOCAL_GL_QUERY_COUNTER_BITS, &bits);
++    limits.queryCounterBitsTimestamp = uint32_t(bits);
+   }
+ 
+   if (limits.supportedExtensions[WebGLExtensionID::OVR_multiview2]) {
+diff --git a/dom/canvas/WebGLQuery.cpp b/dom/canvas/WebGLQuery.cpp
+index 3f4206a718..8a7e3440c7 100644
+--- a/dom/canvas/WebGLQuery.cpp
++++ b/dom/canvas/WebGLQuery.cpp
+@@ -104,10 +104,11 @@ Maybe<double> WebGLQuery::GetQueryParameter(GLenum pname) const {
+   const auto& gl = mContext->gl;
+ 
+   uint64_t val = 0;
++  GLuint val32 = 0;
+   switch (pname) {
+     case LOCAL_GL_QUERY_RESULT_AVAILABLE:
+-      gl->fGetQueryObjectuiv(mGLName, pname, (GLuint*)&val);
+-      return Some(static_cast<bool>(val));
++      gl->fGetQueryObjectuiv(mGLName, pname, &val32);
++      return Some(static_cast<bool>(val32));
+ 
+     case LOCAL_GL_QUERY_RESULT:
+       switch (mTarget) {
+@@ -120,7 +121,8 @@ Maybe<double> WebGLQuery::GetQueryParameter(GLenum pname) const {
+           [[fallthrough]];
+ 
+         default:
+-          gl->fGetQueryObjectuiv(mGLName, LOCAL_GL_QUERY_RESULT, (GLuint*)&val);
++          gl->fGetQueryObjectuiv(mGLName, LOCAL_GL_QUERY_RESULT, &val32);
++          val = val32;
+           break;
+       }
+ 
+-- 
+2.51.2
+
