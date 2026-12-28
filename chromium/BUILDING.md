@@ -25,7 +25,8 @@ working copy of the source.
   3.12, bison 3.8.2, gperf 3.3,
   perl, git and dejavu-sans-fonts.
 - For the window, 64-bit archives of libX11, libX11-xcb, libxcb, libXau and libXdmcp in a
-  folder with `include` and `lib`.
+  folder with `include` and `lib`. The scripts 05 and 06 in [firefox/build](../firefox/build)
+  build them, together with a few more; they are then in `$WORK/deps-inst`.
 
 Limits: data, stack and file size large or unlimited, and 65536 open files.
 
@@ -52,7 +53,7 @@ Limits: data, stack and file size large or unlimited, and 65536 open files.
 
       cd gn
       python3 build/gen.py --allow-warnings
-      OBJECT_MODE=64 ninja -C out gn
+      OBJECT_MODE=64 ninja -j16 -C out gn
       cd ..
 
 ## 3. Apply the patches

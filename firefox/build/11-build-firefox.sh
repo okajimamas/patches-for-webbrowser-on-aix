@@ -14,6 +14,9 @@ if [ ! -f $F/.source-ok ]; then
     git remote add origin https://github.com/mozilla-firefox/firefox || exit 1
   git config user.name > /dev/null || git config user.name builder
   git config user.email > /dev/null || git config user.email builder@localhost
+  # An interrupted run can leave half of the patches behind.
+  rm -rf .git/rebase-apply
+  [ -z "$(git status --porcelain 2>/dev/null | head -1)" ] || { git reset -q --hard && git clean -q -fdx; } || exit 1
   # Without the largest test directories, which the build doesn't need.
   git sparse-checkout set --no-cone '/*' '!/testing/web-platform/tests/' \
     '!/testing/web-platform/meta/' '!/testing/web-platform/mozilla/' || exit 1

@@ -12,13 +12,18 @@ f=clang+llvm-22.1.8-powerpc64-ibm-aix-7.2.tar.xz
 get fee328f5a859b04ca86698280914797db7507114f97ba372d7667a74a15aa1fc $f \
   https://github.com/IBM/llvm-project/releases/download/llvmorg-22.1.8/$f
 if [ ! -x $LLVM/bin/clang ]; then
-  mkdir -p $LLVM && xz -dc $f | tar xf - -C $LLVM --strip-components=1 || exit 1
+  # Unpack beside it first, so that an interrupted run leaves nothing that looks finished.
+  rm -rf $LLVM.new && mkdir -p $LLVM.new || exit 1
+  xz -dc $f | tar xf - -C $LLVM.new --strip-components=1 || exit 1
+  { [ ! -d $LLVM ] || rmdir $LLVM; } && mv $LLVM.new $LLVM || exit 1
 fi
 f=node-v24.24.0-aix-ppc64.tar.gz
 get c6ce19e1e364dd73e9a848c7f399261b9db6f8c0840a4bdbf35050d6ec3bbfba $f \
   https://nodejs.org/dist/v24.24.0/$f
 if [ ! -x $NODE/bin/node ]; then
-  mkdir -p $NODE && gzip -dc $f | tar xf - -C $NODE --strip-components=1 || exit 1
+  rm -rf $NODE.new && mkdir -p $NODE.new || exit 1
+  gzip -dc $f | tar xf - -C $NODE.new --strip-components=1 || exit 1
+  { [ ! -d $NODE ] || rmdir $NODE; } && mv $NODE.new $NODE || exit 1
 fi
 # Not with --locked: the rustix version that it pins doesn't compile on AIX.
 [ -x $WORK/cargo/bin/cbindgen ] ||

@@ -1,7 +1,6 @@
 #!/usr/bin/ksh
 # Put small helpers in place: the compiler wrapper, libclang for bindgen,
 # and the Python modules that Mesa needs.
-# Generalized from the commands of the tested build. This form has not been run yet.
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 set -e
 cp "$REPO/build/gcc-ffdeps" $WORK/bin/gcc-ffdeps
