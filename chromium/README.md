@@ -45,7 +45,7 @@ tool, except for the parts named under Credits. okajimamas directed the work.
 | Path | Contents |
 |---|---|
 | [BUILDING.md](BUILDING.md) | how the browser was built |
-| `patches/` | 356 patches, one folder for each folder of the source; `/` is written as `-` |
+| `patches/` | 357 patches, one folder for each folder of the source; `/` is written as `-` |
 | [ORDER.txt](ORDER.txt) | the order of the patches, together with those of chromium_be |
 | `tools/apply-patches.py` | applies all of them |
 | `args-chrome.gn` | the build settings |
@@ -68,7 +68,7 @@ conformance tests, 961 of 966 pages passed for WebGL 1 and 2,052 of 2,066 for We
 
 - The sandbox, which is not ported yet, see below.
 - Sound, WebGPU and everything else that needs a GPU. Pages are drawn on the CPU.
-- WebGL is off by default. It can be drawn on the CPU with Mesa, see
+- WebGL without Mesa. With Mesa's library beside the program it works, drawn on the CPU, see
   [BUILDING.md](BUILDING.md), section 6.
 - H.264 and AAC, which are not in the build.
 - YouTube usually stops after about a minute.
@@ -84,6 +84,9 @@ for each system with that system's own mechanisms, and this port doesn't have a 
 AIX yet. The browser runs without one, so a bug that a web page can exploit gives access to
 everything the user of the browser can reach. Start it as a separate user without rights,
 never as root, and only for sites you trust.
+
+WebGL is on when Mesa's library lies beside the program. It gives a hostile page more to
+attack, because Mesa compiles code that comes from the page. `--disable-3d-apis` turns it off.
 
 If Mozc is installed, private windows use one of their own, with a temporary folder that is
 deleted when the last private window is closed. After a crash the folder stays until the next

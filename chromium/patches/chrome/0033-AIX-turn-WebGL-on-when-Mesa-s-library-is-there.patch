@@ -1,0 +1,53 @@
+From 06191e4a238525ea7490f467b71613cdc00fbbd0 Mon Sep 17 00:00:00 2001
+From: aix-port <aix-port@localhost>
+Date: Sun, 27 Dec 2026 08:12:57 -0600
+Subject: [PATCH] AIX: turn WebGL on when Mesa's library is there
+
+ANGLE loads Mesa's llvmpipe from the folder mesa beside the program in place
+of SwiftShader. The library is not part of Chromium, so who puts it there
+wants WebGL. Until now --enable-unsafe-swiftshader was needed as well.
+
+Without the library nothing changes. --disable-3d-apis,
+--disable-software-rasterizer and the policy EnableUnsafeSwiftShader still
+switch WebGL off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ browser/chrome_content_browser_client.cc | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/browser/chrome_content_browser_client.cc b/browser/chrome_content_browser_client.cc
+index c1802ecdf..f9e05161d 100644
+--- a/browser/chrome_content_browser_client.cc
++++ b/browser/chrome_content_browser_client.cc
+@@ -419,6 +419,11 @@
+ #include "url/third_party/mozilla/url_parse.h"
+ #include "url/url_constants.h"
+ 
++#if BUILDFLAG(IS_AIX)
++#include "base/base_paths.h"
++#include "base/files/file_util.h"
++#endif  // BUILDFLAG(IS_AIX)
++
+ #if BUILDFLAG(IS_WIN)
+ #include "base/files/file_util.h"
+ #include "base/strings/string_tokenizer.h"
+@@ -1435,7 +1440,18 @@ void ChromeContentBrowserClient::RegisterLocalStatePrefs(
+   registry->RegisterIntegerPref(prefs::kSCTAuditingHashdanceReportCount, 0);
+   registry->RegisterBooleanPref(prefs::kDataURLWhitespacePreservationEnabled,
+                                 true);
++#if BUILDFLAG(IS_AIX)
++  // ANGLE loads Mesa's llvmpipe from this file in place of SwiftShader. Who puts
++  // it there wants WebGL. --disable-3d-apis, --disable-software-rasterizer and
++  // the policies still switch it off.
++  base::FilePath program_dir;
++  registry->RegisterBooleanPref(
++      prefs::kEnableUnsafeSwiftShader,
++      base::PathService::Get(base::DIR_EXE, &program_dir) &&
++          base::PathIsReadable(program_dir.Append("mesa/libEGL.so.1")));
++#else
+   registry->RegisterBooleanPref(prefs::kEnableUnsafeSwiftShader, false);
++#endif  // BUILDFLAG(IS_AIX)
+ #if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_AIX)) || BUILDFLAG(IS_ANDROID)
+   registry->RegisterBooleanPref(prefs::kOutOfProcessSystemDnsResolutionEnabled,
+                                 true);

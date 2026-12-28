@@ -94,6 +94,7 @@ chrome	ours	chrome/0029-Keep-the-words-of-private-windows-out-of-Mozc-s-memo.pat
 chrome	ours	chrome/0030-Choose-Mozc-s-candidates-with-the-mouse.patch	-
 chrome	ours	chrome/0031-Notice-a-change-of-the-focus-in-the-middle-of-a-word.patch	-
 chrome	ours	chrome/0032-Keep-the-copyright-years-of-the-files-that-AIX-files.patch	-
+chrome	ours	chrome/0033-AIX-turn-WebGL-on-when-Mesa-s-library-is-there.patch	-
 components	ours	components/0001-AIX-sign-in-features-as-on-other-desktops.patch	-
 components	chromium_be	chromium.patch#7	V4Rice: Fix LE dependency
 components	ours	components/0002-AIX-use-the-field-trials-of-Linux.patch	-

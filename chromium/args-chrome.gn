@@ -72,3 +72,4 @@ enable_extensions = true
 is_chrome_branded = false
 enable_devtools_frontend = true
 v8_little_endian_typed_arrays = true
+dcheck_always_on = false

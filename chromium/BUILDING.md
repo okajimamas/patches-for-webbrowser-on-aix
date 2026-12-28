@@ -59,7 +59,7 @@ Limits: data, stack and file size large or unlimited, and 65536 open files.
 
     python3 /path/to/this/repository/chromium/tools/apply-patches.py chromium-146.0.7680.177 chromium_be
 
-This follows `ORDER.txt`: 426 patches, 70 of them from chromium_be. It says that two files of
+This follows `ORDER.txt`: 427 patches, 70 of them from chromium_be. It says that two files of
 one chromium_be patch are not in the "lite" source; that is expected.
 
 ## 4. Build
@@ -88,8 +88,11 @@ Then:
     ninja -j16 -C out/chrome chrome
 
 `gn gen` takes about 20 minutes. It warns that `use_seccomp_bpf` has no effect; that is
-harmless. With 80 to 112 jobs on 48 virtual processors and 256 GB, a complete build took a
-little under an hour. Links run one at a time (`concurrent_links = 1`).
+harmless. With 40 jobs on 48 virtual processors and 256 GB, a complete build of about 51,600
+steps took 2 hours and 35 minutes. Links run one at a time (`concurrent_links = 1`).
+
+`dcheck_always_on = false` leaves out Chromium's internal checks. Remove the line for a build
+that you want to test; it is slower.
 
 `v8_little_endian_typed_arrays = true` stores the elements of JavaScript's typed arrays as
 little-endian, which many web programs expect. Pages can't read data that they stored with
@@ -122,6 +125,6 @@ WebGL needs Mesa 25.0.7 with the llvmpipe driver and LLVM 22, built for EGL with
 system and linked into one file, `libEGL.so.1`, which also has the OpenGL ES functions.
 [mesa/](../mesa) has the patches and links to the scripts that build it.
 
-Put the file into a folder `mesa` beside `chrome`, and add `--enable-unsafe-swiftshader` when
-you start the browser. Mesa then compiles code that comes from web pages, and there is no
-sandbox around it.
+Put the file into a folder `mesa` beside `chrome`. WebGL is then on without a switch. Mesa
+compiles code that comes from web pages, and there is no sandbox around it. Leave the file out
+or start the browser with `--disable-3d-apis` if you don't want that.
